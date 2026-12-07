@@ -20,6 +20,7 @@ import type { PayWithService } from '../checkout-swap/pay-with.service';
 import type { CheckoutSwapService } from '../checkout-swap/checkout-swap.service';
 import { PayWithUnavailableError } from '../checkout-swap/checkout-swap.errors';
 import { InsufficientBalanceError } from '../capability/capability.errors';
+import { FiatSettlementDisabledError } from '../settlement/settlement.errors';
 import { CheckoutController } from './checkout.controller';
 import { verifyReturnUrl } from './return-url';
 
@@ -178,6 +179,7 @@ interface Fakes {
   };
   notifications: { notifyPaymentNeedsApproval: jest.Mock };
   settlement: {
+    assertSettleable?: jest.Mock;
     buildSettlement: jest.Mock;
     pinSettlement: jest.Mock;
     verifySettlementProof: jest.Mock;
@@ -239,6 +241,7 @@ function makeController(
     notifyPaymentNeedsApproval: jest.fn().mockResolvedValue(undefined),
   };
   const settlement = fakes.settlement ?? {
+    assertSettleable: jest.fn().mockResolvedValue(undefined),
     buildSettlement: jest.fn().mockResolvedValue(builtSettlement()),
     pinSettlement: jest.fn().mockResolvedValue({ attemptId: 'att_1' }),
     verifySettlementProof: jest.fn().mockResolvedValue(undefined),
@@ -1376,6 +1379,7 @@ describe('Pay with any token', () => {
           verdict: 'payable',
           reason: null,
           amountDisplay: '$1.00',
+          amountRaw: '1000000',
           holdingDisplay: '$50.00',
         },
         expect.objectContaining({ mint: BONK, label: 'Bonk' }),
@@ -1439,6 +1443,55 @@ describe('Pay with any token', () => {
       { payWithMint: BONK, payWithAmountRaw: '5150000000' },
     );
     expect(settlement.buildSettlement).not.toHaveBeenCalled();
+  });
+
+  it('caps the swap at the amount the shopper was shown', async () => {
+    const decide = jest.fn().mockReturnValue({ kind: 'pay', option: bonk });
+    const checkoutSwap = swapFake();
+    const { controller, intents, auth } = makeController(merchantRow(), {
+      sessions: liveSessions(),
+      payWith: payWithFake(decide),
+      checkoutSwap,
+    });
+    intents.findById.mockResolvedValue(liveIntent());
+    auth.authorize.mockResolvedValue({ rotatedSessionToken: 'rotated' });
+
+    await controller.authorize(makeReq('session-token'), makeRes().res, {
+      reference: 'pi_1',
+      payWith: BONK,
+      payWithMaxRaw: '5200000000',
+    });
+
+    expect(checkoutSwap.build).toHaveBeenCalledWith(
+      expect.objectContaining({ maxAmountInRaw: 5_200_000_000n }),
+    );
+  });
+
+  it('refuses a merchant that cannot receive before building or authorizing a swap', async () => {
+    const decide = jest.fn().mockReturnValue({ kind: 'pay', option: bonk });
+    const checkoutSwap = swapFake();
+    const { controller, intents, auth, settlement } = makeController(
+      merchantRow(),
+      {
+        sessions: liveSessions(),
+        payWith: payWithFake(decide),
+        checkoutSwap,
+      },
+    );
+    intents.findById.mockResolvedValue(liveIntent());
+    settlement.assertSettleable!.mockRejectedValue(
+      new FiatSettlementDisabledError(),
+    );
+
+    await expect(
+      controller.authorize(makeReq('session-token'), makeRes().res, {
+        reference: 'pi_1',
+        payWith: BONK,
+      }),
+    ).rejects.toBeDefined();
+    expect(settlement.assertSettleable).toHaveBeenCalledWith('pi_1');
+    expect(checkoutSwap.build).not.toHaveBeenCalled();
+    expect(auth.authorize).not.toHaveBeenCalled();
   });
 
   it('pays from Dollars on the spending-limit route when that is the one asset', async () => {

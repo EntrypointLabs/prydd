@@ -110,25 +110,7 @@ export class SettlementService implements OnModuleInit {
     intentId: string,
     consumerId: string,
   ): Promise<BuiltSettlement> {
-    const intent = await this.intents.findById(intentId);
-    this.assertExecutionCluster(intent.executionCluster);
-    if (intent.status !== 'created' && intent.status !== 'authorized') {
-      throw new IntentNotSettleableError(
-        `intent ${intentId} is ${intent.status}, not settleable`,
-      );
-    }
-    if (intent.expiresAt.getTime() <= Date.now()) {
-      throw new IntentExpiredError(
-        `intent ${intentId} expired; request a new quote`,
-      );
-    }
-
-    const endpoint = await this.provisioning.getSettlementAddressForSettlement(
-      intent.merchantId,
-    );
-    if (endpoint.provider !== 'direct_usdc') {
-      throw new FiatSettlementDisabledError();
-    }
+    const { intent, endpoint } = await this.assertSettleable(intentId);
 
     const spend = await this.spends.prepare({
       userId: consumerId,
@@ -152,6 +134,32 @@ export class SettlementService implements OnModuleInit {
       signerAddress: spend.primarySigner,
       needsApprovalSignature: spend.needsApprovalSignature,
     };
+  }
+
+  /**
+   * Whether this intent can still be paid and its merchant can receive it,
+   * checked before anything is authorized or any capacity is spent.
+   */
+  async assertSettleable(intentId: string) {
+    const intent = await this.intents.findById(intentId);
+    this.assertExecutionCluster(intent.executionCluster);
+    if (intent.status !== 'created' && intent.status !== 'authorized') {
+      throw new IntentNotSettleableError(
+        `intent ${intentId} is ${intent.status}, not settleable`,
+      );
+    }
+    if (intent.expiresAt.getTime() <= Date.now()) {
+      throw new IntentExpiredError(
+        `intent ${intentId} expired; request a new quote`,
+      );
+    }
+    const endpoint = await this.provisioning.getSettlementAddressForSettlement(
+      intent.merchantId,
+    );
+    if (endpoint.provider !== 'direct_usdc') {
+      throw new FiatSettlementDisabledError();
+    }
+    return { intent, endpoint };
   }
 
   /**

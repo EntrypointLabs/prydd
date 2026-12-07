@@ -339,10 +339,15 @@ export class CheckoutController {
           };
         }
         if (decision.option.mint !== this.payWith.usdcMint) {
+          await this.settlement.assertSettleable(reference);
           const swap = await this.checkoutSwap.build({
             consumerId,
             usdcSettlementRaw: intent.usdcSettlementRaw,
             option: decision.option,
+            maxAmountInRaw:
+              body.payWithMaxRaw === undefined
+                ? undefined
+                : BigInt(body.payWithMaxRaw),
           });
           const executionCluster = clientCluster(intent.executionCluster);
           await this.authorizeAndRotate(
