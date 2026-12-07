@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AddressLookupTableAccount,
   Keypair,
   PublicKey,
   TransactionInstruction,
@@ -16,7 +17,11 @@ import {
   TOKEN_PROGRAM_ID,
 } from '@prydd/smart-account';
 
-import { checkCheckoutSwap } from './verifyCheckoutSwap';
+import {
+  assertCheckoutSwap,
+  checkCheckoutSwap,
+  loadLookupTables,
+} from './verifyCheckoutSwap';
 
 const USDC = new PublicKey('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU');
 const BONK = new PublicKey('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263');
@@ -83,12 +88,15 @@ function route(
   });
 }
 
-function compile(instructions: TransactionInstruction[]): string {
+function compile(
+  instructions: TransactionInstruction[],
+  lookupTables: AddressLookupTableAccount[] = [],
+): string {
   const message = new TransactionMessage({
     payerKey: feePayer,
     recentBlockhash: 'EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k',
     instructions,
-  }).compileToV0Message();
+  }).compileToV0Message(lookupTables);
   return Buffer.from(new VersionedTransaction(message).serialize()).toString(
     'base64',
   );
@@ -101,24 +109,28 @@ function payment(
     sourceMint?: PublicKey;
     amountIn?: bigint;
     signers?: PublicKey[];
+    lookupTables?: AddressLookupTableAccount[];
   } = {},
 ): string {
-  return compile([
-    buildCheckoutSwap({
-      addresses,
-      policy: checkoutPolicy,
-      signers: options.signers ?? [primary, guard],
-      route: route(
-        options.sourceMint ?? BONK,
-        options.amountIn ?? 2_180_000_000_000n,
-        49_000_000n,
-      ),
-      settlementMint: USDC,
-      settlementAccount: options.to ?? ata(settlementOwner, USDC),
-      decimals: 6,
-      amount: options.amount ?? 48_000_000n,
-    }),
-  ]);
+  return compile(
+    [
+      buildCheckoutSwap({
+        addresses,
+        policy: checkoutPolicy,
+        signers: options.signers ?? [primary, guard],
+        route: route(
+          options.sourceMint ?? BONK,
+          options.amountIn ?? 2_180_000_000_000n,
+          49_000_000n,
+        ),
+        settlementMint: USDC,
+        settlementAccount: options.to ?? ata(settlementOwner, USDC),
+        decimals: 6,
+        amount: options.amount ?? 48_000_000n,
+      }),
+    ],
+    options.lookupTables,
+  );
 }
 
 describe('checkCheckoutSwap', () => {
@@ -201,5 +213,48 @@ describe('checkCheckoutSwap', () => {
 
   it('refuses bytes that are not a transaction', () => {
     expect(checkCheckoutSwap('', expected)).not.toBeNull();
+  });
+});
+
+describe('payments that use lookup tables', () => {
+  const table = new AddressLookupTableAccount({
+    key: key(),
+    state: {
+      deactivationSlot: BigInt('18446744073709551615'),
+      lastExtendedSlot: 0,
+      lastExtendedSlotStartIndex: 0,
+      authority: undefined,
+      addresses: [ata(settlementOwner, USDC), JUPITER_PROGRAM_ID],
+    },
+  });
+  const tx = () => payment({ lookupTables: [table] });
+  const connection = (found: AddressLookupTableAccount | null) => ({
+    getAddressLookupTable: (address: PublicKey) =>
+      Promise.resolve({
+        context: { slot: 1 },
+        value: found && address.equals(found.key) ? found : null,
+      }),
+  });
+
+  it('cannot be read without the tables', () => {
+    expect(checkCheckoutSwap(tx(), expected)).toMatch(/^it is not a payment/);
+  });
+
+  it('passes once the tables are resolved', () => {
+    expect(checkCheckoutSwap(tx(), expected, [table])).toBeNull();
+  });
+
+  it('reads the tables the payment names from the chain', async () => {
+    const tables = await loadLookupTables(tx(), connection(table));
+    expect(tables.map((t) => t.key.toBase58())).toEqual([table.key.toBase58()]);
+    await expect(
+      assertCheckoutSwap(tx(), expected, connection(table)),
+    ).resolves.toBeUndefined();
+  });
+
+  it('refuses when a named table cannot be found', async () => {
+    await expect(
+      assertCheckoutSwap(tx(), expected, connection(null)),
+    ).rejects.toThrow(/could not be found/);
   });
 });

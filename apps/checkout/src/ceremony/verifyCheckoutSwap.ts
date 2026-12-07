@@ -5,7 +5,13 @@ import {
   describeTransaction,
   TOKEN_PROGRAM_ID,
 } from '@prydd/smart-account';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import {
+  AddressLookupTableAccount,
+  Connection,
+  PublicKey,
+  VersionedTransaction,
+} from '@solana/web3.js';
+import { solanaRpcUrl } from '../lib/config';
 import { USDC_MINT } from '../lib/usdc';
 import { CheckoutSpendMismatchError } from './verifySpend';
 
@@ -34,6 +40,7 @@ export interface ExpectedCheckoutSwap {
 export function checkCheckoutSwap(
   unsignedTxBase64: string,
   expected: ExpectedCheckoutSwap,
+  lookupTables: readonly AddressLookupTableAccount[] = [],
 ): string | null {
   const usdc = USDC_MINT[expected.executionCluster];
   if (!usdc) return 'it is for a network this checkout does not pay on';
@@ -62,6 +69,7 @@ export function checkCheckoutSwap(
   for (const vault of keys) {
     const description = describeTransaction(unsignedTxBase64, {
       addresses: { vault },
+      lookupTables,
     });
     if (description.kind !== 'checkout-swap') {
       if (description.kind === 'unknown') lastReason = description.reason;
@@ -92,10 +100,45 @@ export function checkCheckoutSwap(
   return `it is not a payment (${lastReason})`;
 }
 
-export function assertCheckoutSwap(
+/**
+ * Reads the lookup tables a payment references from the chain. Every swap
+ * route uses them, and they are read from Solana rather than taken from the
+ * backend, which is the party being checked.
+ */
+export async function loadLookupTables(
+  unsignedTxBase64: string,
+  connection: Pick<Connection, 'getAddressLookupTable'>,
+): Promise<AddressLookupTableAccount[]> {
+  let lookups;
+  try {
+    lookups = VersionedTransaction.deserialize(
+      Buffer.from(unsignedTxBase64, 'base64'),
+    ).message.addressTableLookups;
+  } catch {
+    return [];
+  }
+  return Promise.all(
+    lookups.map(async ({ accountKey }) => {
+      const { value } = await connection.getAddressLookupTable(accountKey);
+      if (!value) {
+        throw new CheckoutSpendMismatchError(
+          'it uses an address list that could not be found',
+        );
+      }
+      return value;
+    }),
+  );
+}
+
+export async function assertCheckoutSwap(
   unsignedTxBase64: string,
   expected: ExpectedCheckoutSwap,
-): void {
-  const reason = checkCheckoutSwap(unsignedTxBase64, expected);
+  connection: Pick<Connection, 'getAddressLookupTable'> = new Connection(
+    solanaRpcUrl(expected.executionCluster),
+    'confirmed',
+  ),
+): Promise<void> {
+  const lookupTables = await loadLookupTables(unsignedTxBase64, connection);
+  const reason = checkCheckoutSwap(unsignedTxBase64, expected, lookupTables);
   if (reason) throw new CheckoutSpendMismatchError(reason);
 }

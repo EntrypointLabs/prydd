@@ -173,7 +173,7 @@ export function usePasskeyCeremony() {
       usdcSettlementRaw: string,
       payWith: PayWith,
     ): Promise<string> => {
-      assertCheckoutSwap(unsignedTxBase64, {
+      await assertCheckoutSwap(unsignedTxBase64, {
         signerAddress,
         executionCluster,
         usdcSettlementRaw,
