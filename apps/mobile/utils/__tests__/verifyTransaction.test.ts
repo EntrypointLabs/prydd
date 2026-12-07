@@ -17,6 +17,9 @@ import {
   associatedTokenAddress,
   buildAddCheckoutSwapPolicy,
   buildApproveSettingsChange,
+  buildMoveCheckoutSwapPolicy,
+  deriveProposalAddress,
+  describeTransaction,
   buildExecuteSettingsChange,
   buildRejectSettingsChange,
   deriveAccountAddresses,
@@ -914,5 +917,171 @@ describe("checkoutSwapConfig", () => {
       guard: primary.toBase58(),
       settlementOwner: approval.toBase58(),
     });
+  });
+});
+
+describe("checkSettings on a passkey replacement that moves the checkout rule", () => {
+  const guard = Keypair.generate().publicKey;
+  const settlementOwner = Keypair.generate().publicKey;
+  const newPrimary = Keypair.generate().publicKey;
+  const rule = {
+    guard: guard.toBase58(),
+    settlementOwner: settlementOwner.toBase58(),
+    usdcMint: USDC.toBase58(),
+  };
+  const signers = { primary: newPrimary.toBase58(), approval: keys.approval };
+  const moveOf = (
+    over: { guard?: PublicKey; owner?: PublicKey; primary?: PublicKey } = {}
+  ) =>
+    buildMoveCheckoutSwapPolicy({
+      addresses,
+      seed: 3n,
+      guard: over.guard ?? guard,
+      terms: {
+        settlementMint: USDC,
+        settlementAccount: associatedTokenAddress(
+          over.owner ?? settlementOwner,
+          USDC,
+          TOKEN_PROGRAM_ID
+        ),
+        vaultSettlementAccount: associatedTokenAddress(
+          addresses.vault,
+          USDC,
+          TOKEN_PROGRAM_ID
+        ),
+      },
+      newPrimary: over.primary ?? newPrimary,
+      proposer: approval,
+      rentPayer: feePayer,
+      transactionIndex: 8n,
+    }).propose;
+  const staged = (instructions = moveOf()) => {
+    const described = describeTransaction(compile(instructions), {
+      addresses,
+    });
+    if (described.kind !== "settings") throw new Error("not a change");
+    return {
+      settings: addresses.settings,
+      proposal: deriveProposalAddress(addresses.settings, 8n),
+      transactionIndex: 8n,
+      actions: described.actions,
+    };
+  };
+  const propose = (instructions = moveOf()) =>
+    compile([
+      ...instructions,
+      buildApproveSettingsChange({
+        addresses,
+        transactionIndex: 8n,
+        signer: approval,
+      }),
+    ]);
+  const moving = {
+    vault,
+    signers,
+    transactionIndex: "8",
+    checkoutSwapMove: rule,
+  };
+  const execute = (indexes = [8n, 9n]) =>
+    compile(
+      indexes.map((transactionIndex) =>
+        buildExecuteSettingsChange({
+          addresses,
+          transactionIndex,
+          signer: approval,
+          rentPayer: feePayer,
+        })
+      )
+    );
+  const landing = (move = staged()) => ({
+    vault,
+    signers,
+    transactionIndex: "9",
+    checkoutSwapMove: rule,
+    pairedMove: { transactionIndex: "8", staged: move },
+  });
+
+  it("accepts the move to the new passkey beside Prydd's guard", () => {
+    expect(checkSettings(propose(), moving)).toBeNull();
+  });
+
+  it("refuses the move when this build was not configured for it", () => {
+    expect(
+      checkSettings(propose(), { ...moving, checkoutSwapMove: undefined })
+    ).toBe("it rewrites a checkout rule that was not part of this change");
+  });
+
+  it("refuses a move to another co-signer or that keeps a different passkey", () => {
+    const reason =
+      "it lets a key other than Prydd's checkout key pay with your passkey";
+    expect(
+      checkSettings(
+        propose(moveOf({ guard: Keypair.generate().publicKey })),
+        moving
+      )
+    ).toBe(reason);
+    expect(checkSettings(propose(moveOf({ primary })), moving)).toBe(reason);
+  });
+
+  it("refuses a move that pays someone other than Prydd", () => {
+    expect(
+      checkSettings(
+        propose(moveOf({ owner: Keypair.generate().publicKey })),
+        moving
+      )
+    ).toBe("it lets a checkout pay someone other than Prydd");
+  });
+
+  it("accepts the move and the replacement landing together, move first", () => {
+    expect(checkSettings(execute(), landing())).toBeNull();
+  });
+
+  it("refuses landing two changes when only one was asked for", () => {
+    expect(
+      checkSettings(execute(), {
+        vault,
+        signers,
+        transactionIndex: "9",
+      })
+    ).toBe("it lands a change that was not part of this request");
+  });
+
+  it("refuses landing them in the other order", () => {
+    expect(checkSettings(execute([9n, 8n]), landing())).toBe(
+      "it lands a different change"
+    );
+  });
+
+  it("refuses landing a change that is not the move beside the replacement", () => {
+    expect(checkSettings(execute(), landing(null as never))).toBe(
+      "the change it lands beside this one could not be read"
+    );
+    expect(
+      checkSettings(
+        execute(),
+        landing(staged(moveOf({ guard: Keypair.generate().publicKey })))
+      )
+    ).toBe(
+      "it lets a key other than Prydd's checkout key pay with your passkey"
+    );
+    const removal = buildRemoveSpendingLimit({
+      addresses,
+      spendingLimitSeed: 1n,
+      currentLimit: {
+        policy: spendingLimitPolicy,
+        mint: USDC,
+        maxPerUse: 1n,
+        maxPerPeriod: 1n,
+        remainingInPeriod: 1n,
+        period: "Daily",
+        destinations: [],
+      },
+      signers: [{ key: approval, permissions: { mask: 7 } }],
+      proposer: approval,
+      transactionIndex: 8n,
+    }).propose;
+    expect(checkSettings(execute(), landing(staged(removal)))).toBe(
+      "it lands a change that was not part of this request"
+    );
   });
 });

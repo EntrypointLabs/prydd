@@ -118,6 +118,20 @@ export interface ExpectedSettings {
    * checkout-swap rule pinned to these keys. Absent, that rule is refused.
    */
   checkoutSwap?: ExpectedCheckoutSwap;
+  /**
+   * Allows one rewrite of the checkout-swap rule, and only one that moves it
+   * to `signers.primary` beside this guard with its pinned terms unchanged.
+   */
+  checkoutSwapMove?: ExpectedCheckoutSwap;
+  /**
+   * The change that moves the checkout-swap rule, executed just before
+   * `transactionIndex` in the same message. The move as read from the chain
+   * must be the one `checkoutSwapMove` allows.
+   */
+  pairedMove?: {
+    transactionIndex: string;
+    staged: StagedSettingsChange | null;
+  };
 }
 
 /**
@@ -161,6 +175,7 @@ interface Budget {
   addSigners: number;
   removeSigners: number;
   checkoutSwapCreates: number;
+  checkoutSwapMoves: number;
 }
 
 function describe(
@@ -670,7 +685,8 @@ function swapRewriteMismatch(
 function actionAllowed(
   action: SettingsChangeAction,
   expected: ExpectedSettings,
-  budget: Budget
+  budget: Budget,
+  settings: PublicKey
 ): string | null {
   switch (action.kind) {
     case "add-signer": {
@@ -734,6 +750,12 @@ function actionAllowed(
       return null;
     }
     case "policy-update": {
+      if (
+        action.terms.kind === "program-interaction" &&
+        action.terms.checkoutSwap
+      ) {
+        return checkoutSwapMoveAllowed(action, expected, budget, settings);
+      }
       // Moving a signer rewrites the rules that name it, because an update
       // replaces the whole policy. What must not survive is the key the change
       // is retiring: a rule that still names it would leave the old phone able
@@ -769,16 +791,50 @@ function checkoutSwapAllowed(
   expected: ExpectedSettings,
   budget: Budget
 ): string | null {
-  const { terms } = action;
   const rule = expected.checkoutSwap;
   if (!rule || budget.checkoutSwapCreates <= 0) {
     return "it sets up a checkout rule that was not part of this change";
   }
-  if (terms.kind !== "program-interaction" || !terms.checkoutSwap) {
-    return "it sets up a different kind of checkout rule";
-  }
   if (action.seed !== CHECKOUT_SWAP_POLICY_SEED) {
     return "it puts the checkout rule in a different place";
+  }
+  const mismatch = checkoutRuleMismatch(action.terms, rule, expected);
+  if (mismatch) return mismatch;
+  budget.checkoutSwapCreates -= 1;
+  return null;
+}
+
+function checkoutSwapMoveAllowed(
+  action: Extract<SettingsChangeAction, { kind: "policy-update" }>,
+  expected: ExpectedSettings,
+  budget: Budget,
+  settings: PublicKey
+): string | null {
+  const rule = expected.checkoutSwapMove;
+  if (!rule || budget.checkoutSwapMoves <= 0) {
+    return "it rewrites a checkout rule that was not part of this change";
+  }
+  if (
+    !action.policy.equals(
+      derivePolicyAddress(settings, CHECKOUT_SWAP_POLICY_SEED)
+    )
+  ) {
+    return "it rewrites a checkout rule in a different place";
+  }
+  const mismatch = checkoutRuleMismatch(action.terms, rule, expected);
+  if (mismatch) return mismatch;
+  budget.checkoutSwapMoves -= 1;
+  return null;
+}
+
+/** Whether the rule is exactly the checkout-swap rule this build agrees to. */
+function checkoutRuleMismatch(
+  terms: PolicyTerms,
+  rule: ExpectedCheckoutSwap,
+  expected: ExpectedSettings
+): string | null {
+  if (terms.kind !== "program-interaction" || !terms.checkoutSwap) {
+    return "it sets up a different kind of checkout rule";
   }
   const named = terms.signers.map((s) => s.toBase58());
   if (
@@ -819,7 +875,6 @@ function checkoutSwapAllowed(
   ) {
     return "it lets a checkout swap into another account";
   }
-  budget.checkoutSwapCreates -= 1;
   return null;
 }
 
@@ -844,6 +899,9 @@ function settingsMismatch(
   description: TransactionDescription,
   expected: ExpectedSettings
 ): string | null {
+  if (description.kind === "paired-execute") {
+    return pairedExecuteMismatch(description, expected);
+  }
   // A later step of a change staged earlier carries votes and no actions.
   if (description.kind === "vote") {
     if (description.vault.toBase58() !== expected.vault) {
@@ -877,9 +935,15 @@ function settingsMismatch(
     addSigners: expected.maxAddSigners ?? 0,
     removeSigners: expected.maxRemoveSigners ?? 0,
     checkoutSwapCreates: expected.checkoutSwap ? 1 : 0,
+    checkoutSwapMoves: expected.checkoutSwapMove ? 1 : 0,
   };
   for (const action of description.actions) {
-    const reason = actionAllowed(action, expected, budget);
+    const reason = actionAllowed(
+      action,
+      expected,
+      budget,
+      description.settings
+    );
     if (reason) return reason;
   }
 
@@ -910,6 +974,73 @@ function settingsMismatch(
     return "it does not take away the spending rule this change is for";
   }
   return null;
+}
+
+/**
+ * An execute of the checkout-swap move and the change it travels with, in that
+ * order. The move carries no actions in this message, so it is held to the
+ * rewrite read off the chain: otherwise any approved change waiting on the
+ * Account could ride along as "the move".
+ */
+function pairedExecuteMismatch(
+  description: Extract<TransactionDescription, { kind: "paired-execute" }>,
+  expected: ExpectedSettings
+): string | null {
+  const paired = expected.pairedMove;
+  if (!paired || expected.transactionIndex === undefined) {
+    return "it lands a change that was not part of this request";
+  }
+  if (description.vault.toBase58() !== expected.vault) {
+    return "it lands a change on another account";
+  }
+  if (description.signer.toBase58() !== expected.signers.approval) {
+    return "it is signed by a key this phone does not hold";
+  }
+  const [move, change] = description.proposals;
+  const pin = (index: string) =>
+    deriveProposalAddress(description.settings, BigInt(index));
+  if (
+    !move.equals(pin(paired.transactionIndex)) ||
+    !change.equals(pin(expected.transactionIndex))
+  ) {
+    return "it lands a different change";
+  }
+  const staged = paired.staged;
+  if (!staged || !staged.proposal.equals(move)) {
+    return "the change it lands beside this one could not be read";
+  }
+  const [action] = staged.actions;
+  if (staged.actions.length !== 1 || action?.kind !== "policy-update") {
+    return "it lands a change that was not part of this request";
+  }
+  const budget: Budget = {
+    policyCreates: 0,
+    policyUpdates: 0,
+    policyRemovals: 0,
+    addSigners: 0,
+    removeSigners: 0,
+    checkoutSwapCreates: 0,
+    checkoutSwapMoves: 1,
+  };
+  return actionAllowed(action, expected, budget, description.settings);
+}
+
+/**
+ * The proposals a transaction executes when it lands two changes at once,
+ * the first being the one its message does not describe.
+ */
+export function pairedProposals(
+  base64: string,
+  vault: string
+): { settings: PublicKey; proposals: [PublicKey, PublicKey] } | null {
+  try {
+    const description = describe(base64, vault);
+    return description.kind === "paired-execute"
+      ? { settings: description.settings, proposals: description.proposals }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface ExpectedProvisioning {

@@ -433,6 +433,7 @@ export const PrimaryRotationStepSchema = z.object({
   done: z.boolean(),
   step: z
     .enum([
+      "propose-checkout",
       "propose",
       "approve-approval",
       "approve-recovery",
@@ -445,6 +446,7 @@ export const PrimaryRotationStepSchema = z.object({
   needsApprovalSignature: z.boolean().optional(),
   executableAt: z.string().optional(),
   newPrimarySigner: z.string().optional(),
+  checkoutChangeIndex: z.string().optional(),
 });
 export type PrimaryRotationStep = z.infer<typeof PrimaryRotationStepSchema>;
 
