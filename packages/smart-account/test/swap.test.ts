@@ -804,6 +804,36 @@ describe("reading what a route commits to", () => {
     });
   });
 
+  // Recorded from Jupiter's live API: 300 WIF to USDC through a Whirlpool
+  // then Hadron, and 1 SOL to USDC through Obsidian. Both venues sit past
+  // where Jupiter's interface ended when the layouts were first generated.
+  it("reads a live route through Hadron", () => {
+    const data = Buffer.from(
+      "c1209b3341d69c8103020000002f0000640001d50164010200a3e111000000" +
+        "00c9dc450200000000640000",
+      "hex",
+    );
+    expect(readJupiterRouteTerms(data)).toEqual({
+      amountIn: 300_000_000n,
+      quotedAmountOut: 38_132_937n,
+      slippageBps: 100,
+      platformFeeBps: 0,
+    });
+  });
+
+  it("reads a live route through Obsidian", () => {
+    const data = Buffer.from(
+      "c1209b3341d69c810001000000d664000100ca9a3b000000005379ac0300000000640000",
+      "hex",
+    );
+    expect(readJupiterRouteTerms(data)).toEqual({
+      amountIn: 1_000_000_000n,
+      quotedAmountOut: 61_634_899n,
+      slippageBps: 100,
+      platformFeeBps: 0,
+    });
+  });
+
   it("refuses terms appended after the ones the program will read", () => {
     const data = Buffer.concat([
       DISCRIMINATOR,

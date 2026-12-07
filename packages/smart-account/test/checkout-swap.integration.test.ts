@@ -22,7 +22,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { accounts } from "@sqds/smart-account";
-import { LiteSVM } from "litesvm";
+import { LiteSVM } from "./litesvm.js";
 import { describe, expect, it } from "vitest";
 
 import {

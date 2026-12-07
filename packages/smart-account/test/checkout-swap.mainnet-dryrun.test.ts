@@ -14,6 +14,10 @@
  *
  * SQUADS_FIXTURES=<dir holding program.so and program-config.json> runs the
  * same payments on another Squads build, such as devnet's.
+ *
+ * Each venue in DRYRUN_VENUES (comma-separated Jupiter labels) also gets a
+ * payment with every quote restricted to it, so a venue Jupiter rarely picks
+ * is still proved. A venue Jupiter offers no route into USDC through skips.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,18 +34,29 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { accounts } from "@sqds/smart-account";
-import { FailedTransactionMetadata, LiteSVM } from "litesvm";
+import { FailedTransactionMetadata, LiteSVM } from "./litesvm.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // The backend imports the package by name, which can resolve to another
 // checkout's build; point every copy at the source under test.
 const backendPackage = await vi.hoisted(async () => {
+  const { existsSync } = await import("node:fs");
   const { createRequire } = await import("node:module");
-  const { dirname, join } = await import("node:path");
-  const resolved = createRequire(
-    join(import.meta.dirname, "../../../apps/backend/package.json"),
-  ).resolve("@prydd/smart-account");
-  return { cjs: resolved, esm: join(dirname(resolved), "index.mjs") };
+  const { join } = await import("node:path");
+  // Located by folder rather than resolved, so a dist that is missing or
+  // mid-rebuild cannot fail the suite before its skip check runs.
+  const lookup =
+    createRequire(
+      join(import.meta.dirname, "../../../apps/backend/package.json"),
+    ).resolve.paths("@prydd/smart-account") ?? [];
+  const root =
+    lookup
+      .map((dir) => join(dir, "@prydd/smart-account"))
+      .find((dir) => existsSync(dir)) ?? join(import.meta.dirname, "..");
+  return {
+    cjs: join(root, "dist/index.cjs"),
+    esm: join(root, "dist/index.mjs"),
+  };
 });
 vi.mock("@prydd/smart-account", () => vi.importActual("../src/index.js"));
 vi.mock(backendPackage.esm, () => vi.importActual("../src/index.js"));
@@ -57,11 +72,13 @@ import {
 } from "../src/index.js";
 import { ProvisioningService } from "../../../apps/backend/src/account/provisioning.service";
 import { PRICE_BUFFER } from "../../../apps/backend/src/coingecko/payable-holding";
+import { CheckoutSwapUnavailableError } from "../../../apps/backend/src/checkout-swap/checkout-swap.errors";
 import { CheckoutSwapService } from "../../../apps/backend/src/checkout-swap/checkout-swap.service";
 import type { RankedOption } from "../../../apps/backend/src/checkout-swap/pay-options";
 import { CheckoutGuardSigner } from "../../../apps/backend/src/settlement/checkout-guard.signer";
 import { CheckoutSwapSettlement } from "../../../apps/backend/src/settlement/checkout-swap-settlement";
 import { JupiterSwapAdapter } from "../../../apps/backend/src/swap/jupiter-swap.adapter";
+import { NoSwapRouteError } from "../../../apps/backend/src/swap/swap.errors";
 import { Web3SwapChain } from "../../../apps/backend/src/swap/swap-chain.web3";
 import type { SwapPrice } from "../../../apps/backend/src/swap/swap.interface";
 
@@ -90,6 +107,7 @@ const TOKENS = [
   { symbol: "JUP", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" },
   { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm" },
 ];
+const DECIMALS: Record<string, number> = { BONK: 5, JUP: 6, WIF: 6 };
 
 const ROUTE_INSTRUCTIONS: Record<string, string> = {
   [Buffer.from(JUPITER_SHARED_ROUTE_DISCRIMINATOR).toString("hex")]:
@@ -155,10 +173,18 @@ class MainnetBackedSvm {
     ];
   }
 
-  async hydrate(keys: PublicKey[]) {
-    const missing = keys.filter(
-      (k) => !this.local.has(k.toBase58()) && !this.svm.getAccount(k),
-    );
+  /**
+   * Copies in the accounts `keys` names that are missing locally. With
+   * `refresh`, mainnet's accounts already copied are read again too, so a
+   * transaction runs against one moment of mainnet: proprietary venues refuse
+   * an oracle that is many slots older than the clock.
+   */
+  async hydrate(keys: PublicKey[], { refresh = false } = {}) {
+    const missing = keys.filter((k) => {
+      if (this.local.has(k.toBase58())) return false;
+      const known = this.svm.getAccount(k);
+      return !known || (refresh && !known.executable);
+    });
     for (let i = 0; i < missing.length; i += 100) {
       const chunk = missing.slice(i, i + 100);
       const { context, value } =
@@ -213,7 +239,7 @@ class MainnetBackedSvm {
   }
 
   async simulate(tx: VersionedTransaction) {
-    await this.hydrate(this.keysOf(tx));
+    await this.hydrate(this.keysOf(tx), { refresh: true });
     this.svm.withSigverify(false);
     try {
       const result = this.svm.simulateTransaction(tx);
@@ -254,16 +280,14 @@ class MainnetBackedSvm {
 interface Outcome {
   symbol: string;
   ok: boolean;
-  /** Venues LiteSVM cannot run, routed around here and nowhere else. */
-  harnessExcluded: string[];
   instructions: string[];
   venues: string;
   bytes?: number;
   units?: number;
   attempts: string[];
   error?: string;
-  /** The backend's own attempts before a venue had to be routed around. */
-  firstRun?: { instructions: string[]; attempts: string[]; blockedBy: string };
+  /** The venues every quote was restricted to, when proving one venue. */
+  dexes?: string;
 }
 
 const outcomes: Outcome[] = [];
@@ -313,15 +337,44 @@ function execute(
 }
 
 async function usdPrice(mint: string): Promise<number> {
-  const response = await fetch(`https://lite-api.jup.ag/price/v3?ids=${mint}`);
-  const body = (await response.json()) as Record<string, { usdPrice: number }>;
-  return body[mint]!.usdPrice;
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetch(
+      `https://lite-api.jup.ag/price/v3?ids=${mint}`,
+    ).catch(() => null);
+    const body = (await response?.json().catch(() => null)) as Record<
+      string,
+      { usdPrice: number } | undefined
+    > | null;
+    const price = body?.[mint]?.usdPrice;
+    if (price) return price;
+    if (attempt === 4) throw new Error(`no USD price for ${mint}`);
+    await new Promise((resolve) => setTimeout(resolve, 1_500 * attempt));
+  }
+}
+
+/**
+ * Restricts every quote the adapter asks for to `dexes`, so a payment is made
+ * through one venue on purpose rather than whenever Jupiter happens to pick it.
+ */
+function restrictQuotes(adapter: JupiterSwapAdapter, dexes: string) {
+  const patched = adapter as unknown as {
+    request: (path: string, init?: RequestInit) => Promise<unknown>;
+  };
+  const request = patched.request.bind(adapter);
+  patched.request = (path, init) =>
+    request(
+      path.startsWith("/quote?")
+        ? `${path}&dexes=${encodeURIComponent(dexes)}`
+        : path,
+      init,
+    );
 }
 
 async function payWith(
   symbol: string,
   mint: string,
   outcome: Outcome,
+  dexes?: string,
 ): Promise<void> {
   outcome.instructions = [];
   outcome.attempts = [];
@@ -415,6 +468,7 @@ async function payWith(
       const tx = VersionedTransaction.deserialize(
         Buffer.from(await this.signTransaction(wire), "base64"),
       );
+      await chain.hydrate(chain.keysOf(tx), { refresh: true });
       this.sent.push(execute(chain, tx));
       return base58.decode(tx.signatures[0]!);
     },
@@ -503,17 +557,12 @@ async function payWith(
   tokenAccount(svm, vaultInput, input, addresses.vault, holding);
 
   const adapter = new JupiterSwapAdapter(config);
+  if (dexes) restrictQuotes(adapter, dexes);
   const quote = adapter.quote.bind(adapter);
   const route = adapter.route.bind(adapter);
   let lastPrice: SwapPrice | null = null;
   adapter.quote = async (params) => {
-    const priced = await quote({
-      ...params,
-      excludeVenues: [
-        ...(params.excludeVenues ?? []),
-        ...outcome.harnessExcluded,
-      ],
-    });
+    const priced = await quote(params);
     outcome.attempts.push(
       `quote in=${priced.amountInRaw} out=${priced.amountOutRaw} direct=${!!params.directOnly}` +
         ` excluded=${params.excludeVenues?.join(",") || "-"} venues=${priced.venues.join(">")}`,
@@ -548,9 +597,20 @@ async function payWith(
       throw err;
     }
   };
+  const draft = swapChain.draft.bind(swapChain);
+  swapChain.draft = (params) => {
+    try {
+      return draft(params);
+    } catch (err) {
+      outcome.attempts.push(
+        `draft refused: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw err;
+    }
+  };
   const draftSize = (params: Parameters<typeof compile>[0]) => {
     try {
-      return Buffer.from(swapChain.draft(params), "base64").length;
+      return Buffer.from(draft(params), "base64").length;
     } catch {
       return "over 1232";
     }
@@ -716,14 +776,62 @@ async function payWith(
 }
 
 /**
- * Venues whose programs are built for SBPF v3, which this LiteSVM cannot
- * load. Mainnet runs them; only the local replay has to route around them.
+ * Venues proved one at a time. Some only quote SOL against USDC, so each is
+ * paired with a common pool that takes the held token to SOL first.
  */
-const UNLOADABLE_VENUES: Record<string, string> = {
-  BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi: "BisonFi",
-  ojh19ojaKduoJZuaJADhcVGp4xt1TcdAvZmpVsCorch: "Scorch",
-  DRVSpZ2YUYYKgZP8XtLhAGtT1zYSCKzeHfb4DgRnrgqD: "Deriverse",
-};
+const VENUES = (process.env.DRYRUN_VENUES ?? "Hadron,Scorch,BisonFi,Deriverse")
+  .split(",")
+  .filter(Boolean);
+const FIRST_HOPS = ["", "Whirlpool", "Meteora DLMM", "Raydium CLMM", "Raydium"];
+
+async function pay(
+  outcome: Outcome,
+  symbol: string,
+  mint: string,
+  dexes?: string,
+): Promise<void> {
+  try {
+    await payWith(symbol, mint, outcome, dexes);
+  } catch (err) {
+    outcome.error = (err instanceof Error ? err.message : String(err)).slice(
+      0,
+      4000,
+    );
+    throw err;
+  }
+}
+
+/** Every held token and pool pairing Jupiter will route through `venue`. */
+async function* routesThrough(
+  venue: string,
+): AsyncGenerator<{ symbol: string; mint: string; dexes: string }> {
+  const adapter = new JupiterSwapAdapter(
+    configOf({
+      JUPITER_SWAP_API_URL:
+        process.env.JUPITER_SWAP_API_URL ?? "https://lite-api.jup.ag/swap/v1",
+      JUPITER_API_KEY: process.env.JUPITER_API_KEY,
+    }),
+  );
+  for (const { symbol, mint } of TOKENS) {
+    const price = await usdPrice(mint);
+    const decimals = DECIMALS[symbol]!;
+    const amount = BigInt(Math.ceil((ORDER_USD / price) * 10 ** decimals));
+    for (const hop of FIRST_HOPS) {
+      const dexes = hop ? `${venue},${hop}` : venue;
+      const restricted = Object.create(adapter) as JupiterSwapAdapter;
+      restrictQuotes(restricted, dexes);
+      const quoted = await restricted
+        .quote({
+          inputMint: mint,
+          outputMint: USDC,
+          amountInRaw: amount.toString(),
+          slippageBps: 100,
+        })
+        .catch(() => null);
+      if (quoted?.venues.includes(venue)) yield { symbol, mint, dexes };
+    }
+  }
+}
 
 describe.skipIf(!ENABLED)(
   "paying a merchant from a held token, on live mainnet state",
@@ -737,40 +845,58 @@ describe.skipIf(!ENABLED)(
       }
     });
 
+    const fresh = (symbol: string): Outcome => {
+      const outcome: Outcome = {
+        symbol,
+        ok: false,
+        instructions: [],
+        venues: "",
+        attempts: [],
+      };
+      outcomes.push(outcome);
+      return outcome;
+    };
+
     for (const { symbol, mint } of TOKENS) {
       it(`pays from ${symbol}`, async () => {
-        const outcome: Outcome = {
-          symbol,
-          ok: false,
-          harnessExcluded: [],
-          instructions: [],
-          venues: "",
-          attempts: [],
-          firstRun: undefined,
-        };
-        outcomes.push(outcome);
-        for (;;) {
-          try {
-            await payWith(symbol, mint, outcome);
-            break;
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            const program = /cannot load program (\w+)/.exec(message)?.[1];
-            const venue = program && UNLOADABLE_VENUES[program];
-            if (!venue || outcome.harnessExcluded.includes(venue)) {
-              outcome.error = message.slice(0, 4000);
-              throw err;
-            }
-            outcome.firstRun ??= {
-              instructions: outcome.instructions,
-              attempts: outcome.attempts,
-              blockedBy: venue,
-            };
-            outcome.harnessExcluded.push(venue);
-          }
-        }
+        const outcome = fresh(symbol);
+        await pay(outcome, symbol, mint);
         expect(outcome.instructions.at(-1)).toBe("shared_accounts_route");
       }, 180_000);
+    }
+
+    for (const venue of VENUES) {
+      // Jupiter may quote a route through the venue that the backend then
+      // routes around, as it must when the route will not fit in one
+      // transaction, so each pairing is tried until one pays through it.
+      it(`pays through ${venue}`, async (ctx) => {
+        let offered = false;
+        for await (const found of routesThrough(venue)) {
+          offered = true;
+          const outcome = fresh(found.symbol);
+          outcome.dexes = found.dexes;
+          try {
+            await pay(outcome, found.symbol, found.mint, found.dexes);
+          } catch (err) {
+            // Only a payment the backend declined to build moves on; one that
+            // was built and then failed to execute is the failure to report.
+            if (
+              err instanceof CheckoutSwapUnavailableError ||
+              err instanceof NoSwapRouteError
+            ) {
+              continue;
+            }
+            throw err;
+          }
+          expect(outcome.instructions.at(-1)).toBe("shared_accounts_route");
+          if (outcome.venues.split(" > ").includes(venue)) return;
+        }
+        if (!offered) {
+          ctx.skip(`Jupiter offers no route into USDC through ${venue}`);
+          return;
+        }
+        expect.fail(`every route through ${venue} was routed around`);
+      }, 600_000);
     }
   },
 );

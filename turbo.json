@@ -21,7 +21,8 @@
         "SQUADS_FIXTURES",
         "JUPITER_SWAP_API_URL",
         "JUPITER_API_KEY",
-        "DRYRUN_REPORT"
+        "DRYRUN_REPORT",
+        "DRYRUN_VENUES"
       ]
     },
     "size": {

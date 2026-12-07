@@ -19,7 +19,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { accounts, instructions, utils } from "@sqds/smart-account";
-import { LiteSVM } from "litesvm";
+import { LiteSVM } from "./litesvm.js";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -106,7 +106,7 @@ function decode<T>(svm: LiteSVM, address: PublicKey, from: unknown): T {
 }
 
 function setUp({ timeLockSeconds = SETTINGS_TIME_LOCK } = {}): Harness {
-  const svm = new LiteSVM();
+  const svm = new LiteSVM().withLegacyRent();
   svm.addProgramFromFile(PROGRAM_ADDRESS, PROGRAM_SO);
 
   const raw = JSON.parse(readFileSync(PROGRAM_CONFIG, "utf8"));
