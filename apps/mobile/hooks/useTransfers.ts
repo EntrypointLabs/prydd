@@ -134,7 +134,9 @@ export function usePendingWatch(hasPending = false) {
           head.status === "CONFIRMED" &&
           // The Consumer just moved this themselves, and the leg that arrives
           // first may be the receipt token, which they never asked for.
-          head.earn === undefined;
+          head.earn === undefined &&
+          // USDC a sale to a bank swapped into, on its way straight out.
+          (head.ramp?.direction !== "send" || head.ramp.refund === true);
 
         if (wasWatching && isNewArrival) showToast(arrivalLabel(head));
       }

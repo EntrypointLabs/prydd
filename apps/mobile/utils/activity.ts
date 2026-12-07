@@ -714,7 +714,7 @@ export function arrivalLabel(row: TransferRow): string {
   if (row.ramp?.refund)
     return `Refunded ${formatDollarsMinor(row.amountRaw, decimals)}`;
   // A naira deposit arrives as the naira the Consumer paid in.
-  if (row.ramp)
+  if (row.ramp?.direction === "receive")
     return `Received ${formatNaira(row.ramp.fiatAmountMinor, row.ramp.fiatDecimals)}`;
   const { symbol } = describeToken(row.mint, row.tokenSymbol, row.tokenName);
   if (symbol === "USDC")

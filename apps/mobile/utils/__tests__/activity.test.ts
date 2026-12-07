@@ -454,6 +454,23 @@ describe("balance selectors", () => {
       ).toBe("Received $10.00");
     });
 
+    it("never names a bank payout's naira as received", () => {
+      expect(
+        arrivalLabel(
+          row({
+            mint: USDC_MINT,
+            amountRaw: "6862917",
+            decimals: 6,
+            ramp: {
+              direction: "send",
+              fiatAmountMinor: "983100",
+              fiatDecimals: 2,
+            },
+          })
+        )
+      ).toBe("Received $6.86");
+    });
+
     it("omits a ticker it does not have", () => {
       expect(
         arrivalLabel(
