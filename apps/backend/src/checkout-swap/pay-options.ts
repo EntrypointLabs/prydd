@@ -8,11 +8,16 @@ export interface PayOption {
   verdict: PayableVerdict;
   reason: string | null;
   amountDisplay: string | null;
+  /**
+   * The same amount in base units. The popup sends it back as the most the
+   * shopper agreed to sell, so a fresh quote cannot quietly take more.
+   */
+  amountRaw: string | null;
   holdingDisplay: string | null;
 }
 
 /** A listed option plus what the backend needs to pay from it. */
-export interface RankedOption extends PayOption {
+export interface RankedOption extends Omit<PayOption, 'amountRaw'> {
   holdingUsd: number | null;
   decimals: number;
   holdingRaw: bigint;
@@ -106,6 +111,7 @@ export function toPayOption(option: RankedOption): PayOption {
     verdict: option.verdict,
     reason: option.reason,
     amountDisplay: option.amountDisplay,
+    amountRaw: option.amountNeededRaw?.toString() ?? null,
     holdingDisplay: option.holdingDisplay,
   };
 }

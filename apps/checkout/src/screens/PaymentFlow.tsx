@@ -49,6 +49,7 @@ function PaymentFlowInner({
   const [choiceUnavailable, setChoiceUnavailable] = useState(false);
   const [failed, setFailed] = useState(false);
   const [wrongPasskey, setWrongPasskey] = useState(false);
+  const confirmed = useRef<PayOption | null>(null);
   const inFlight = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const expired = useQuoteExpired(intent.expiresAt);
@@ -85,6 +86,14 @@ function PaymentFlowInner({
       if (result.route === 'checkout-swap') {
         if (!result.payWith) {
           throw new Error('a payment from another asset names no asset');
+        }
+        const shown = confirmed.current;
+        if (
+          shown?.amountRaw &&
+          (shown.mint !== result.payWith.mint ||
+            BigInt(result.payWith.amountRaw) > BigInt(shown.amountRaw))
+        ) {
+          throw new Error('the payment sells more than the shopper confirmed');
         }
         signedTxBase64 = await signCheckoutSwap(
           result.unsignedTxBase64,
@@ -175,6 +184,8 @@ function PaymentFlowInner({
     setBusy(true);
     setFailed(false);
     setWrongPasskey(false);
+    setChoiceUnavailable(false);
+    confirmed.current = null;
     analytics.track('checkout_confirmed', {
       amount_bucket: intentAmountBucket(intent),
     });
@@ -199,6 +210,8 @@ function PaymentFlowInner({
   const payWith = useCallback(
     (mint: string) => {
       if (!choice || inFlight.current || quoteExpired(intent.expiresAt)) return;
+      const option = choice.options.find((o) => o.mint === mint) ?? null;
+      confirmed.current = option;
       inFlight.current = true;
       const controller = new AbortController();
       abort.current = controller;
@@ -208,6 +221,7 @@ function PaymentFlowInner({
         authorize({
           reference: intent.reference,
           payWith: mint,
+          payWithMaxRaw: option?.amountRaw ?? undefined,
           sessionToken: choice.sessionToken,
         }),
         controller,
@@ -222,6 +236,14 @@ function PaymentFlowInner({
       the one you use in the Prydd app.
     </p>
   ) : null;
+
+  // With one payable asset no list was shown, so the refusal lands here.
+  const unavailableNotice =
+    choiceUnavailable && !choice ? (
+      <p role="alert" className="notice">
+        Your balance can&rsquo;t pay for this right now. Try again in a moment.
+      </p>
+    ) : null;
 
   if (choice) {
     return (
@@ -249,7 +271,7 @@ function PaymentFlowInner({
         onConfirm={run}
         onCancel={onCancel}
         busy={busy}
-        notice={wrongPasskeyNotice}
+        notice={wrongPasskeyNotice ?? unavailableNotice}
       />
     );
   }
@@ -257,7 +279,7 @@ function PaymentFlowInner({
   return (
     <PaymentSheet intent={intent}>
       {expired && !busy && <ExpiredNotice />}
-      {!busy && wrongPasskeyNotice}
+      {!busy && (wrongPasskeyNotice ?? unavailableNotice)}
       {failed ? (
         <>
           <p role="alert" className="notice">

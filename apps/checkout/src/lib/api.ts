@@ -81,6 +81,8 @@ export interface AuthorizeInput {
   providerToken?: string;
   /** The mint the shopper chose to pay from, after a `needs_choice`. */
   payWith?: string;
+  /** The amount of it the shopper was shown, which a swap may not exceed. */
+  payWithMaxRaw?: string;
   /** The Session a `needs_choice` handed back, carried on the follow-up call. */
   sessionToken?: string;
 }
@@ -103,6 +105,8 @@ export interface PayOption {
   reason: string | null;
   /** What the order takes from this asset, e.g. "1.55M BONK"; null unless payable. */
   amountDisplay: string | null;
+  /** `amountDisplay` in base units. Absent from older backends. */
+  amountRaw?: string | null;
   holdingDisplay: string | null;
 }
 

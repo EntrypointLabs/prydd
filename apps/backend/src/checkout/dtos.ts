@@ -13,6 +13,11 @@ export const AuthorizeBodySchema = z.object({
     .string()
     .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/)
     .optional(),
+  /** The amount of `payWith` the shopper was shown, in base units. */
+  payWithMaxRaw: z
+    .string()
+    .regex(/^[1-9]\d{0,19}$/)
+    .optional(),
 });
 export type AuthorizeBody = z.infer<typeof AuthorizeBodySchema>;
 
@@ -93,6 +98,7 @@ export const PayOptionSchema = z.object({
   ]),
   reason: z.string().nullable(),
   amountDisplay: z.string().nullable(),
+  amountRaw: z.string().nullable(),
   holdingDisplay: z.string().nullable(),
 });
 

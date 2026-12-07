@@ -193,6 +193,28 @@ describe('CheckoutSwapService.build', () => {
     expect(built.payWith.amountRaw).toBe(second);
   });
 
+  it('never sizes past the amount the shopper confirmed', async () => {
+    const { service, provider } = setup();
+    provider.quote.mockImplementation(
+      ({ amountInRaw }: { amountInRaw: string }) =>
+        Promise.resolve(price(amountInRaw, '11000000')),
+    );
+    await expect(
+      service.build({
+        consumerId: 'c1',
+        usdcSettlementRaw: '12000000',
+        option: bonk(),
+        maxAmountInRaw: 63_000_000_000n,
+      }),
+    ).rejects.toThrow(CheckoutSwapUnavailableError);
+    const asked = provider.quote.mock.calls.map((c) =>
+      BigInt(c[0].amountInRaw as string),
+    );
+    expect(asked.every((a) => a <= 63_000_000_000n)).toBe(true);
+    expect(asked).toContain(63_000_000_000n);
+    expect(buildCheckoutSwap).not.toHaveBeenCalled();
+  });
+
   it('refuses once the whole holding still falls short', async () => {
     const { service, provider } = setup();
     provider.quote.mockImplementation(

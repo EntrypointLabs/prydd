@@ -85,6 +85,8 @@ export class CheckoutSwapService {
     consumerId: string;
     usdcSettlementRaw: string;
     option: RankedOption;
+    /** The most the shopper agreed to sell, when they were shown an amount. */
+    maxAmountInRaw?: bigint;
   }): Promise<BuiltCheckoutSwap> {
     const { option } = params;
     if (option.verdict !== 'payable' || option.amountNeededRaw === undefined) {
@@ -118,7 +120,13 @@ export class CheckoutSwapService {
     ]);
     const owed = BigInt(params.usdcSettlementRaw);
 
-    let amountIn = option.amountNeededRaw;
+    const ceiling =
+      params.maxAmountInRaw !== undefined &&
+      params.maxAmountInRaw < option.holdingRaw
+        ? params.maxAmountInRaw
+        : option.holdingRaw;
+    let amountIn =
+      option.amountNeededRaw > ceiling ? ceiling : option.amountNeededRaw;
     let directOnly = false;
     const avoid = new Set<string>();
     // A refused multi-venue route names every venue it passes through, not
@@ -157,15 +165,18 @@ export class CheckoutSwapService {
         price.slippageBps,
       );
       if (floor < owed) {
-        if (amountIn >= option.holdingRaw || floor === 0n) {
-          refusal = 'the holding no longer covers the order';
+        if (amountIn >= ceiling || floor === 0n) {
+          refusal =
+            ceiling < option.holdingRaw
+              ? 'the price moved past the amount the shopper confirmed'
+              : 'the holding no longer covers the order';
           break;
         }
         const resized = ceilDiv(
           amountIn * owed * (10_000n + RESIZE_MARGIN_BPS),
           floor * 10_000n,
         );
-        amountIn = resized > option.holdingRaw ? option.holdingRaw : resized;
+        amountIn = resized > ceiling ? ceiling : resized;
         continue;
       }
 
