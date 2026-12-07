@@ -523,8 +523,15 @@
     {
       "idx": 74,
       "version": "7",
-      "when": 1796615143483,
-      "tag": "0074_checkout_swap",
+      "when": 1796315781131,
+      "tag": "0074_swap_payout_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796623449173,
+      "tag": "0075_checkout_swap",
       "breakpoints": true
     }
   ]

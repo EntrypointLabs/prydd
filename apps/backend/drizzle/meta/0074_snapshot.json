@@ -1,5 +1,5 @@
 {
-  "id": "68484689-eaed-401e-85d1-0abf9c95cf26",
+  "id": "05196017-35ed-4240-8498-91df79b73c34",
   "prevId": "82f3187d-279b-47e5-9e02-9e53e7ea247a",
   "version": "7",
   "dialect": "postgresql",
@@ -549,91 +549,6 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.checkout_swap_forwards": {
-      "name": "checkout_swap_forwards",
-      "schema": "",
-      "columns": {
-        "intent_id": {
-          "name": "intent_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "amount_raw": {
-          "name": "amount_raw",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "destination": {
-          "name": "destination",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "signature": {
-          "name": "signature",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "signed_tx_base64": {
-          "name": "signed_tx_base64",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_valid_block_height": {
-          "name": "last_valid_block_height",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "confirmed_at": {
-          "name": "confirmed_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "checkout_swap_forwards_intent_id_payment_intents_id_fk": {
-          "name": "checkout_swap_forwards_intent_id_payment_intents_id_fk",
-          "tableFrom": "checkout_swap_forwards",
-          "tableTo": "payment_intents",
-          "columnsFrom": ["intent_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "checkout_swap_forwards_signature_unique": {
-          "name": "checkout_swap_forwards_signature_unique",
-          "nullsNotDistinct": false,
-          "columns": ["signature"]
-        }
-      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -2555,25 +2470,6 @@
         },
         "failure_reason": {
           "name": "failure_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "route": {
-          "name": "route",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'spending-limit'"
-        },
-        "pay_with_mint": {
-          "name": "pay_with_mint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pay_with_amount_raw": {
-          "name": "pay_with_amount_raw",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -4917,6 +4813,12 @@
         "output_decimals": {
           "name": "output_decimals",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payout_order_id": {
+          "name": "payout_order_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
