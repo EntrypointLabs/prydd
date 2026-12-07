@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  Optional,
   Param,
   Post,
   Query,
@@ -59,10 +60,18 @@ import {
   type AuthorizeBody,
   type AuthorizeResponse,
   type IntentSummary,
+  type NeedsSignatureResponse,
   type SettleBody,
   type SettleResponse,
 } from './dtos';
 import { PayWithPryddEnabledGuard } from '../config/pay-with-prydd.guard';
+import { PayWithService } from '../checkout-swap/pay-with.service';
+import { CheckoutSwapService } from '../checkout-swap/checkout-swap.service';
+import {
+  CheckoutSwapUnavailableError,
+  PayWithUnavailableError,
+} from '../checkout-swap/checkout-swap.errors';
+import { toPayOption } from '../checkout-swap/pay-options';
 
 type IntentRow = typeof paymentIntents.$inferSelect;
 type MerchantRow = typeof merchants.$inferSelect;
@@ -79,6 +88,28 @@ const APPROVAL_RENOTIFY_MS = 30_000;
  * so a rotated token is handed back in the response body.
  */
 const SESSION_HEADER = 'x-prydd-checkout-session';
+
+/**
+ * Configuration calls mainnet `mainnet`; Solana clients call the same network
+ * `mainnet-beta`. Validated before authorization consumes capacity or issues
+ * a Session.
+ */
+function clientCluster(
+  cluster: string | null,
+): NeedsSignatureResponse['executionCluster'] {
+  const client = cluster === 'mainnet' ? 'mainnet-beta' : cluster;
+  if (
+    client !== 'devnet' &&
+    client !== 'testnet' &&
+    client !== 'mainnet-beta'
+  ) {
+    throw new HttpException(
+      'Unsupported Payment execution network',
+      HttpStatus.CONFLICT,
+    );
+  }
+  return client;
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -129,6 +160,8 @@ export class CheckoutController {
     // The sandbox settlement for test-mode intents, and the development
     // short-circuit for live ones (gated on NODE_ENV==='development').
     private readonly confirmation: SettlementConfirmationService,
+    @Optional() private readonly payWith?: PayWithService,
+    @Optional() private readonly checkoutSwap?: CheckoutSwapService,
   ) {}
 
   @Get('intents/:reference')
@@ -268,21 +301,88 @@ export class CheckoutController {
         return carry(await this.terminalResponse(reference));
       }
 
-      // Capacity first, and read-only: it decides whether this Payment can
-      // complete at all. Handing it to the app before asking would send the
-      // Consumer to their phone for a Payment their tier refuses the moment
-      // they get there. Nothing is consumed here; authorize below runs the
-      // same check again and is what actually spends the allowance.
-      await this.capacity.checkCapacity(consumerId, intent.usdcSettlementRaw);
+      const devSettle =
+        this.config.get<string>('NODE_ENV') === 'development' &&
+        this.config.get<boolean>('CHECKOUT_DEV_FORCE_SETTLE') !== false;
+      const payingFromAnyToken =
+        !devSettle && this.payWith?.enabled === true && !!this.checkoutSwap;
+
+      if (payingFromAnyToken) {
+        // Tier caps first, as below, but not the USDC balance: a shopper with
+        // no Dollars may still pay from a token. Which asset pays is decided
+        // next, and nothing is consumed until one is.
+        await this.capacity.checkCapacity(
+          consumerId,
+          intent.usdcSettlementRaw,
+          { requireBalance: false },
+        );
+        const decision = this.payWith.decide(
+          await this.payWith.options(consumerId, intent.usdcSettlementRaw),
+          body.payWith,
+        );
+        if (decision.kind === 'choice') {
+          let sessionToken = carrier.token;
+          if (body.providerToken) {
+            const { token } = await this.sessions.issue({
+              consumerId,
+              merchantId: intent.merchantId,
+              issuingIntentId: reference,
+            });
+            issuedToken = token;
+            sessionToken = token;
+            this.setSessionCookie(res, cookieName, token);
+          }
+          return {
+            status: 'needs_choice',
+            sessionToken: sessionToken as string,
+            options: decision.options.map(toPayOption),
+          };
+        }
+        if (decision.option.mint !== this.payWith.usdcMint) {
+          const swap = await this.checkoutSwap.build({
+            consumerId,
+            usdcSettlementRaw: intent.usdcSettlementRaw,
+            option: decision.option,
+          });
+          const executionCluster = clientCluster(intent.executionCluster);
+          await this.authorizeAndRotate(
+            body,
+            reference,
+            consumerId,
+            intent.merchantId,
+            carrier,
+            res,
+            cookieName,
+            (token) => (issuedToken = token),
+            false,
+          );
+          await this.settlement.pinSettlement(reference, swap, {
+            payWithMint: swap.payWith.mint,
+            payWithAmountRaw: swap.payWith.amountRaw,
+          });
+          return carry({
+            status: 'needs_signature',
+            unsignedTxBase64: swap.unsignedTxBase64,
+            signerAddress: swap.signerAddress,
+            executionCluster,
+            route: 'checkout-swap',
+            payWith: swap.payWith,
+          });
+        }
+      } else {
+        // Capacity first, and read-only: it decides whether this Payment can
+        // complete at all. Handing it to the app before asking would send the
+        // Consumer to their phone for a Payment their tier refuses the moment
+        // they get there. Nothing is consumed here; authorize below runs the
+        // same check again and is what actually spends the allowance.
+        await this.capacity.checkCapacity(consumerId, intent.usdcSettlementRaw);
+      }
 
       // Then build the Spend, still BEFORE the intent moves, so an Account that
       // cannot carry this Payment on one signature is refused with nothing
       // consumed: no capacity spent, no Session issued, the intent still
       // payable from the app. Skipped only by the development short-circuit
       // below.
-      const devSettle =
-        this.config.get<string>('NODE_ENV') === 'development' &&
-        this.config.get<boolean>('CHECKOUT_DEV_FORCE_SETTLE') !== false;
       const built = devSettle
         ? null
         : await this.settlement.buildSettlement(reference, consumerId);
@@ -327,50 +427,24 @@ export class CheckoutController {
       }
 
       // Validate the wire network before authorization consumes capacity or
-      // issues a Session. Configuration calls mainnet `mainnet`; Solana clients
-      // call the same network `mainnet-beta`.
-      const executionCluster =
-        intent.executionCluster === 'mainnet'
-          ? 'mainnet-beta'
-          : intent.executionCluster;
-      if (
-        built &&
-        executionCluster !== 'devnet' &&
-        executionCluster !== 'testnet' &&
-        executionCluster !== 'mainnet-beta'
-      ) {
-        throw new HttpException(
-          'Unsupported Payment execution network',
-          HttpStatus.CONFLICT,
-        );
-      }
+      // issues a Session.
+      const executionCluster = built
+        ? clientCluster(intent.executionCluster)
+        : null;
 
-      if (body.providerToken) {
-        // First-payment path: authorize, issue a Session, and set the fresh raw
-        // token as the HttpOnly cookie (the one place the raw token crosses to
-        // a cookie).
-        await this.auth.authorize({ intentId: reference, consumerId });
-        const { token } = await this.sessions.issue({
-          consumerId,
-          merchantId: intent.merchantId,
-          issuingIntentId: reference,
-        });
-        issuedToken = token;
-        this.setSessionCookie(res, cookieName, token);
-      } else {
-        // One-tap repeat path: authorize via the carried Session and rotate the
-        // HttpOnly cookie in place.
-        const result = await this.auth.authorize({
-          intentId: reference,
-          sessionToken: carrier.token,
-        });
-        if (result.rotatedSessionToken) {
-          issuedToken = result.rotatedSessionToken;
-          this.setSessionCookie(res, cookieName, result.rotatedSessionToken);
-        }
-      }
+      await this.authorizeAndRotate(
+        body,
+        reference,
+        consumerId,
+        intent.merchantId,
+        carrier,
+        res,
+        cookieName,
+        (token) => (issuedToken = token),
+        true,
+      );
 
-      if (built) {
+      if (built && executionCluster) {
         // The Consumer signs at the popup and hands the bytes to /settle. The
         // pin is what makes that safe to complete with the fee payer.
         await this.settlement.pinSettlement(reference, built);
@@ -378,10 +452,8 @@ export class CheckoutController {
           status: 'needs_signature',
           unsignedTxBase64: built.unsignedTxBase64,
           signerAddress: built.signerAddress,
-          executionCluster: executionCluster as
-            | 'devnet'
-            | 'testnet'
-            | 'mainnet-beta',
+          executionCluster,
+          ...(payingFromAnyToken ? { route: 'spending-limit' as const } : {}),
         });
       }
 
@@ -437,6 +509,51 @@ export class CheckoutController {
       return await this.terminalResponse(body.reference);
     } catch (err) {
       this.mapServiceError(err);
+    }
+  }
+
+  /**
+   * Authorizes the intent, spending capacity, and issues or rotates the
+   * Session. A first Payment issues a fresh Session and sets the raw token as
+   * the HttpOnly cookie (the one place the raw token crosses to a cookie); a
+   * repeat Payment authorizes through the carried Session and rotates it in
+   * place.
+   */
+  private async authorizeAndRotate(
+    body: AuthorizeBody,
+    reference: string,
+    consumerId: string,
+    merchantId: string,
+    carrier: SessionCarrier,
+    res: Response,
+    cookieName: string,
+    onIssued: (token: string) => void,
+    requireUsdcBalance: boolean,
+  ): Promise<void> {
+    const balance = requireUsdcBalance ? {} : { requireUsdcBalance: false };
+    if (body.providerToken) {
+      await this.auth.authorize({
+        intentId: reference,
+        consumerId,
+        ...balance,
+      });
+      const { token } = await this.sessions.issue({
+        consumerId,
+        merchantId,
+        issuingIntentId: reference,
+      });
+      onIssued(token);
+      this.setSessionCookie(res, cookieName, token);
+      return;
+    }
+    const result = await this.auth.authorize({
+      intentId: reference,
+      sessionToken: carrier.token,
+      ...balance,
+    });
+    if (result.rotatedSessionToken) {
+      onIssued(result.rotatedSessionToken);
+      this.setSessionCookie(res, cookieName, result.rotatedSessionToken);
     }
   }
 
@@ -574,7 +691,9 @@ export class CheckoutController {
       err instanceof InsufficientBalanceError ||
       err instanceof ApprovalRequiredError ||
       err instanceof SettlementAccountNotProvisionedError ||
-      err instanceof FiatSettlementDisabledError
+      err instanceof FiatSettlementDisabledError ||
+      err instanceof PayWithUnavailableError ||
+      err instanceof CheckoutSwapUnavailableError
     ) {
       throw new HttpException(
         { code: err.code, message: err.message },

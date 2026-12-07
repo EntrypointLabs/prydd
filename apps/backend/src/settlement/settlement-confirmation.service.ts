@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { and, eq, sql } from 'drizzle-orm';
@@ -26,6 +32,7 @@ import { payWithPryddEnabled } from '../config/pay-with-prydd';
 import { NotificationsService } from '../notifications/notifications.service';
 import { formatDisplayMoney } from '../fx/currency';
 import { findVaultAddress } from '../capability/vault-address';
+import { CheckoutSwapSettlement } from './checkout-swap-settlement';
 
 /** Under $10 the notice flags the balance, as a card app warns before a decline. */
 const LOW_BALANCE_RAW = 10_000_000n;
@@ -81,6 +88,7 @@ export class SettlementConfirmationService implements OnModuleInit {
     private readonly router: SettlementRouter,
     @Inject(EVENT_PUBLISHER) private readonly events: EventPublisher,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly checkoutSwap?: CheckoutSwapSettlement,
   ) {}
 
   onModuleInit(): void {
@@ -171,14 +179,30 @@ export class SettlementConfirmationService implements OnModuleInit {
         intent.merchantId,
       );
 
+    // A Payment made from a held token confirmed into Prydd's pool, not the
+    // Merchant's endpoint. Pay it on before anything says it succeeded; if
+    // the leg is still landing this throws, no payments row is written, and
+    // the sweep reruns this whole step.
+    const forwardSignature = await this.forwardFromPool(
+      intent,
+      signature,
+      address,
+    );
+
     // (c) provider completion signal (reached at most once per signature).
-    const completion = await this.router
+    const providerCompletion = await this.router
       .forProvider(provider)
       .handleIncomingSettlement({
         endpointAddress: address,
         signature,
         amountRaw: intent.usdcSettlementRaw,
       });
+    const completion: SettlementCompletion = forwardSignature
+      ? {
+          ...providerCompletion,
+          providerTxRef: providerCompletion.providerTxRef ?? forwardSignature,
+        }
+      : providerCompletion;
 
     // (d) write the payments row idempotently and correlate the Consumer's
     // Activity transfer row (the USDC settled on-chain, so it is a Payment
@@ -230,6 +254,30 @@ export class SettlementConfirmationService implements OnModuleInit {
         `settlement.confirm intent_id=${intentId} outcome=usdc_confirmed_awaiting_payout`,
       );
     }
+  }
+
+  /** The forward's signature for a checkout-swap Payment, else null. */
+  private async forwardFromPool(
+    intent: IntentRow,
+    signature: string,
+    endpointAddress: string,
+  ): Promise<string | null> {
+    const [attempt] = await this.db.client
+      .select({ route: paymentAttempts.route })
+      .from(paymentAttempts)
+      .where(eq(paymentAttempts.txSignature, signature))
+      .limit(1);
+    if (attempt?.route !== 'checkout-swap') return null;
+    if (!this.checkoutSwap) {
+      throw new Error(
+        `intent ${intent.id} paid into the pool but forwarding is not wired`,
+      );
+    }
+    return this.checkoutSwap.forward(
+      intent.id,
+      intent.usdcSettlementRaw,
+      endpointAddress,
+    );
   }
 
   /**

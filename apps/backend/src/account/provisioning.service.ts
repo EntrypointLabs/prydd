@@ -1,6 +1,10 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PublicKey, TransactionInstruction } from '@solana/web3.js';
+import {
+  ComputeBudgetProgram,
+  PublicKey,
+  TransactionInstruction,
+} from '@solana/web3.js';
 import {
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
@@ -19,6 +23,7 @@ import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { AccountCreationError } from './account.errors';
 import {
   ABOVE_LIMIT_POLICY_SEED,
+  CHECKOUT_SWAP_POLICY_SEED,
   PROVISIONING_CHAIN,
   SPENDING_LIMIT_POLICY_SEED,
   SQUADS_ACCOUNT_STORE,
@@ -31,6 +36,10 @@ import type {
   SquadsAccountStore,
 } from './account.interface';
 import { buildDefaultSpendingLimit } from './spending-limit.terms';
+import {
+  checkoutSwapEnabled,
+  checkoutSwapProvision,
+} from './checkout-swap.config';
 import { VersionedTransaction } from '@solana/web3.js';
 
 /**
@@ -95,12 +104,24 @@ export class ProvisioningService {
       settings.transactionIndex,
     );
     const open = inFlight && !inFlight.settled ? inFlight : null;
-    const transactionIndex = open
-      ? settings.transactionIndex
-      : settings.transactionIndex + 1n;
+    const split = checkoutSwapEnabled(this.config);
+    // The index only moves when a change is written, so a current index with
+    // no proposal at all is a change a `write` step landed and nothing has
+    // proposed yet. Index zero is a new Account that has written nothing.
+    const written =
+      split && inFlight === null && settings.transactionIndex > 0n;
+    const transactionIndex =
+      open || written
+        ? settings.transactionIndex
+        : settings.transactionIndex + 1n;
 
-    const step = nextStep(open?.approved ?? null, account);
-    const instructions = this.build(account, step, transactionIndex);
+    const step =
+      split && !open && !written
+        ? 'write'
+        : nextStep(open?.approved ?? null, account);
+    const instructions = this.build(account, step, transactionIndex, {
+      afterWrite: written,
+    });
 
     // The fee payer is the settlement authority, chosen inside the chain: a
     // Consumer has funded nothing yet when these run, so neither S1 nor S2
@@ -123,6 +144,7 @@ export class ProvisioningService {
       change: 'provision',
       step,
       ...unsigned,
+      ...(split ? { transactionIndex: transactionIndex.toString() } : {}),
       needsApprovalSignature:
         step === 'approve-approval' || step === 'provision',
     };
@@ -215,24 +237,28 @@ export class ProvisioningService {
   ): Promise<boolean> {
     if (timeLockSeconds === 0) return false;
 
-    return (
-      (await this.chain.policyExists(
-        account.settingsAddress,
-        SPENDING_LIMIT_POLICY_SEED,
-      )) &&
-      (await this.chain.policyExists(
-        account.settingsAddress,
-        ABOVE_LIMIT_POLICY_SEED,
-      ))
-    );
+    const seeds = [SPENDING_LIMIT_POLICY_SEED, ABOVE_LIMIT_POLICY_SEED];
+    if (checkoutSwapEnabled(this.config)) seeds.push(CHECKOUT_SWAP_POLICY_SEED);
+    for (const seed of seeds) {
+      if (!(await this.chain.policyExists(account.settingsAddress, seed))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private build(
     account: SquadsAccountRow,
     step: ProvisioningStep,
     transactionIndex: bigint,
+    { afterWrite }: { afterWrite: boolean },
   ): TransactionInstruction[] {
     const addresses = deriveAccountAddresses(account.settingsSeed);
+    const checkoutSwap = checkoutSwapProvision(this.config, addresses.vault);
+    // Three policy creations in one execute outgrow the default 32 KiB heap.
+    const heap = checkoutSwap
+      ? [ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 })]
+      : [];
     const primary = new PublicKey(account.primarySigner);
     const approval = new PublicKey(account.approvalSigner);
     // Rent for the transaction, proposal and policy accounts, which the
@@ -240,7 +266,7 @@ export class ProvisioningService {
     // anything.
     const rentPayer = new PublicKey(this.chain.rentPayer);
 
-    if (step === 'provision' || step === 'propose') {
+    if (step === 'provision' || step === 'propose' || step === 'write') {
       const { propose, policies } = buildProvisionAccount({
         addresses,
         spendingLimitSeed: SPENDING_LIMIT_POLICY_SEED,
@@ -259,10 +285,13 @@ export class ProvisioningService {
             this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
           ),
         ),
+        checkoutSwap,
       });
       if (step === 'propose') return propose;
+      if (step === 'write') return [propose[0]];
       return [
-        ...propose,
+        ...heap,
+        ...(afterWrite ? propose.slice(1) : propose),
         buildApproveSettingsChange({
           addresses,
           transactionIndex,
@@ -285,6 +314,7 @@ export class ProvisioningService {
 
     if (step === 'execute') {
       return [
+        ...heap,
         buildExecuteSettingsChange({
           addresses,
           transactionIndex,
@@ -295,6 +325,9 @@ export class ProvisioningService {
           policies: [
             derivePolicyAddress(addresses.settings, SPENDING_LIMIT_POLICY_SEED),
             derivePolicyAddress(addresses.settings, ABOVE_LIMIT_POLICY_SEED),
+            ...(checkoutSwap
+              ? [derivePolicyAddress(addresses.settings, checkoutSwap.seed)]
+              : []),
           ],
         }),
       ];
@@ -320,7 +353,7 @@ function nextStep(
   approved: string[] | null,
   account: SquadsAccountRow,
 ): ProvisioningStep {
-  // Nothing proposed at this index, so the whole change fits in one
+  // Nothing proposed at this index, so everything left fits in one
   // transaction. The granular steps below only run when resuming a change an
   // interrupted older run left partway, which a single atomic transaction
   // can no longer produce.

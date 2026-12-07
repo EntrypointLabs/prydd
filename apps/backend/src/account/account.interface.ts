@@ -129,6 +129,8 @@ export const SPEND_CHAIN = Symbol('SPEND_CHAIN');
  */
 export const SPENDING_LIMIT_POLICY_SEED = 1n;
 export const ABOVE_LIMIT_POLICY_SEED = 2n;
+/** Paying a merchant from any held token: passkey plus Prydd's guard. */
+export const CHECKOUT_SWAP_POLICY_SEED = 3n;
 
 /**
  * Where this Account's Spending Limit actually lives.
@@ -192,11 +194,22 @@ export type ProvisioningChange = 'provision';
  */
 export type ProvisioningStep =
   /**
+   * The change written on its own, with no proposal or votes. Only when the
+   * checkout-swap policy is part of it: three policies outgrow a transaction
+   * that also carries the proposal and both approvals.
+   */
+  | 'write'
+  /**
    * The whole change in one transaction: propose, both approvals, execute.
    * Legal only while the Settings time lock is still zero, which is exactly
-   * the state provisioning runs in, since this change is what sets it.
+   * the state provisioning runs in, since this change is what sets it. After
+   * a `write`, everything but the change itself.
    */
-  'provision' | 'propose' | 'approve-primary' | 'approve-approval' | 'execute';
+  | 'provision'
+  | 'propose'
+  | 'approve-primary'
+  | 'approve-approval'
+  | 'execute';
 
 export interface SettingsState {
   timeLockSeconds: number;
@@ -314,6 +327,11 @@ export interface ProvisioningPlan {
   messageBase64?: string;
   blockhash?: string;
   lastValidBlockHeight?: number;
+  /**
+   * The index of the change this step belongs to. The phone needs it to read
+   * a `write` step, which names the change's account but not its index.
+   */
+  transactionIndex?: string;
   /**
    * True only on the step S2 approves. S1 pays the fee on every step, so that
    * transaction carries both signatures; the rest carry one.

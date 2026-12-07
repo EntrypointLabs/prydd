@@ -28,6 +28,8 @@ export interface AuthorizeParams {
   intentId: string;
   consumerId?: string;
   sessionToken?: string;
+  /** False for a Payment that sells a held token rather than spending USDC. */
+  requireUsdcBalance?: boolean;
 }
 
 export interface AuthorizeResult {
@@ -170,6 +172,9 @@ export class PaymentAuthorizationService {
         consumerId,
         intent.usdcSettlementRaw,
         authorizedAt,
+        ...(params.requireUsdcBalance === false
+          ? [{ requireBalance: false }]
+          : []),
       );
       await this.intents.transition(intentId, 'created', 'authorized', {
         consumerId,

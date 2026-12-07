@@ -21,6 +21,15 @@ const DAY_COUNTER_TTL_SECONDS = 26 * 60 * 60;
 /** Month counters outlive their UTC month by a couple of days. */
 const MONTH_COUNTER_TTL_SECONDS = 32 * 24 * 60 * 60;
 
+/**
+ * A Payment made by selling a held token draws no USDC from the Account up
+ * front, so only the tier caps apply to it; whether the token covers the
+ * order is decided when its swap is built.
+ */
+export interface CapacityOptions {
+  requireBalance?: boolean;
+}
+
 export interface CapabilitySnapshot {
   consumerId: string;
   accountAddress: string;
@@ -143,6 +152,7 @@ export class CapacityService implements OnModuleInit {
   async checkCapacity(
     consumerId: string,
     amountRaw: string,
+    options: CapacityOptions = {},
   ): Promise<CapabilitySnapshot> {
     const capability = await this.getCapability(consumerId);
     const amount = BigInt(amountRaw);
@@ -152,7 +162,13 @@ export class CapacityService implements OnModuleInit {
         `capacity.check consumer_id=${consumerId} tier=${capability.tier} amount_raw=${amountRaw} allowed=${allowed}`,
       );
 
-    this.assertPerPaymentAndBalance(capability, amount, amountRaw, log);
+    this.assertPerPaymentAndBalance(
+      capability,
+      amount,
+      amountRaw,
+      log,
+      options,
+    );
     if (BigInt(capability.usedTodayRaw) + amount > BigInt(limits.dailyCapRaw)) {
       log(false);
       throw new CapacityExceededError(
@@ -184,9 +200,10 @@ export class CapacityService implements OnModuleInit {
     consumerId: string,
     amountRaw: string,
     reservedAt = new Date(),
+    options: CapacityOptions = {},
   ): Promise<CapabilitySnapshot> {
     try {
-      return await this.reserve(consumerId, amountRaw, reservedAt);
+      return await this.reserve(consumerId, amountRaw, reservedAt, options);
     } catch (err) {
       if (err instanceof CapacityExceededError) {
         capacityReservationsRefused.inc({ reason: err.reason.toLowerCase() });
@@ -201,6 +218,7 @@ export class CapacityService implements OnModuleInit {
     consumerId: string,
     amountRaw: string,
     reservedAt: Date,
+    options: CapacityOptions,
   ): Promise<CapabilitySnapshot> {
     const capability = await this.getCapability(consumerId, reservedAt);
     const amount = BigInt(amountRaw);
@@ -210,7 +228,13 @@ export class CapacityService implements OnModuleInit {
         `capacity.reserve consumer_id=${consumerId} tier=${capability.tier} amount_raw=${amountRaw} allowed=${allowed}`,
       );
 
-    this.assertPerPaymentAndBalance(capability, amount, amountRaw, log);
+    this.assertPerPaymentAndBalance(
+      capability,
+      amount,
+      amountRaw,
+      log,
+      options,
+    );
 
     const dayKey = this.dayKey(consumerId, reservedAt);
     const monthKey = this.monthKey(consumerId, reservedAt);
@@ -284,6 +308,7 @@ export class CapacityService implements OnModuleInit {
     amount: bigint,
     amountRaw: string,
     log: (allowed: boolean) => void,
+    options: CapacityOptions,
   ): void {
     const { limits } = capability;
     if (amount > BigInt(limits.perPaymentMaxRaw)) {
@@ -302,7 +327,11 @@ export class CapacityService implements OnModuleInit {
     const devSkipBalance =
       this.config.get<string>('NODE_ENV') === 'development' &&
       this.config.get<boolean>('CHECKOUT_DEV_FORCE_SETTLE') !== false;
-    if (!devSkipBalance && amount > BigInt(capability.balanceRaw)) {
+    if (
+      options.requireBalance !== false &&
+      !devSkipBalance &&
+      amount > BigInt(capability.balanceRaw)
+    ) {
       log(false);
       throw new InsufficientBalanceError(
         `amount ${amountRaw} exceeds balance ${capability.balanceRaw}`,

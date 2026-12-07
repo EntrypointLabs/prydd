@@ -198,6 +198,16 @@ describe('CapacityService.checkCapacity', () => {
     );
   });
 
+  it('applies only the tier caps to a Payment that sells a held token', async () => {
+    const { service } = makeService({ balances: [] });
+    await expect(
+      service.checkCapacity('c1', '50000000', { requireBalance: false }),
+    ).resolves.toMatchObject({ balanceRaw: '0' });
+    await expect(
+      service.checkCapacity('c1', '50000001', { requireBalance: false }),
+    ).rejects.toMatchObject({ reason: 'PER_PAYMENT_CAP' });
+  });
+
   it('rejects an unknown consumer with UNKNOWN_CONSUMER', async () => {
     const { service } = makeService({ accounts: [] });
     await expect(service.checkCapacity('ghost', '1')).rejects.toMatchObject({
@@ -307,6 +317,14 @@ describe('CapacityService.reserveCapacity', () => {
 });
 
 describe('CapacityService.releaseCapacity', () => {
+  it('reserves a held-token Payment without a USDC balance', async () => {
+    const { service, reservations } = makeService({ balances: [] });
+    await service.reserveCapacity('c1', '50000000', new Date(), {
+      requireBalance: false,
+    });
+    expect(reservations).toHaveLength(2);
+  });
+
   it('releases both windows by the reserved amount', async () => {
     const { service, releases, reservations, snapshot } = makeService();
     await service.reserveCapacity('c1', '50000000');

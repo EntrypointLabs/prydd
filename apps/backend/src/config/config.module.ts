@@ -502,6 +502,36 @@ export const USDC_MINT_BY_CLUSTER = {
           .uri()
           .default('https://lite-api.jup.ag/swap/v1'),
         JUPITER_API_KEY: Joi.string().optional().allow(''),
+        // Prices, liquidity and token safety behind paying with a held token.
+        // Without a key the keyless public tier answers at a much lower rate.
+        COINGECKO_API_KEY: Joi.string().optional().allow(''),
+        COINGECKO_API_PLAN: Joi.string().valid('pro', 'demo').default('pro'),
+        // Paying a merchant from any held token. Off by default: when off,
+        // new Accounts are provisioned without the checkout-swap policy and
+        // Checkout pays from Dollars only.
+        CHECKOUT_SWAP_ENABLED: Joi.boolean()
+          .truthy('1')
+          .falsy('0', '')
+          .default(false),
+        // Base58 secret of the key that co-signs only swaps the backend priced
+        // itself. Its public key is pinned on every Account's checkout-swap
+        // policy and baked into the app, so rotating it is a policy change.
+        CHECKOUT_GUARD_SECRET_KEY: Joi.string().when('CHECKOUT_SWAP_ENABLED', {
+          is: true,
+          then: Joi.required(),
+          otherwise: Joi.optional().allow(''),
+        }),
+        // Base58 secret of the owner of Prydd's pooled settlement account, the
+        // only place a checkout swap may pay. It forwards each Payment's USDC
+        // to the merchant's settlement endpoint.
+        CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY: Joi.string().when(
+          'CHECKOUT_SWAP_ENABLED',
+          {
+            is: true,
+            then: Joi.required(),
+            otherwise: Joi.optional().allow(''),
+          },
+        ),
         // One or more reviewed forwarder builds, comma-separated, so the
         // current program and its reviewed upgrade can both be trusted.
         EARN_FORWARDER_CODE_SHA256: Joi.string()

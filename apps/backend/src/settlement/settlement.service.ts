@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { createPublicKey, verify } from 'node:crypto';
 import { VersionedTransaction } from '@solana/web3.js';
 import { ConfigService } from '@nestjs/config';
@@ -16,6 +22,7 @@ import { IntentExpiredError } from '../payment/payment.errors';
 import { SpendService } from '../account/spend.service';
 import { SettlementProvisioningService } from './settlement-provisioning.service';
 import { SettlementConfirmationService } from './settlement-confirmation.service';
+import { CheckoutSwapSettlement } from './checkout-swap-settlement';
 import {
   AttemptAlreadyLiveError,
   FiatSettlementDisabledError,
@@ -79,6 +86,7 @@ export class SettlementService implements OnModuleInit {
     private readonly provisioning: SettlementProvisioningService,
     private readonly spends: SpendService,
     private readonly confirmation: SettlementConfirmationService,
+    @Optional() private readonly checkoutSwap?: CheckoutSwapSettlement,
   ) {}
 
   onModuleInit(): void {
@@ -153,7 +161,8 @@ export class SettlementService implements OnModuleInit {
    */
   async pinSettlement(
     intentId: string,
-    built: BuiltSettlement,
+    built: Pick<BuiltSettlement, 'messageBase64' | 'blockhash'>,
+    swap?: { payWithMint: string; payWithAmountRaw: string },
   ): Promise<{ attemptId: string }> {
     const attempt = await this.loadLiveAttempt(intentId, ['authorized']);
     if (!attempt) {
@@ -167,6 +176,13 @@ export class SettlementService implements OnModuleInit {
       .set({
         messageBase64: built.messageBase64,
         blockhash: built.blockhash,
+        ...(swap
+          ? {
+              route: 'checkout-swap',
+              payWithMint: swap.payWithMint,
+              payWithAmountRaw: swap.payWithAmountRaw,
+            }
+          : {}),
         updatedAt: new Date(),
       })
       .where(
@@ -205,6 +221,12 @@ export class SettlementService implements OnModuleInit {
       );
       const message = tx.message.serialize();
       const count = tx.message.header.numRequiredSignatures;
+      // A checkout-swap message also names Prydd's guard, whose signature is
+      // added only at broadcast and so is absent from what the Consumer holds.
+      const guard =
+        attempt?.route === 'checkout-swap'
+          ? (this.checkoutSwap?.guardAddress ?? null)
+          : null;
       if (
         !attempt?.messageBase64 ||
         Buffer.from(message).toString('base64') !== attempt.messageBase64 ||
@@ -212,6 +234,7 @@ export class SettlementService implements OnModuleInit {
       )
         throw new Error('No matching signed Spend');
       for (let index = 1; index < count; index++) {
+        if (tx.message.staticAccountKeys[index].toBase58() === guard) continue;
         const key = createPublicKey({
           key: Buffer.concat([
             Buffer.from('302a300506032b6570032100', 'hex'),
@@ -312,7 +335,20 @@ export class SettlementService implements OnModuleInit {
     if (endpoint.provider !== 'direct_usdc') {
       throw new FiatSettlementDisabledError();
     }
-    const signature = await this.spends.submit(consumerSignedTxBase64);
+    let signature: string;
+    if (attempt.route === 'checkout-swap') {
+      if (!this.checkoutSwap || !attempt.messageBase64) {
+        throw new IntentNotSettleableError(
+          `intent ${intentId} pays from a held token, which is switched off`,
+        );
+      }
+      signature = await this.checkoutSwap.submit(
+        consumerSignedTxBase64,
+        attempt.messageBase64,
+      );
+    } else {
+      signature = await this.spends.submit(consumerSignedTxBase64);
+    }
 
     // Record the signature and move the attempt live, then transition the
     // intent. Keep these two writes adjacent with nothing awaited between
