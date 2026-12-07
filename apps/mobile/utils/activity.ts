@@ -276,11 +276,15 @@ export function mapTransferRowsToActivityEntries(
       };
     };
     // A sale paid straight out to a bank is that bank send, so its payout leg
-    // stands for the trade and keeps the naira order, the USDC deposit leg
-    // first. Otherwise the paid side does: it is the row the chain always
-    // reports, and its time is when the Consumer acted.
+    // stands for the trade and keeps the naira order: the USDC deposit leg
+    // first, never the USDC the swap paid in, which carries the same order.
+    // Otherwise the paid side does: it is the row the chain always reports,
+    // and its time is when the Consumer acted.
+    const isDeposit = (leg: TransferRow) =>
+      !!leg.ramp && leg.direction === "SEND" && leg.mint === getUsdcMint();
     const base =
-      legs.find((leg) => leg.ramp && leg.mint === getUsdcMint()) ??
+      legs.find(isDeposit) ??
+      legs.find((leg) => leg.ramp && leg.direction === "SEND") ??
       legs.find((leg) => leg.ramp) ??
       legs.find((leg) => leg.direction === "SEND") ??
       legs[0];
@@ -295,7 +299,7 @@ export function mapTransferRowsToActivityEntries(
       ...(base.ramp ? { isSwap: false } : {}),
       swap,
     };
-    if (base.ramp && base.mint !== getUsdcMint()) {
+    if (base.ramp && !isDeposit(base)) {
       // The payout is known before its USDC deposit leg is indexed; until
       // then the quoted USDC out stands in for it.
       entry.mint = swap.receive.mint;

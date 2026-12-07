@@ -1354,6 +1354,45 @@ describe("a token sold to a bank", () => {
     expect(statusLabel(entry)).toBe("Sent");
   });
 
+  it("is led by the deposit, not the USDC the swap paid in, whatever order the legs arrive in", () => {
+    const [entry, ...rest] = mapTransferRowsToActivityEntries(
+      [
+        leg({
+          id: "usdc-in",
+          direction: "RECEIVE",
+          mint: usdc,
+          amountRaw: "6862917",
+          decimals: 6,
+        }),
+        leg({ id: "sol", mint: SOL, amountRaw: "100000000", decimals: 9 }),
+        leg({ id: "usdc", mint: usdc, amountRaw: "6830000", decimals: 6 }),
+      ],
+      ctx
+    );
+    expect(rest).toEqual([]);
+    expect(entry.id).toBe("usdc");
+    expect(entry.direction).toBe("send");
+    expect(entry.amountRaw).toBe("6830000");
+  });
+
+  it("stays a send when only the USDC the swap paid in is indexed", () => {
+    const [entry] = mapTransferRowsToActivityEntries(
+      [
+        leg({
+          id: "usdc-in",
+          direction: "RECEIVE",
+          mint: usdc,
+          amountRaw: "6862917",
+          decimals: 6,
+        }),
+      ],
+      ctx
+    );
+    expect(entry.ramp?.orderId).toBe("order-1");
+    expect(entry.direction).toBe("send");
+    expect(statusLabel(entry)).toBe("Sent");
+  });
+
   it("reads as the bank send before the deposit leg is indexed", () => {
     const [entry] = mapTransferRowsToActivityEntries(
       [leg({ id: "sol", mint: SOL, amountRaw: "100000000", decimals: 9 })],
