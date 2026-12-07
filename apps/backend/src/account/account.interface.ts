@@ -55,6 +55,11 @@ export interface SquadsAccountRow {
   pendingPrimaryProviderId?: string | null;
   pendingPrimaryChangeIndex?: string | null;
   /**
+   * The change staged beside a passkey replacement that moves the
+   * checkout-swap policy to the new passkey, one index below it.
+   */
+  pendingPrimaryCheckoutChangeIndex?: string | null;
+  /**
    * The seed of the policy holding this Account's Spending Limit, when it is
    * not the one provisioning wrote. Read through {@link spendingLimitSeed}.
    */

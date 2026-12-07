@@ -34,6 +34,18 @@ export function checkoutSwapProvision(
   vault: PublicKey,
 ): CheckoutSwapProvision | undefined {
   if (!checkoutSwapEnabled(config)) return undefined;
+  return checkoutSwapPolicyOf(config, vault);
+}
+
+/**
+ * The checkout-swap policy as this deployment defines it, whether or not new
+ * Accounts get one. An Account that already carries the policy has it
+ * restated from here when its passkey is replaced.
+ */
+export function checkoutSwapPolicyOf(
+  config: ConfigService,
+  vault: PublicKey,
+): CheckoutSwapProvision {
   const usdc = new PublicKey(
     config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
   );

@@ -757,6 +757,9 @@ export const squadsAccounts = pgTable('squads_accounts', {
   pendingPrimarySigner: text('pending_primary_signer'),
   pendingPrimaryProviderId: text('pending_primary_provider_id'),
   pendingPrimaryChangeIndex: text('pending_primary_change_index'),
+  pendingPrimaryCheckoutChangeIndex: text(
+    'pending_primary_checkout_change_index',
+  ),
   /**
    * The seed of the policy holding this Account's Spending Limit.
    *

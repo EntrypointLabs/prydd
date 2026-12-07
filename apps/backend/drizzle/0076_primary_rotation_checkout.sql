@@ -1,0 +1,1 @@
+ALTER TABLE "squads_accounts" ADD COLUMN "pending_primary_checkout_change_index" text;

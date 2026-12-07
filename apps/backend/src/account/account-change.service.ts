@@ -201,6 +201,7 @@ export class AccountChangeService {
     note(account.pendingSwapAccessChangeIndex, 'swap_access');
     note(account.pendingApprovalChangeIndex, 'device');
     note(account.pendingPrimaryChangeIndex, 'passkey');
+    note(account.pendingPrimaryCheckoutChangeIndex, 'passkey');
     const open = await this.recovery.pendingChange(account.userId);
     if (open) kinds.set(open.changeIndex.toString(), 'recovery_key');
     return kinds;

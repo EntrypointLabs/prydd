@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { eq } from 'drizzle-orm';
@@ -6,6 +7,7 @@ import type { TransactionInstruction } from '@solana/web3.js';
 import {
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
+  buildMoveCheckoutSwapPolicy,
   buildRotatePrimarySigner,
   deriveAccountAddresses,
   derivePolicyAddress,
@@ -28,8 +30,10 @@ import type { SolanaRpc } from '../solana/solana-rpc.interface';
 import { WALLET_PROVIDER } from '../wallet/wallet-provider.interface';
 import type { WalletProvider } from '../wallet/wallet-provider.interface';
 import { AccountCreationError, PasskeyInUseError } from './account.errors';
+import { checkoutSwapPolicyOf } from './checkout-swap.config';
 import {
   ABOVE_LIMIT_POLICY_SEED,
+  CHECKOUT_SWAP_POLICY_SEED,
   PROVISIONING_CHAIN,
   spendingLimitSeed,
   SQUADS_ACCOUNT_STORE,
@@ -41,6 +45,8 @@ import type {
 } from './account.interface';
 
 export type PrimaryRotationStep =
+  /** Stages the move of the checkout-swap policy, one index below the swap. */
+  | 'propose-checkout'
   | 'propose'
   | 'approve-approval'
   | 'approve-recovery'
@@ -61,6 +67,11 @@ export interface PrimaryRotationPlan {
   executableAt?: string;
   /** The primary signer this rotation is moving to. */
   newPrimarySigner?: string;
+  /**
+   * The change moving the checkout-swap policy, when the Account has one.
+   * `propose-checkout` stages it, and `execute` lands it just before the swap.
+   */
+  checkoutChangeIndex?: string;
 }
 
 /**
@@ -82,6 +93,14 @@ export interface PrimaryRotationPlan {
  * carries its own inline copy of the signer set. A rotation that touched only
  * the Settings would leave every Spend unsignable forever.
  *
+ * ## Why the checkout-swap policy moves in a change of its own
+ *
+ * It names the primary beside Prydd's guard, so it has to move too, but all
+ * five rewrites do not fit in one transaction. It is staged one index below
+ * the swap and approved by the same two votes, so both wait out the same time
+ * lock, and the two execute together, the move first: once the signer set
+ * changes, every change still pending is stale.
+ *
  * ## What the fresh passkey is
  *
  * A new credential means a new wallet-provider user and a new embedded
@@ -101,6 +120,7 @@ export class PrimaryRotationService {
     private readonly challenges: RecoveryChallengeService,
     private readonly events: AccountEventsService,
     private readonly db: DbService,
+    private readonly config: ConfigService,
     @Inject(SOLANA_RPC) private readonly solana: SolanaRpc,
     /** Same guard as provisioning: the only bytes submitted are bytes we built. */
     @Inject(PREPARED_TX_STORE) private readonly prepared: PreparedTxStore,
@@ -186,12 +206,18 @@ export class PrimaryRotationService {
     }
 
     const settings = await this.chain.readSettings(account.settingsAddress);
-    const changeIndex = settings.transactionIndex + 1n;
+    const moves = await this.chain.policyExists(
+      account.settingsAddress,
+      CHECKOUT_SWAP_POLICY_SEED,
+    );
+    const checkoutIndex = moves ? settings.transactionIndex + 1n : null;
+    const changeIndex = settings.transactionIndex + (moves ? 2n : 1n);
 
     const staged = await this.store.updateByUserId(userId, {
       pendingPrimarySigner: incoming.signer,
       pendingPrimaryProviderId: incoming.providerId,
       pendingPrimaryChangeIndex: changeIndex.toString(),
+      pendingPrimaryCheckoutChangeIndex: checkoutIndex?.toString() ?? null,
     });
 
     // The phone that can refuse this is the one holding the Device Key, and
@@ -206,7 +232,12 @@ export class PrimaryRotationService {
     this.logger.log(
       `primary_rotation.started userId=${userId} index=${changeIndex}`,
     );
-    return this.prepare(userId, staged, 'propose', changeIndex);
+    return this.prepare(
+      userId,
+      staged,
+      checkoutIndex === null ? 'propose' : 'propose-checkout',
+      changeIndex,
+    );
   }
 
   next(userId: string, grantId?: string): Promise<PrimaryRotationPlan> {
@@ -232,8 +263,9 @@ export class PrimaryRotationService {
       changeIndex,
     );
     if (!proposal) {
-      if (await this.isNextIndex(account, changeIndex)) {
-        return this.prepare(userId, account, 'propose', changeIndex);
+      const staging = await this.stagingStep(account, changeIndex);
+      if (staging) {
+        return this.prepare(userId, account, staging, changeIndex);
       }
       await this.resolveWithoutProposal(account, changeIndex);
       await this.prepared.delete(preparedKey(userId));
@@ -313,7 +345,7 @@ export class PrimaryRotationService {
     if (proposal) {
       if (!proposal.settled) throw inFlight;
       await this.settle(account, proposal.status === 'Executed');
-    } else if (await this.isNextIndex(account, changeIndex)) {
+    } else if (await this.stagingStep(account, changeIndex)) {
       throw inFlight;
     } else {
       await this.resolveWithoutProposal(account, changeIndex);
@@ -322,12 +354,35 @@ export class PrimaryRotationService {
     return this.requireAccount(userId);
   }
 
-  private async isNextIndex(
+  /**
+   * Which proposal to stage next, or null when the indexes have moved on
+   * without this rotation and it can never be proposed.
+   */
+  private async stagingStep(
     account: SquadsAccountRow,
     changeIndex: bigint,
-  ): Promise<boolean> {
+  ): Promise<'propose' | 'propose-checkout' | null> {
     const settings = await this.chain.readSettings(account.settingsAddress);
-    return changeIndex === settings.transactionIndex + 1n;
+    const next = settings.transactionIndex + 1n;
+    const checkoutIndex = this.checkoutIndexOf(account);
+    if (checkoutIndex === null) {
+      return changeIndex === next ? 'propose' : null;
+    }
+    if (checkoutIndex === next) return 'propose-checkout';
+    if (changeIndex !== next) return null;
+    // Whatever took the index below is not the move unless it was proposed
+    // here, and the swap must not be staged without it.
+    const move = await this.chain.readProposal(
+      account.settingsAddress,
+      checkoutIndex,
+    );
+    return move && !move.settled ? 'propose' : null;
+  }
+
+  private checkoutIndexOf(account: SquadsAccountRow): bigint | null {
+    return account.pendingPrimaryCheckoutChangeIndex
+      ? BigInt(account.pendingPrimaryCheckoutChangeIndex)
+      : null;
   }
 
   /** Mirrors DeviceRotationService.resolveWithoutProposal. */
@@ -343,6 +398,7 @@ export class PrimaryRotationService {
       pendingPrimarySigner: null,
       pendingPrimaryProviderId: null,
       pendingPrimaryChangeIndex: null,
+      pendingPrimaryCheckoutChangeIndex: null,
     });
     await this.events.recordSettingsChangeRejected(account.userId, {
       changeIndex,
@@ -383,14 +439,20 @@ export class PrimaryRotationService {
     const signer = await this.recovery.signerAnchoredOn(userId, grant.target);
 
     const addresses = deriveAccountAddresses(account.settingsSeed);
+    const checkoutIndex = this.checkoutIndexOf(account);
     const compiled = await this.chain.compile({
+      // One recovery session, one signature: the move and the swap are voted
+      // through together so they wait out the same time lock.
       instructions: [
+        ...(checkoutIndex === null ? [] : [checkoutIndex]),
+        changeIndex,
+      ].map((transactionIndex) =>
         buildApproveSettingsChange({
           addresses,
-          transactionIndex: changeIndex,
+          transactionIndex,
           signer: new PublicKey(signer.address),
         }),
-      ],
+      ),
     });
 
     const transaction = await this.recovery.approveWithRecoverySigner(
@@ -444,6 +506,7 @@ export class PrimaryRotationService {
         pendingPrimarySigner: null,
         pendingPrimaryProviderId: null,
         pendingPrimaryChangeIndex: null,
+        pendingPrimaryCheckoutChangeIndex: null,
       });
       if (changeIndex) {
         await this.events.recordSettingsChangeRejected(account.userId, {
@@ -473,6 +536,7 @@ export class PrimaryRotationService {
       pendingPrimarySigner: null,
       pendingPrimaryProviderId: null,
       pendingPrimaryChangeIndex: null,
+      pendingPrimaryCheckoutChangeIndex: null,
     });
     const enrolled = await this.events.recordPasskeyEnrolled(account.userId, {
       credentialId: newSigner,
@@ -509,7 +573,11 @@ export class PrimaryRotationService {
     step: PrimaryRotationStep,
     changeIndex: bigint,
   ): Promise<PrimaryRotationPlan> {
-    const { instructions } = await this.build(account, step, changeIndex);
+    const { instructions, checkoutChangeIndex } = await this.build(
+      account,
+      step,
+      changeIndex,
+    );
     const unsigned = await this.chain.compile({ instructions });
     await this.prepared.set(
       preparedKey(userId),
@@ -528,6 +596,7 @@ export class PrimaryRotationService {
       changeIndex: changeIndex.toString(),
       needsApprovalSignature: true,
       newPrimarySigner: account.pendingPrimarySigner ?? undefined,
+      checkoutChangeIndex: checkoutChangeIndex?.toString(),
     };
   }
 
@@ -535,10 +604,40 @@ export class PrimaryRotationService {
     account: SquadsAccountRow,
     step: PrimaryRotationStep,
     transactionIndex: bigint,
-  ): Promise<{ instructions: TransactionInstruction[] }> {
+  ): Promise<{
+    instructions: TransactionInstruction[];
+    checkoutChangeIndex?: bigint;
+  }> {
     const addresses = deriveAccountAddresses(account.settingsSeed);
     const approval = new PublicKey(account.approvalSigner);
     const rentPayer = new PublicKey(this.chain.rentPayer);
+    const checkoutIndex = this.checkoutIndexOf(account);
+    // The Device Key votes in the same transaction it proposes in, which
+    // saves the Consumer a confirmation per proposal.
+    const approve = (index: bigint) =>
+      buildApproveSettingsChange({
+        addresses,
+        transactionIndex: index,
+        signer: approval,
+      });
+
+    if (step === 'propose-checkout') {
+      if (!account.pendingPrimarySigner || checkoutIndex === null) {
+        throw new NoRotationInFlightError('no checkout move is staged');
+      }
+      const { propose } = buildMoveCheckoutSwapPolicy({
+        ...checkoutSwapPolicyOf(this.config, addresses.vault),
+        addresses,
+        newPrimary: new PublicKey(account.pendingPrimarySigner),
+        proposer: approval,
+        rentPayer,
+        transactionIndex: checkoutIndex,
+      });
+      return {
+        instructions: [...propose, approve(checkoutIndex)],
+        checkoutChangeIndex: checkoutIndex,
+      };
+    }
 
     if (step === 'propose') {
       if (!account.pendingPrimarySigner) {
@@ -568,36 +667,63 @@ export class PrimaryRotationService {
         rentPayer,
         transactionIndex,
       });
-      return { instructions: propose };
+      return { instructions: [...propose, approve(transactionIndex)] };
     }
 
     if (step === 'execute') {
-      const policies = [
-        derivePolicyAddress(addresses.settings, spendingLimitSeed(account)),
-        derivePolicyAddress(addresses.settings, ABOVE_LIMIT_POLICY_SEED),
-      ];
+      const rotation = buildExecuteSettingsChange({
+        addresses,
+        transactionIndex,
+        signer: approval,
+        rentPayer,
+        policies: [
+          derivePolicyAddress(addresses.settings, spendingLimitSeed(account)),
+          derivePolicyAddress(addresses.settings, ABOVE_LIMIT_POLICY_SEED),
+        ],
+      });
+      if (!(await this.moveIsExecutable(account, checkoutIndex))) {
+        return { instructions: [rotation] };
+      }
+      // The move goes first. Executing the swap marks every pending change
+      // stale, the move included.
       return {
         instructions: [
           buildExecuteSettingsChange({
             addresses,
-            transactionIndex,
+            transactionIndex: checkoutIndex as bigint,
             signer: approval,
             rentPayer,
-            policies,
+            policies: [
+              derivePolicyAddress(
+                addresses.settings,
+                CHECKOUT_SWAP_POLICY_SEED,
+              ),
+            ],
           }),
+          rotation,
         ],
+        checkoutChangeIndex: checkoutIndex as bigint,
       };
     }
 
-    return {
-      instructions: [
-        buildApproveSettingsChange({
-          addresses,
-          transactionIndex,
-          signer: approval,
-        }),
-      ],
-    };
+    return { instructions: [approve(transactionIndex)] };
+  }
+
+  /**
+   * Whether the move can land beside the swap. One the Consumer rejected is
+   * left behind rather than holding the swap up: the passkey still moves, and
+   * only paying from held tokens stays with the retired key.
+   */
+  private async moveIsExecutable(
+    account: SquadsAccountRow,
+    checkoutIndex: bigint | null,
+  ): Promise<boolean> {
+    if (checkoutIndex === null) return false;
+    const move = await this.chain.readProposal(
+      account.settingsAddress,
+      checkoutIndex,
+    );
+    return !!move && !move.settled && move.status === 'Approved';
   }
 
   private async heldRecoveryAddresses(userId: string): Promise<string[]> {
