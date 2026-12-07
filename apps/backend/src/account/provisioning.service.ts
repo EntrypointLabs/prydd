@@ -23,7 +23,6 @@ import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { AccountCreationError } from './account.errors';
 import {
   ABOVE_LIMIT_POLICY_SEED,
-  CHECKOUT_SWAP_POLICY_SEED,
   PROVISIONING_CHAIN,
   SPENDING_LIMIT_POLICY_SEED,
   SQUADS_ACCOUNT_STORE,
@@ -237,8 +236,10 @@ export class ProvisioningService {
   ): Promise<boolean> {
     if (timeLockSeconds === 0) return false;
 
+    // The checkout-swap policy is created in the same execute as these two,
+    // so an Account holding them but not it predates that policy. Re-running
+    // provisioning would try to create the two again and could never finish.
     const seeds = [SPENDING_LIMIT_POLICY_SEED, ABOVE_LIMIT_POLICY_SEED];
-    if (checkoutSwapEnabled(this.config)) seeds.push(CHECKOUT_SWAP_POLICY_SEED);
     for (const seed of seeds) {
       if (!(await this.chain.policyExists(account.settingsAddress, seed))) {
         return false;

@@ -499,15 +499,15 @@ describe('ProvisioningService.prepareNext with pay with any token on', () => {
     expect(keysOf(compiled[0])).toContain(CHECKOUT_POLICY);
   });
 
-  it('is not done without the checkout-swap policy', async () => {
+  it('leaves an Account made before the checkout-swap policy as done', async () => {
     const { chain } = fakeChain({
       policies: [SPENDING_LIMIT_POLICY_SEED, ABOVE_LIMIT_POLICY_SEED],
       timeLockSeconds: 86400,
     });
 
-    const plan = await service(chain, checkoutConfig).prepareNext(USER);
-
-    expect(plan.done).toBe(false);
+    await expect(
+      service(chain, checkoutConfig).prepareNext(USER),
+    ).resolves.toEqual({ done: true, needsApprovalSignature: false });
   });
 
   it('is done once all three policies exist and the lock is on', async () => {
