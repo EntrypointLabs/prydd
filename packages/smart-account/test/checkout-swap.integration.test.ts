@@ -34,7 +34,10 @@ import {
   buildExecuteSettingsChange,
   buildProvisionAccount,
   buildAddCheckoutSwapPolicy,
+  buildMoveCheckoutSwapPolicy,
+  buildRotatePrimarySigner,
   CHECKOUT_SWAP_CONSTRAINTS,
+  decodeSpendingLimit,
   derivePolicyAddress,
   JUPITER_ROUTE_ACCOUNTS,
   minimumAmountOut,
@@ -93,6 +96,7 @@ interface Harness {
   addresses: AccountAddresses;
   primary: Keypair;
   approval: Keypair;
+  recovery: Keypair;
   feePayer: Keypair;
   snapshot: Snapshot;
   route: TransactionInstruction;
@@ -214,6 +218,7 @@ function setUp(path: string, { atSignup = false } = {}): Harness {
     addresses,
     primary,
     approval,
+    recovery,
     feePayer,
     snapshot,
     route: new TransactionInstruction({
@@ -397,6 +402,105 @@ function addCheckoutPolicy(h: Harness, { waitOutLock = true } = {}) {
   return executed;
 }
 
+/**
+ * Stages a passkey recovery the way the backend does: the approval key
+ * proposes and approves the checkout-swap move, then the rotation one index
+ * above it, and the recovery key votes for both. Returns the executes, which
+ * the caller sends once the lock has run.
+ */
+function stageRecovery(h: Harness, newPrimary: PublicKey) {
+  const approve = (transactionIndex: bigint, signer: Keypair) =>
+    buildApproveSettingsChange({
+      addresses: h.addresses,
+      transactionIndex,
+      signer: signer.publicKey,
+    });
+  const move = buildMoveCheckoutSwapPolicy({
+    addresses: h.addresses,
+    seed: CHECKOUT_POLICY_SEED,
+    guard: h.guard.publicKey,
+    terms: checkoutTerms(h.addresses, h.settlementAccount),
+    newPrimary,
+    proposer: h.approval.publicKey,
+    rentPayer: h.feePayer.publicKey,
+    transactionIndex: 2n,
+  });
+  const moved = send(
+    h,
+    [...move.propose, approve(2n, h.approval)],
+    [h.approval],
+  );
+  if (failed(moved)) throw new Error(`move failed\n${logsOf(moved)}`);
+
+  const spendingLimitPolicy = derivePolicyAddress(h.addresses.settings, 1n);
+  const limit = h.svm.getAccount(spendingLimitPolicy)!;
+  const rotation = buildRotatePrimarySigner({
+    addresses: h.addresses,
+    oldPrimary: h.primary.publicKey,
+    newPrimary,
+    approval: h.approval.publicKey,
+    signers: [
+      { key: h.primary.publicKey, permissions: { mask: 7 } },
+      { key: h.approval.publicKey, permissions: { mask: 7 } },
+      { key: h.recovery.publicKey, permissions: { mask: 2 } },
+    ],
+    spendingLimitSeed: 1n,
+    currentLimit: decodeSpendingLimit(spendingLimitPolicy, {
+      ...limit,
+      data: Buffer.from(limit.data),
+    } as never),
+    aboveLimitSeed: 2n,
+    proposer: h.approval.publicKey,
+    rentPayer: h.feePayer.publicKey,
+    transactionIndex: 3n,
+  });
+  const rotated = send(
+    h,
+    [...rotation.propose, approve(3n, h.approval)],
+    [h.approval],
+  );
+  if (failed(rotated)) throw new Error(`rotation failed\n${logsOf(rotated)}`);
+
+  const voted = send(
+    h,
+    [approve(2n, h.recovery), approve(3n, h.recovery)],
+    [h.recovery],
+  );
+  if (failed(voted)) throw new Error(`recovery vote failed\n${logsOf(voted)}`);
+
+  const execute = (transactionIndex: bigint, policies: PublicKey[]) =>
+    buildExecuteSettingsChange({
+      addresses: h.addresses,
+      transactionIndex,
+      signer: h.approval.publicKey,
+      rentPayer: h.feePayer.publicKey,
+      policies,
+    });
+  return {
+    move: execute(2n, move.policies),
+    rotation: execute(3n, rotation.policies),
+  };
+}
+
+function payWith(h: Harness, signers: Keypair[]) {
+  return send(
+    h,
+    [
+      buildCheckoutSwap({
+        addresses: h.addresses,
+        policy: h.checkoutPolicy,
+        signers: signers.map((k) => k.publicKey),
+        route: h.route,
+        settlementMint: USDC,
+        settlementAccount: h.settlementAccount,
+        decimals: 6,
+        amount: owed(h),
+      }),
+    ],
+    signers,
+  );
+}
+
 function vaultSignedRoute(h: Harness): TransactionInstruction {
   return new TransactionInstruction({
     programId: h.route.programId,
@@ -485,6 +589,33 @@ describe.skipIf(!HAVE_FIXTURES)("paying a merchant from any held token", () => {
     );
     expect(failed(result), logsOf(result)).toBe(false);
     expect(balanceOf(h, h.settlementAccount)).toBe(amount);
+  });
+
+  it("moves to the recovered passkey in the same wait as the recovery", () => {
+    const h = setUp(BONK_TO_USDC, { atSignup: true });
+    const newPrimary = Keypair.generate();
+    const staged = stageRecovery(h, newPrimary.publicKey);
+
+    setClock(h, h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1);
+    const landed = send(h, [staged.move, staged.rotation], [h.approval]);
+    expect(failed(landed), logsOf(landed)).toBe(false);
+
+    fundSwap(h);
+    const old = payWith(h, [h.primary, h.guard]);
+    expect(failed(old)).toBe(true);
+    const paid = payWith(h, [newPrimary, h.guard]);
+    expect(failed(paid), logsOf(paid)).toBe(false);
+    expect(balanceOf(h, h.settlementAccount)).toBe(owed(h));
+  });
+
+  it("strands the move if the recovery lands before it", () => {
+    const h = setUp(BONK_TO_USDC, { atSignup: true });
+    const staged = stageRecovery(h, Keypair.generate().publicKey);
+
+    setClock(h, h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1);
+    const result = send(h, [staged.rotation, staged.move], [h.approval]);
+    expect(logsOf(result)).toContain("StaleProposal");
+    expect(failed(result)).toBe(true);
   });
 
   it("cannot gain the policy before the Settings time lock has passed", () => {

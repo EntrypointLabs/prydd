@@ -65,6 +65,7 @@ export type TransactionDescription =
   | CheckoutSwapDescription
   | SettingsChangeDescription
   | VoteDescription
+  | PairedExecuteDescription
   | TransferDescription
   | UnknownDescription;
 
@@ -195,6 +196,21 @@ export interface VoteDescription {
   vault: PublicKey;
   proposal: PublicKey;
   votes: Vote[];
+}
+
+/**
+ * One signer executing two changes, in order, in one message: how a primary
+ * rotation lands beside the change that moves the checkout-swap policy. Kept
+ * apart from {@link VoteDescription} so a check written for one proposal
+ * never passes a message that touches two.
+ */
+export interface PairedExecuteDescription {
+  kind: "paired-execute";
+  settings: PublicKey;
+  vault: PublicKey;
+  /** In the order they execute. */
+  proposals: [PublicKey, PublicKey];
+  signer: PublicKey;
 }
 
 /** A plain transfer signed by an ordinary key, outside any Account. */
@@ -1844,10 +1860,11 @@ function assembleVotes(
   const settings = first!.consensus;
   const owned = assertOwned(settings, context);
   if (owned) return owned;
-  for (const v of votes) {
-    if (!v.consensus.equals(settings) || !v.proposal.equals(first!.proposal)) {
-      return unknown("votes in this message are for different changes");
-    }
+  if (votes.some((v) => !v.consensus.equals(settings))) {
+    return unknown("votes in this message are for different Settings");
+  }
+  if (votes.some((v) => !v.proposal.equals(first!.proposal))) {
+    return pairedExecute(votes, settings, context);
   }
   return {
     kind: "vote",
@@ -1855,6 +1872,31 @@ function assembleVotes(
     vault: context.addresses.vault,
     proposal: first!.proposal,
     votes: votes.map((v) => v.vote),
+  };
+}
+
+function pairedExecute(
+  votes: Extract<Decoded, { kind: "vote" }>[],
+  settings: PublicKey,
+  context: DescribeContext,
+): TransactionDescription {
+  const [first, second] = votes;
+  if (
+    votes.length !== 2 ||
+    !first ||
+    !second ||
+    first.vote.kind !== "execute" ||
+    second.vote.kind !== "execute" ||
+    !first.vote.signer.equals(second.vote.signer)
+  ) {
+    return unknown("votes in this message are for different changes");
+  }
+  return {
+    kind: "paired-execute",
+    settings,
+    vault: context.addresses.vault,
+    proposals: [first.proposal, second.proposal],
+    signer: first.vote.signer,
   };
 }
 

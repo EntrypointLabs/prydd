@@ -27,6 +27,7 @@ export {
   type UnknownDescription,
   type Vote,
   type VoteDescription,
+  type PairedExecuteDescription,
 } from "./describe.js";
 
 export {
@@ -170,7 +171,9 @@ export { readEarnForwarderCode, reviewedCodeHashes } from "./earn-code.js";
 
 export {
   buildAddCheckoutSwapPolicy,
+  buildMoveCheckoutSwapPolicy,
   type AddCheckoutSwapPolicyParams,
+  type MoveCheckoutSwapPolicyParams,
   type CheckoutSwapProvision,
 } from "./policy.js";
 
@@ -181,6 +184,7 @@ export {
   type CheckoutSwapPolicyTerms,
   buildCheckoutSwap,
   checkoutSwapPolicyAction,
+  checkoutSwapPolicyUpdateAction,
   underCheckoutSwapPolicy,
   type BuildCheckoutSwapParams,
   type CheckoutSwapTerms,

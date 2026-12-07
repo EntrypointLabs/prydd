@@ -5,6 +5,7 @@ import type { generated } from "@sqds/smart-account";
 import { ROLE_PERMISSIONS } from "./account.js";
 import {
   checkoutSwapPolicyAction,
+  checkoutSwapPolicyUpdateAction,
   type CheckoutSwapTerms,
 } from "./checkout-swap.js";
 import { derivePolicyAddress } from "./pda.js";
@@ -658,7 +659,9 @@ export interface RotatePrimarySignerResult {
  * where a missed policy is worst. The spending-limit policy names the primary
  * alone, so leaving it behind makes every one-signature Spend unsignable; the
  * above-limit policy names primary and approval, so leaving that one strands
- * everything above the limit. Both are rewritten beside the signer swap.
+ * everything above the limit. Both are rewritten beside the signer swap. The
+ * checkout-swap policy names the primary too, and is moved by
+ * {@link buildMoveCheckoutSwapPolicy} in a change staged just below this one.
  *
  * The pair meeting the threshold is the approval signer on the phone and the
  * recovery signer in the vault, which is why the proposer here is the approval
@@ -1380,6 +1383,56 @@ export function buildAddCheckoutSwapPolicy({
       rentPayer,
       actions: [
         checkoutSwapPolicyAction({ policySeed: seed, primary, guard, terms }),
+      ],
+    }),
+  };
+}
+
+export interface MoveCheckoutSwapPolicyParams extends CheckoutSwapProvision {
+  addresses: AccountAddresses;
+  /** The passkey the policy is moving to. */
+  newPrimary: PublicKey;
+  /** Proposes the change. Must hold `Initiate`, which is the approval signer. */
+  proposer: PublicKey;
+  rentPayer?: PublicKey;
+  /** One below the primary rotation's index. */
+  transactionIndex: bigint;
+}
+
+/**
+ * Moves the checkout-swap policy to the passkey a primary rotation installs.
+ *
+ * It travels beside the rotation as a change of its own, because the five
+ * actions together do not fit in one transaction. It takes the index below
+ * the rotation's and executes first: a change to the signer set marks every
+ * change still pending as stale, so the rotation landing first would strand
+ * it. Both wait out the same time lock, so recovery waits no longer for it.
+ */
+export function buildMoveCheckoutSwapPolicy({
+  addresses,
+  seed,
+  guard,
+  terms,
+  newPrimary,
+  proposer,
+  rentPayer,
+  transactionIndex,
+}: MoveCheckoutSwapPolicyParams): SpendingLimitChangeResult {
+  const policy = derivePolicyAddress(addresses.settings, seed);
+  return {
+    policies: [policy],
+    propose: proposeSettingsChange({
+      addresses,
+      transactionIndex,
+      proposer,
+      rentPayer,
+      actions: [
+        checkoutSwapPolicyUpdateAction({
+          policy,
+          primary: newPrimary,
+          guard,
+          terms,
+        }),
       ],
     }),
   };

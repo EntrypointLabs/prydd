@@ -139,6 +139,42 @@ export function checkoutSwapPolicyAction({
   };
 }
 
+/**
+ * The checkout-swap policy restated for another passkey beside the same
+ * guard. `PolicyUpdate` replaces the whole policy, so everything else is
+ * taken from the create path rather than written out a second time.
+ */
+export function checkoutSwapPolicyUpdateAction({
+  policy,
+  primary,
+  guard,
+  terms,
+}: {
+  policy: PublicKey;
+  primary: PublicKey;
+  guard: PublicKey;
+  terms: CheckoutSwapTerms;
+}): generated.SettingsAction {
+  const create = checkoutSwapPolicyAction({
+    policySeed: 0n,
+    primary,
+    guard,
+    terms,
+  });
+  if (create.__kind !== "PolicyCreate") {
+    throw new Error("the checkout-swap policy is always a creation");
+  }
+  return {
+    __kind: "PolicyUpdate",
+    policy,
+    policyUpdatePayload: create.policyCreationPayload,
+    signers: create.signers,
+    threshold: create.threshold,
+    timeLock: create.timeLock,
+    expirationArgs: create.expirationArgs,
+  };
+}
+
 function pinned(
   accountIndex: number,
   keys: PublicKey[],
