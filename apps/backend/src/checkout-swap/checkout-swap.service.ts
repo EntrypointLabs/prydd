@@ -112,7 +112,10 @@ export class CheckoutSwapService {
     );
     const pool = associatedTokenAddress(poolOwner, usdc, TOKEN_PROGRAM_ID);
     const feePayer = new PublicKey(this.chain.feePayer);
-    const opens = await this.opens(addresses.vault, usdc, poolOwner, feePayer);
+    const [opens, ownTable] = await Promise.all([
+      this.opens(addresses.vault, usdc, poolOwner, feePayer),
+      this.ownLookupTable(),
+    ]);
     const owed = BigInt(params.usdcSettlementRaw);
 
     let amountIn = option.amountNeededRaw;
@@ -203,7 +206,10 @@ export class CheckoutSwapService {
 
       let tables: AddressLookupTableAccount[];
       try {
-        tables = await this.chain.lookupTables(lookupTables);
+        tables = withOwnTable(
+          await this.chain.lookupTables(lookupTables),
+          ownTable,
+        );
         // Measured before the chain is asked to simulate it. A message past
         // the packet size cannot be serialized at all, and web3.js throws a
         // bare RangeError there instead of refusing the route, which would
@@ -256,6 +262,29 @@ export class CheckoutSwapService {
   }
 
   /**
+   * Prydd's own table of the accounts every payment names, when one is
+   * configured. A payment never waits on it: without it a route is only
+   * larger, so a table that cannot be read is left out.
+   */
+  private async ownLookupTable(): Promise<AddressLookupTableAccount | null> {
+    const address = this.config.get<string>('CHECKOUT_LOOKUP_TABLE_ADDRESS');
+    if (!address) return null;
+    try {
+      const [table] = await this.chain.lookupTables([address]);
+      if (table?.isActive()) return table;
+      this.logger.warn(
+        `checkout_swap.lookup_table_inactive address=${address}`,
+      );
+      return null;
+    } catch (err) {
+      this.logger.warn(
+        `checkout_swap.lookup_table_unreadable address=${address} reason=${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
    * The vault's USDC account and the pool's, opened by the fee payer when
    * missing. Outside the policy call: the policy admits only the route and
    * the transfer, and opening an account moves nobody's money.
@@ -297,6 +326,18 @@ export class CheckoutSwapService {
     }
     return opens;
   }
+}
+
+/**
+ * Prydd's table goes last, so it supplies only what the route's own tables
+ * lack and is left off the message when they already cover everything.
+ */
+function withOwnTable(
+  routeTables: AddressLookupTableAccount[],
+  ownTable: AddressLookupTableAccount | null,
+): AddressLookupTableAccount[] {
+  if (!ownTable) return routeTables;
+  return [...routeTables.filter((t) => !t.key.equals(ownTable.key)), ownTable];
 }
 
 /** Refusals about the venues on a route, so a route around them may pass. */

@@ -532,6 +532,10 @@ export const USDC_MINT_BY_CLUSTER = {
             otherwise: Joi.optional().allow(''),
           },
         ),
+        // Prydd's lookup table of the accounts every checkout swap names,
+        // from scripts/setup-checkout-lookup-table.ts. Unset, payments are
+        // built without it and multi-venue routes overflow more often.
+        CHECKOUT_LOOKUP_TABLE_ADDRESS: Joi.string().allow('').optional(),
         // One or more reviewed forwarder builds, comma-separated, so the
         // current program and its reviewed upgrade can both be trusted.
         EARN_FORWARDER_CODE_SHA256: Joi.string()

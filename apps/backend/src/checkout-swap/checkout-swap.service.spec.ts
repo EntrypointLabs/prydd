@@ -1,7 +1,12 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 import type { ConfigService } from '@nestjs/config';
 import { getBase58Decoder } from '@solana/kit';
-import { Keypair, PublicKey, TransactionInstruction } from '@solana/web3.js';
+import {
+  AddressLookupTableAccount,
+  Keypair,
+  PublicKey,
+  TransactionInstruction,
+} from '@solana/web3.js';
 import { ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import * as smartAccount from '@prydd/smart-account';
 
@@ -68,9 +73,10 @@ function price(
   };
 }
 
-function setup(opts: { exists?: boolean[] } = {}) {
+function setup(opts: { exists?: boolean[]; ownTable?: string } = {}) {
   const config = {
-    get: () => undefined,
+    get: (k: string) =>
+      k === 'CHECKOUT_LOOKUP_TABLE_ADDRESS' ? opts.ownTable : undefined,
     getOrThrow: (k: string) => {
       if (k === 'EXPO_PUBLIC_USDC_MINT_ADDRESS') return USDC;
       if (k === 'CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY') {
@@ -371,5 +377,79 @@ describe('CheckoutSwapService.build', () => {
       }),
     ).rejects.toThrow(CheckoutSwapUnavailableError);
     expect(chain.compile).not.toHaveBeenCalled();
+  });
+
+  describe("with Prydd's own lookup table", () => {
+    const OWN = Keypair.generate().publicKey;
+    const ROUTE_TABLE = Keypair.generate().publicKey;
+    const table = (key: PublicKey) =>
+      new AddressLookupTableAccount({
+        key,
+        state: {
+          deactivationSlot: BigInt('18446744073709551615'),
+          lastExtendedSlot: 0,
+          lastExtendedSlotStartIndex: 0,
+          addresses: [],
+        },
+      });
+
+    function withTables() {
+      const ctx = setup({ ownTable: OWN.toBase58() });
+      ctx.provider.quote.mockResolvedValue(price('61800000000', '12400000'));
+      ctx.chain.lookupTables.mockImplementation((addresses: string[]) =>
+        Promise.resolve(
+          addresses.map((a) => table(a === OWN.toBase58() ? OWN : ROUTE_TABLE)),
+        ),
+      );
+      return ctx;
+    }
+    const build = (service: CheckoutSwapService) =>
+      service.build({
+        consumerId: 'c1',
+        usdcSettlementRaw: '12000000',
+        option: bonk(),
+      });
+    const compiledTables = (chain: ReturnType<typeof setup>['chain']) =>
+      (
+        chain.compile.mock.calls[0][0] as {
+          lookupTables: AddressLookupTableAccount[];
+        }
+      ).lookupTables.map((t) => t.key.toBase58());
+
+    it('compiles with it alongside the route tables', async () => {
+      const { service, chain } = withTables();
+      await build(service);
+      expect(chain.lookupTables).toHaveBeenCalledWith([OWN.toBase58()]);
+      expect(compiledTables(chain)).toEqual([
+        ROUTE_TABLE.toBase58(),
+        OWN.toBase58(),
+      ]);
+    });
+
+    it('still falls back when the route is too large with it', async () => {
+      const { service, chain, provider } = withTables();
+      chain.draft.mockImplementation(() => {
+        throw new NoSwapRouteError('The route is too large to send');
+      });
+      await expect(build(service)).rejects.toThrow(
+        CheckoutSwapUnavailableError,
+      );
+      expect(provider.quote).toHaveBeenCalledWith(
+        expect.objectContaining({ directOnly: true }),
+      );
+      expect(chain.compile).not.toHaveBeenCalled();
+    });
+
+    it('builds without it when it cannot be read', async () => {
+      const { service, chain } = withTables();
+      chain.lookupTables.mockImplementation((addresses: string[]) =>
+        addresses.includes(OWN.toBase58())
+          ? Promise.reject(new NoSwapRouteError('Lookup table gone'))
+          : Promise.resolve(addresses.map(() => table(ROUTE_TABLE))),
+      );
+      await build(service);
+      expect(compiledTables(chain)).toEqual([ROUTE_TABLE.toBase58()]);
+      expect(chain.draft).toHaveBeenCalledTimes(1);
+    });
   });
 });
