@@ -12,7 +12,6 @@ import {
 const target = join(import.meta.dirname, "earn");
 mkdirSync(target, { recursive: true });
 const rpc = new Connection(
-  // eslint-disable-next-line turbo/no-undeclared-env-vars -- read-only fixture fetcher, not a cached build task
   process.env.HELIUS_RPC_URL ?? "https://api.mainnet-beta.solana.com",
   "confirmed",
 );
