@@ -37,6 +37,24 @@ The backend builds every payment from a fresh Jupiter quote, sized from CoinGeck
 
 New Accounts get the policy at signup when `CHECKOUT_SWAP_ENABLED` is on. The phone checks the policy exactly, against the public guard and settlement-owner keys in its own config, before signing.
 
+### Passkey recovery moves the policy in the same wait
+
+The policy names the primary passkey as a signer, so a recovery to a new passkey has to move it too. That cannot ride inside the rotation itself, because the rotation plus a restated policy comes to 1347 bytes, over Solana's 1232. Removing the policy and re-creating it does not work either: Squads never hands a removed seed back.
+
+So recovery stages two settings changes at once:
+
+- a `PolicyUpdate` of seed 3 to the new passkey, at the lower index;
+- the signer rotation, at the next index.
+
+The approval key and the recovery email approve both, and their time locks run together. Once they open, one transaction executes the update and then the rotation. The order matters: a signer change marks every pending change stale, so the update must land first. There is no second 24-hour wait and no prompt after it.
+
+The phone accepts the two executes in one message only when the first is exactly that policy update for the new passkey.
+
+#### What recovery costs
+
+- ⚠️ **Bad:** until both execute, the retired passkey still sits beside the guard on this policy. The shopper's new device cannot pay from held tokens during the wait, though Dollars keep working. Anyone holding the old passkey would still need the guard, and the money could still only reach Prydd.
+- ⚠️ **Bad:** if the user rejects only the policy update, the rotation can land alone, and paying from held tokens stays off for that Account.
+
 ### Consequences
 
 - ✅ **Good:** one confirmation in the popup pays from any liquid token.
