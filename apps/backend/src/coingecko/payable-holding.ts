@@ -25,7 +25,11 @@ export type PayableVerdict =
   | 'unsafe'
   | 'unpriced';
 
-export type UnsafeReason = 'honeypot' | 'freezable' | 'concentrated';
+export type UnsafeReason =
+  | 'honeypot'
+  | 'freezable'
+  | 'concentrated'
+  | 'unchecked';
 
 export interface HoldingInput {
   mint: string;
@@ -100,7 +104,9 @@ export function assessHolding(
 }
 
 function unsafeReasonFor(info: OnchainTokenInfo | null): UnsafeReason | null {
-  if (!info) return null;
+  // No safety data is not a clean result: a token that could not be checked
+  // cannot pay.
+  if (!info) return 'unchecked';
   if (info.honeypot === true) return 'honeypot';
   if (info.freezable) return 'freezable';
   if (

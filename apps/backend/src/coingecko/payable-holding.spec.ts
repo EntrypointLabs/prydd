@@ -81,6 +81,13 @@ describe('assessHolding', () => {
     expect(result.verdict).toBe('unsafe');
   });
 
+  it('refuses a token whose safety could not be checked', () => {
+    expect(assessHolding(holding, 30, liquidPrice, null, NOW)).toMatchObject({
+      verdict: 'unsafe',
+      unsafeReason: 'unchecked',
+    });
+  });
+
   it('reports an unpriced token rather than guessing', () => {
     expect(assessHolding(holding, 30, undefined, cleanInfo, NOW)).toEqual({
       mint: BONK,
