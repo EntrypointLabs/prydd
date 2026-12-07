@@ -16,26 +16,14 @@ interface ConfirmSheetProps {
 const ARM_DELAY_MS = 500;
 
 /**
- * The Apple-Pay-feel moment. Shows the merchant name from the Prydd record and
- * the price and exact USDC debit from the pinned quote.
- * A recognized Session reaches this sheet directly for a one-tap
- * confirm.
- *
- * The confirm button arms only after a short delay AND an observed interaction,
- * and ignores untrusted (synthetic) clicks, to close the DoubleClickjacking
- * vector. Cancel needs no arming.
+ * True once a short delay has passed AND an interaction has been observed,
+ * so a confirm button cannot be hit by a click aimed at whatever was on
+ * screen a moment before (DoubleClickjacking).
  */
-export function ConfirmSheet({
-  intent,
-  onConfirm,
-  onCancel,
-  busy = false,
-  notice,
-}: ConfirmSheetProps) {
+export function useArming(): boolean {
   const [delayPassed, setDelayPassed] = useState(false);
   const [interacted, setInteracted] = useState(false);
   const armed = delayPassed && interacted;
-  const expired = useQuoteExpired(intent.expiresAt);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDelayPassed(true), ARM_DELAY_MS);
@@ -55,6 +43,29 @@ export function ConfirmSheet({
       window.removeEventListener('keydown', onInteract);
     };
   }, []);
+
+  return armed;
+}
+
+/**
+ * The Apple-Pay-feel moment. Shows the merchant name from the Prydd record and
+ * the price and exact USDC debit from the pinned quote.
+ * A recognized Session reaches this sheet directly for a one-tap
+ * confirm.
+ *
+ * The confirm button arms only after a short delay AND an observed interaction,
+ * and ignores untrusted (synthetic) clicks, to close the DoubleClickjacking
+ * vector. Cancel needs no arming.
+ */
+export function ConfirmSheet({
+  intent,
+  onConfirm,
+  onCancel,
+  busy = false,
+  notice,
+}: ConfirmSheetProps) {
+  const armed = useArming();
+  const expired = useQuoteExpired(intent.expiresAt);
 
   const handleConfirm = (event: MouseEvent<HTMLButtonElement>) => {
     if (!event.isTrusted) return;

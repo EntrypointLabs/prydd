@@ -6,6 +6,10 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
   signTransaction: vi.fn(),
   assertCheckoutSpend: vi.fn(),
+  assertCheckoutSwap: vi.fn(),
+}));
+vi.mock('./verifyCheckoutSwap', () => ({
+  assertCheckoutSwap: mocks.assertCheckoutSwap,
 }));
 vi.mock('./verifySpend', () => ({
   assertCheckoutSpend: mocks.assertCheckoutSpend,
@@ -103,6 +107,50 @@ describe('Payment signing network', () => {
         'store-wallet',
       ),
     ).rejects.toThrow('different amount');
+    expect(mocks.signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('holds a payment from another asset to the choice before signing it', async () => {
+    mocks.assertCheckoutSwap.mockReset();
+    const payWith = {
+      mint: 'bonk-mint',
+      label: 'Bonk',
+      amountRaw: '2180000',
+      decimals: 5,
+    };
+    const { result } = renderHook(() => usePasskeyCeremony());
+    await result.current.signCheckoutSwap(
+      'AQ==',
+      'consumer-s1',
+      'devnet',
+      '1000',
+      payWith,
+    );
+    expect(mocks.assertCheckoutSwap).toHaveBeenCalledWith(
+      'AQ==',
+      expect.objectContaining({
+        signerAddress: 'consumer-s1',
+        usdcSettlementRaw: '1000',
+        payWith,
+      }),
+    );
+    expect(mocks.assertCheckoutSpend).not.toHaveBeenCalled();
+    expect(mocks.signTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('signs nothing when the swap does not match the choice', async () => {
+    mocks.assertCheckoutSwap.mockReset().mockImplementation(() => {
+      throw new Error('it takes more than the amount shown');
+    });
+    const { result } = renderHook(() => usePasskeyCeremony());
+    await expect(
+      result.current.signCheckoutSwap('AQ==', 'consumer-s1', 'devnet', '1000', {
+        mint: 'bonk-mint',
+        label: 'Bonk',
+        amountRaw: '1',
+        decimals: 5,
+      }),
+    ).rejects.toThrow('more than the amount shown');
     expect(mocks.signTransaction).not.toHaveBeenCalled();
   });
 });

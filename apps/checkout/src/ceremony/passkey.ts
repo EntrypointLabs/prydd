@@ -6,7 +6,10 @@ import {
 } from '@privy-io/react-auth';
 import { useSignTransaction, useWallets } from '@privy-io/react-auth/solana';
 import { checkoutChain } from '../lib/solana';
+import { CHECKOUT_SETTLEMENT_OWNER } from '../lib/config';
+import type { PayWith } from '../lib/api';
 import { assertCheckoutSpend } from './verifySpend';
+import { assertCheckoutSwap } from './verifyCheckoutSwap';
 
 export interface CeremonyResult {
   /** The provider IDENTITY token, passed to authorize as providerToken. */
@@ -92,34 +95,25 @@ export function usePasskeyCeremony() {
   }, [loginWithPasskey, awaitIdentityToken]);
 
   /**
-   * Signs the Spend the backend built, with the Account's primary signer.
+   * Signs a message already checked against the screen, with the Account's
+   * primary signer.
    *
    * This is the half people conflate with the passkey. A WebAuthn credential
    * signs a WebAuthn assertion, not an ed25519 Solana transaction, so the
    * passkey proves who the Consumer is and the embedded wallet it unlocks is
    * what actually moves the money. One prompt, two different things.
    *
-   * The transaction comes back one signature short: the settlement authority is
-   * the fee payer and completes it server-side, because a Consumer holding only
-   * dollars has no lamports to pay with.
+   * The transaction comes back short of signatures: the settlement authority
+   * is the fee payer and completes it server-side, because a Consumer holding
+   * only dollars has no lamports to pay with.
    */
-  const signSpend = useCallback(
+  const signChecked = useCallback(
     async (
       unsignedTxBase64: string,
       signerAddress: string,
       executionCluster: string,
-      usdcSettlementRaw: string,
-      payoutWallet: string,
     ): Promise<string> => {
       const chain = checkoutChain(executionCluster);
-      // The vendor's own transaction sheet is hidden below, so this is the
-      // only thing that reads the bytes before the key signs them.
-      assertCheckoutSpend(unsignedTxBase64, {
-        signerAddress,
-        executionCluster,
-        usdcSettlementRaw,
-        payoutWallet,
-      });
       if (!authedRef.current) {
         // A Session says the Consumer is recognised, not that a signer is
         // available. If the provider session has lapsed the passkey has to be
@@ -148,5 +142,48 @@ export function usePasskeyCeremony() {
     [loginWithPasskey, signTransaction],
   );
 
-  return { runCeremony, signSpend, forgetIdentity };
+  /** Signs a Spend under the Spending Limit to the store's published wallet. */
+  const signSpend = useCallback(
+    async (
+      unsignedTxBase64: string,
+      signerAddress: string,
+      executionCluster: string,
+      usdcSettlementRaw: string,
+      payoutWallet: string,
+    ): Promise<string> => {
+      // The vendor's own transaction sheet is hidden, so this is the only
+      // thing that reads the bytes before the key signs them.
+      assertCheckoutSpend(unsignedTxBase64, {
+        signerAddress,
+        executionCluster,
+        usdcSettlementRaw,
+        payoutWallet,
+      });
+      return signChecked(unsignedTxBase64, signerAddress, executionCluster);
+    },
+    [signChecked],
+  );
+
+  /** Signs a payment from another asset, swapped and paid to Prydd's settlement account. */
+  const signCheckoutSwap = useCallback(
+    async (
+      unsignedTxBase64: string,
+      signerAddress: string,
+      executionCluster: string,
+      usdcSettlementRaw: string,
+      payWith: PayWith,
+    ): Promise<string> => {
+      assertCheckoutSwap(unsignedTxBase64, {
+        signerAddress,
+        executionCluster,
+        usdcSettlementRaw,
+        settlementOwner: CHECKOUT_SETTLEMENT_OWNER,
+        payWith,
+      });
+      return signChecked(unsignedTxBase64, signerAddress, executionCluster);
+    },
+    [signChecked],
+  );
+
+  return { runCeremony, signSpend, signCheckoutSwap, forgetIdentity };
 }

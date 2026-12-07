@@ -14,3 +14,11 @@ export const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
 /** Public Privy app id. Public value, never a secret. */
 export const PRIVY_APP_ID = import.meta.env.VITE_PRIVY_APP_ID ?? '';
+
+/**
+ * Who owns Prydd's pooled settlement account. A payment from any asset must
+ * land in this owner's USDC account and nowhere else; unset, the popup refuses
+ * to sign one.
+ */
+export const CHECKOUT_SETTLEMENT_OWNER =
+  import.meta.env.VITE_CHECKOUT_SETTLEMENT_OWNER ?? '';

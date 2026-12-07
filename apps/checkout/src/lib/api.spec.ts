@@ -171,3 +171,32 @@ describe('toIntentStatus', () => {
     expect(toIntentStatus('succeeded')).toBe('succeeded');
   });
 });
+
+describe('error codes', () => {
+  it('keeps the codes for an asset that cannot pay', async () => {
+    const { toErrorCode } = await loadApi();
+    expect(toErrorCode('PAY_WITH_UNAVAILABLE')).toBe('PAY_WITH_UNAVAILABLE');
+    expect(toErrorCode('CHECKOUT_SWAP_UNAVAILABLE')).toBe(
+      'CHECKOUT_SWAP_UNAVAILABLE',
+    );
+    expect(toErrorCode('SOMETHING_NEW')).toBe('UNKNOWN');
+  });
+});
+
+describe('choosing what to pay with', () => {
+  it('carries the chosen asset and the Session from the choice', async () => {
+    const fetchMock = stubFetch({ status: 'succeeded' });
+    const { authorize } = await loadApi();
+    await authorize({
+      reference: 'ref_1',
+      payWith: 'bonk-mint',
+      sessionToken: 'choice-session',
+    });
+    expect(sentHeaders(fetchMock)['X-Prydd-Checkout-Session']).toBe(
+      'choice-session',
+    );
+    expect(
+      JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string),
+    ).toEqual({ reference: 'ref_1', payWith: 'bonk-mint' });
+  });
+});
