@@ -1,9 +1,11 @@
 import {
   ABOVE_LIMIT_PROGRAM_ALLOWLIST,
   associatedTokenAddress,
+  buildSetTimeLock,
   derivePolicyAddress,
   deriveProposalAddress,
   describeTransaction,
+  PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   type PolicyTerms,
@@ -12,8 +14,16 @@ import {
   type TransactionDescription,
   type Vote,
 } from "@prydd/smart-account";
-import { type AddressLookupTableAccount, PublicKey } from "@solana/web3.js";
+import {
+  type AddressLookupTableAccount,
+  PublicKey,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from "@solana/web3.js";
+import { Buffer } from "buffer";
 
+import { getUsdcMint } from "@/utils/cluster";
 import { WRAPPED_SOL_MINT } from "@/utils/swap";
 
 /**
@@ -103,7 +113,46 @@ export interface ExpectedSettings {
    */
   policyRemovals?: number;
   changeThreshold?: number;
+  /**
+   * Allows one more policy creation beside `policyCreates`, and only of the
+   * checkout-swap rule pinned to these keys. Absent, that rule is refused.
+   */
+  checkoutSwap?: ExpectedCheckoutSwap;
 }
+
+/**
+ * The checkout-swap rule this build of the app will agree to: the passkey and
+ * Prydd's guard key together, paying out only USDC and only into Prydd's
+ * settlement account.
+ */
+export interface ExpectedCheckoutSwap {
+  guard: string;
+  /** The owner of Prydd's settlement account, whose USDC account is the only payee. */
+  settlementOwner: string;
+  usdcMint: string;
+}
+
+/**
+ * The checkout-swap rule as this build was configured, or null when it was
+ * not, in which case setting up an Account refuses any such rule.
+ */
+export function checkoutSwapConfig(): ExpectedCheckoutSwap | null {
+  const guard = process.env.EXPO_PUBLIC_CHECKOUT_GUARD_ADDRESS;
+  const settlementOwner = process.env.EXPO_PUBLIC_CHECKOUT_SETTLEMENT_OWNER;
+  if (!guard || !settlementOwner) return null;
+  try {
+    return {
+      guard: new PublicKey(guard).toBase58(),
+      settlementOwner: new PublicKey(settlementOwner).toBase58(),
+      usdcMint: getUsdcMint(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Where every Account keeps its checkout-swap rule, as for the above-limit rule. */
+const CHECKOUT_SWAP_POLICY_SEED = 3n;
 
 interface Budget {
   policyCreates: number;
@@ -111,6 +160,7 @@ interface Budget {
   policyRemovals: number;
   addSigners: number;
   removeSigners: number;
+  checkoutSwapCreates: number;
 }
 
 function describe(
@@ -669,6 +719,12 @@ function actionAllowed(
         ? null
         : "it changes how many approvals are needed";
     case "policy-create": {
+      if (
+        action.terms.kind === "program-interaction" &&
+        action.terms.checkoutSwap
+      ) {
+        return checkoutSwapAllowed(action, expected, budget);
+      }
       if (budget.policyCreates <= 0) {
         return "it sets up a spending rule that was not part of this change";
       }
@@ -708,6 +764,65 @@ function actionAllowed(
   }
 }
 
+function checkoutSwapAllowed(
+  action: Extract<SettingsChangeAction, { kind: "policy-create" }>,
+  expected: ExpectedSettings,
+  budget: Budget
+): string | null {
+  const { terms } = action;
+  const rule = expected.checkoutSwap;
+  if (!rule || budget.checkoutSwapCreates <= 0) {
+    return "it sets up a checkout rule that was not part of this change";
+  }
+  if (terms.kind !== "program-interaction" || !terms.checkoutSwap) {
+    return "it sets up a different kind of checkout rule";
+  }
+  if (action.seed !== CHECKOUT_SWAP_POLICY_SEED) {
+    return "it puts the checkout rule in a different place";
+  }
+  const named = terms.signers.map((s) => s.toBase58());
+  if (
+    named.length !== 2 ||
+    !named.includes(expected.signers.primary) ||
+    !named.includes(rule.guard) ||
+    terms.threshold !== 2
+  ) {
+    return "it lets a key other than Prydd's checkout key pay with your passkey";
+  }
+  if (terms.timeLock !== 0 || terms.expires) {
+    return "it changes how the checkout rule works";
+  }
+  const usdc = new PublicKey(rule.usdcMint);
+  const pinned = terms.checkoutSwap;
+  if (!pinned.settlementMint.equals(usdc)) {
+    return "it lets a checkout pay out in a different currency";
+  }
+  if (
+    !pinned.settlementAccount.equals(
+      associatedTokenAddress(
+        new PublicKey(rule.settlementOwner),
+        usdc,
+        TOKEN_PROGRAM_ID
+      )
+    )
+  ) {
+    return "it lets a checkout pay someone other than Prydd";
+  }
+  if (
+    !pinned.vaultSettlementAccount.equals(
+      associatedTokenAddress(
+        new PublicKey(expected.vault),
+        usdc,
+        TOKEN_PROGRAM_ID
+      )
+    )
+  ) {
+    return "it lets a checkout swap into another account";
+  }
+  budget.checkoutSwapCreates -= 1;
+  return null;
+}
+
 /**
  * Returns the reason a prepared settings change does not match, or null when
  * it does. Every action in the message must be one the caller named.
@@ -722,7 +837,13 @@ export function checkSettings(
   } catch (err) {
     return `it could not be read (${(err as Error).message})`;
   }
+  return settingsMismatch(description, expected);
+}
 
+function settingsMismatch(
+  description: TransactionDescription,
+  expected: ExpectedSettings
+): string | null {
   // A later step of a change staged earlier carries votes and no actions.
   if (description.kind === "vote") {
     if (description.vault.toBase58() !== expected.vault) {
@@ -755,6 +876,7 @@ export function checkSettings(
     policyRemovals: expected.policyRemovals ?? 0,
     addSigners: expected.maxAddSigners ?? 0,
     removeSigners: expected.maxRemoveSigners ?? 0,
+    checkoutSwapCreates: expected.checkoutSwap ? 1 : 0,
   };
   for (const action of description.actions) {
     const reason = actionAllowed(action, expected, budget);
@@ -788,6 +910,235 @@ export function checkSettings(
     return "it does not take away the spending rule this change is for";
   }
   return null;
+}
+
+export interface ExpectedProvisioning {
+  vault: string;
+  signers: AccountSigners;
+  setTimeLockSeconds: number;
+  /** Null when this build was not configured for it: no such rule is accepted. */
+  checkoutSwap: ExpectedCheckoutSwap | null;
+  /**
+   * The change's index as the backend reports it. Reading a `write` step
+   * needs it, and a wrong one makes the read fail rather than pass.
+   */
+  transactionIndex?: string;
+}
+
+/**
+ * Returns the reason a step of setting an Account up does not match, or null
+ * when it does.
+ *
+ * With the checkout-swap rule the change no longer fits beside its approvals,
+ * so it arrives in two pieces: the change written alone, then the proposal,
+ * both approvals and the execute. Neither piece reads as a settings change on
+ * its own, so each is read here by restoring or setting aside the proposal,
+ * and then held to exactly what the one-piece form is held to.
+ */
+export function checkProvisioning(
+  base64: string,
+  expected: ExpectedProvisioning
+): string | null {
+  const settings: ExpectedSettings = {
+    vault: expected.vault,
+    signers: expected.signers,
+    policyCreates: 2,
+    setTimeLockSeconds: expected.setTimeLockSeconds,
+    transactionIndex: expected.transactionIndex,
+    checkoutSwap: expected.checkoutSwap ?? undefined,
+  };
+  const description = describe(base64, expected.vault);
+  if (description.kind !== "unknown") {
+    return settingsMismatch(description, settings);
+  }
+
+  let message: TransactionMessage;
+  try {
+    const tx = VersionedTransaction.deserialize(Buffer.from(base64, "base64"));
+    if (tx.message.addressTableLookups.length > 0) {
+      return `it is not a settings change (${description.reason})`;
+    }
+    message = TransactionMessage.decompile(tx.message);
+  } catch (err) {
+    return `it could not be read (${(err as Error).message})`;
+  }
+
+  const proposals = message.instructions.filter(isCreateProposal);
+  if (proposals.length === 0) {
+    return writtenChangeMismatch(message, settings, description.reason);
+  }
+  if (proposals.length > 1) {
+    return "it proposes more than one change";
+  }
+  return proposedChangeMismatch(message, proposals[0]!, settings);
+}
+
+/** The change alone, read beside the proposal it is about to get. */
+function writtenChangeMismatch(
+  message: TransactionMessage,
+  expected: ExpectedSettings,
+  reason: string
+): string | null {
+  const change = message.instructions.find((ix) =>
+    ix.programId.equals(PROGRAM_ID)
+  );
+  if (!change || expected.transactionIndex === undefined) {
+    return `it is not a settings change (${reason})`;
+  }
+  const [settings] = change.keys;
+  if (!settings) return "it could not be read";
+  const restored = withInstructions(message, [
+    ...message.instructions,
+    createProposal(
+      settings.pubkey,
+      expected.vault,
+      BigInt(expected.transactionIndex),
+      new PublicKey(expected.signers.primary),
+      message.payerKey
+    ),
+  ]);
+  const description = describe(restored, expected.vault);
+  if (description.kind !== "settings") {
+    return description.kind === "unknown"
+      ? `it is not a settings change (${description.reason})`
+      : `it is not a settings change (${description.kind})`;
+  }
+  if (description.votes.length > 0) {
+    return "it approves a change before proposing it";
+  }
+  return settingsMismatch(description, expected);
+}
+
+/**
+ * The proposal for a change written earlier, with its approvals and execute.
+ *
+ * What the change does is not in this message, so it cannot be held to the
+ * actions here. It was written by a step only this phone's keys could sign,
+ * which this check read in full before signing.
+ */
+function proposedChangeMismatch(
+  message: TransactionMessage,
+  proposal: TransactionInstruction,
+  expected: ExpectedSettings
+): string | null {
+  const rest = withInstructions(
+    message,
+    message.instructions.filter((ix) => ix !== proposal)
+  );
+  const description = describe(rest, expected.vault);
+  if (description.kind !== "vote") {
+    return description.kind === "unknown"
+      ? `it is not a settings change (${description.reason})`
+      : `it is not a settings change (${description.kind})`;
+  }
+  const mismatch = settingsMismatch(description, expected);
+  if (mismatch) return mismatch;
+
+  const keys = [expected.signers.primary, expected.signers.approval];
+  if (
+    !description.votes.every(
+      (vote) => vote.kind !== "reject" && keys.includes(vote.signer.toBase58())
+    )
+  ) {
+    return "it carries a vote that is not this account's";
+  }
+
+  const index = u64At(proposal.data, 8);
+  const [, , creator, rentPayer] = proposal.keys;
+  if (index === null || !creator || !rentPayer) return "it could not be read";
+  const rebuilt = createProposal(
+    description.settings,
+    expected.vault,
+    index,
+    creator.pubkey,
+    rentPayer.pubkey
+  );
+  const same =
+    sameBytes(rebuilt.data, proposal.data) &&
+    rebuilt.keys.length === proposal.keys.length &&
+    rebuilt.keys.every((key, i) => key.pubkey.equals(proposal.keys[i]!.pubkey));
+  if (!same || !description.proposal.equals(proposal.keys[1]!.pubkey)) {
+    return "it proposes a different change than it approves";
+  }
+  if (!creator.pubkey.equals(new PublicKey(expected.signers.primary))) {
+    return "it is proposed by a key that is not this phone's";
+  }
+  return null;
+}
+
+/**
+ * A bare proposal for the change at `transactionIndex`. Taken from the one
+ * public builder whose second instruction is exactly that.
+ */
+function createProposal(
+  settings: PublicKey,
+  vault: string,
+  transactionIndex: bigint,
+  creator: PublicKey,
+  rentPayer: PublicKey
+): TransactionInstruction {
+  return buildSetTimeLock({
+    addresses: { settings, vault: new PublicKey(vault) },
+    seconds: 0,
+    proposer: creator,
+    rentPayer,
+    transactionIndex,
+  })[1]!;
+}
+
+let createProposalDiscriminator: Uint8Array | null = null;
+
+function isCreateProposal(ix: TransactionInstruction): boolean {
+  createProposalDiscriminator ??= Uint8Array.from(
+    createProposal(
+      PublicKey.default,
+      PublicKey.default.toBase58(),
+      0n,
+      PublicKey.default,
+      PublicKey.default
+    ).data
+  ).slice(0, 8);
+  return (
+    ix.programId.equals(PROGRAM_ID) &&
+    sameBytes(Uint8Array.from(ix.data).slice(0, 8), createProposalDiscriminator)
+  );
+}
+
+// Plain byte reads: on Hermes a slice of a Buffer is a bare Uint8Array, so
+// Buffer methods on one throw on the phone while passing under Node.
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+function u64At(data: Uint8Array, offset: number): bigint | null {
+  if (data.length < offset + 8) return null;
+  let value = 0n;
+  for (let i = 7; i >= 0; i--) {
+    value = (value << 8n) | BigInt(data[offset + i]!);
+  }
+  return value;
+}
+
+function withInstructions(
+  message: TransactionMessage,
+  instructions: TransactionInstruction[]
+): string {
+  const compiled = new TransactionMessage({
+    payerKey: message.payerKey,
+    recentBlockhash: message.recentBlockhash,
+    instructions,
+  }).compileToV0Message();
+  return Buffer.from(new VersionedTransaction(compiled).serialize()).toString(
+    "base64"
+  );
+}
+
+export function assertProvisioning(
+  base64: string,
+  expected: ExpectedProvisioning
+): void {
+  const reason = checkProvisioning(base64, expected);
+  if (reason) throw new TransactionMismatchError(reason);
 }
 
 export function assertSpend(base64: string, expected: ExpectedSpend): void {

@@ -6,7 +6,10 @@ import { Buffer } from "buffer";
 
 import { ACCOUNT_QUERY_KEY } from "@/hooks/useAccount";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
-import { assertSettings } from "@/utils/verifyTransaction";
+import {
+  assertProvisioning,
+  checkoutSwapConfig,
+} from "@/utils/verifyTransaction";
 import { SETTINGS_TIME_LOCK_SECONDS } from "@prydd/smart-account";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { apiClient, type AccountResponse } from "@/utils/apiClient";
@@ -59,13 +62,15 @@ export function useProvisionAccount() {
           );
         }
 
-        // Setting the Account up may create its two spending rules and set
-        // the lock. It may never move a signer.
-        assertSettings(plan.unsignedTxBase64, {
+        // Setting the Account up may create its two spending rules, the
+        // checkout rule when this build knows its keys, and set the lock. It
+        // may never move a signer.
+        assertProvisioning(plan.unsignedTxBase64, {
           vault: account.address,
           signers: account.signers,
-          policyCreates: 2,
           setTimeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+          checkoutSwap: checkoutSwapConfig(),
+          transactionIndex: plan.transactionIndex,
         });
 
         let tx = VersionedTransaction.deserialize(

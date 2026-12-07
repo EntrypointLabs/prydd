@@ -1,4 +1,5 @@
 import {
+  ComputeBudgetProgram,
   Keypair,
   PublicKey,
   SystemProgram,
@@ -14,7 +15,9 @@ import {
   buildSpend,
   buildUpdateSpendingLimit,
   associatedTokenAddress,
+  buildAddCheckoutSwapPolicy,
   buildApproveSettingsChange,
+  buildExecuteSettingsChange,
   buildRejectSettingsChange,
   deriveAccountAddresses,
   derivePolicyAddress,
@@ -25,6 +28,8 @@ import {
 
 import {
   checkPayment,
+  checkProvisioning,
+  checkoutSwapConfig,
   checkRejection,
   checkSettings,
   checkSpend,
@@ -676,5 +681,238 @@ describe("checkTransfer", () => {
     expect(checkTransfer(transfer(addresses.vault, 1n), expectedSweep)).toBe(
       "it sends a different amount"
     );
+  });
+});
+
+describe("checkProvisioning", () => {
+  const guard = Keypair.generate().publicKey;
+  const settlementOwner = Keypair.generate().publicKey;
+  const rule = {
+    guard: guard.toBase58(),
+    settlementOwner: settlementOwner.toBase58(),
+    usdcMint: USDC.toBase58(),
+  };
+  const checkoutTerms = (owner = settlementOwner, mint = USDC) => ({
+    settlementMint: mint,
+    settlementAccount: associatedTokenAddress(owner, mint, TOKEN_PROGRAM_ID),
+    vaultSettlementAccount: associatedTokenAddress(
+      addresses.vault,
+      mint,
+      TOKEN_PROGRAM_ID
+    ),
+  });
+  const provision = (checkout?: {
+    guard?: PublicKey;
+    owner?: PublicKey;
+    seed?: bigint;
+  }) =>
+    buildProvisionAccount({
+      addresses,
+      spendingLimitSeed: 1n,
+      aboveLimitSeed: 2n,
+      terms,
+      primary,
+      approval,
+      proposer: primary,
+      rentPayer: feePayer,
+      transactionIndex: 1n,
+      timeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+      checkoutSwap: checkout
+        ? {
+            seed: checkout.seed ?? 3n,
+            guard: checkout.guard ?? guard,
+            terms: checkoutTerms(checkout.owner),
+          }
+        : undefined,
+    });
+  const heap = ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 });
+  const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 });
+  const write = (checkout?: Parameters<typeof provision>[0]) =>
+    compile([price, provision(checkout).propose[0]!]);
+  const rest = (index = 1n) => {
+    const { propose, policies } = provision({});
+    return compile([
+      price,
+      heap,
+      propose[1]!,
+      ...[primary, approval].map((signer) =>
+        buildApproveSettingsChange({
+          addresses,
+          transactionIndex: index,
+          signer,
+        })
+      ),
+      buildExecuteSettingsChange({
+        addresses,
+        transactionIndex: index,
+        signer: primary,
+        rentPayer: feePayer,
+        policies,
+      }),
+    ]);
+  };
+  const expected = {
+    vault,
+    signers: keys,
+    setTimeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+    checkoutSwap: rule,
+    transactionIndex: "1",
+  };
+
+  it("accepts the one-piece setup without the checkout rule, as before", () => {
+    expect(
+      checkProvisioning(compile(provision().propose), {
+        ...expected,
+        checkoutSwap: null,
+        transactionIndex: undefined,
+      })
+    ).toBeNull();
+  });
+
+  it("accepts the change written alone with the checkout rule", () => {
+    expect(checkProvisioning(write({}), expected)).toBeNull();
+  });
+
+  it("accepts the written change's proposal, approvals and execute", () => {
+    expect(checkProvisioning(rest(), expected)).toBeNull();
+  });
+
+  it("refuses the checkout rule when this build was not configured for it", () => {
+    expect(
+      checkProvisioning(write({}), { ...expected, checkoutSwap: null })
+    ).toBe("it sets up a checkout rule that was not part of this change");
+  });
+
+  it("refuses a checkout rule naming another co-signer", () => {
+    expect(
+      checkProvisioning(
+        write({ guard: Keypair.generate().publicKey }),
+        expected
+      )
+    ).toBe(
+      "it lets a key other than Prydd's checkout key pay with your passkey"
+    );
+  });
+
+  it("refuses a checkout rule paying someone other than Prydd", () => {
+    expect(
+      checkProvisioning(
+        write({ owner: Keypair.generate().publicKey }),
+        expected
+      )
+    ).toBe("it lets a checkout pay someone other than Prydd");
+  });
+
+  it("refuses a checkout rule at another seed", () => {
+    expect(checkProvisioning(write({ seed: 4n }), expected)).toBe(
+      "it puts the checkout rule in a different place"
+    );
+  });
+
+  it("refuses the checkout rule without the two spending rules", () => {
+    const { propose } = buildAddCheckoutSwapPolicy({
+      addresses,
+      seed: 3n,
+      guard,
+      terms: checkoutTerms(),
+      primary,
+      proposer: primary,
+      rentPayer: feePayer,
+      transactionIndex: 1n,
+    });
+    expect(checkProvisioning(compile([propose[0]!]), expected)).toBe(
+      "it does not set the waiting period this change is for"
+    );
+  });
+
+  it("refuses a written change read at an index it does not live at", () => {
+    expect(
+      checkProvisioning(write({}), { ...expected, transactionIndex: "2" })
+    ).not.toBeNull();
+  });
+
+  it("refuses a written change when no index is given", () => {
+    expect(
+      checkProvisioning(write({}), { ...expected, transactionIndex: undefined })
+    ).not.toBeNull();
+  });
+
+  it("refuses the second piece for a change at another index", () => {
+    expect(
+      checkProvisioning(rest(), { ...expected, transactionIndex: "2" })
+    ).toBe("it approves a different change");
+  });
+
+  it("refuses a second piece that rejects", () => {
+    const { propose } = provision({});
+    const tx = compile([
+      propose[1]!,
+      buildRejectSettingsChange({
+        addresses,
+        transactionIndex: 1n,
+        signer: primary,
+      }),
+    ]);
+    expect(checkProvisioning(tx, expected)).toBe(
+      "it carries a vote that is not this account's"
+    );
+  });
+
+  it("refuses a proposal for one change beside approvals of another", () => {
+    const other = buildProvisionAccount({
+      addresses,
+      spendingLimitSeed: 1n,
+      aboveLimitSeed: 2n,
+      terms,
+      primary,
+      approval,
+      proposer: primary,
+      rentPayer: feePayer,
+      transactionIndex: 2n,
+      timeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+    }).propose[1]!;
+    const tx = compile([
+      other,
+      buildApproveSettingsChange({
+        addresses,
+        transactionIndex: 1n,
+        signer: primary,
+      }),
+    ]);
+    expect(
+      checkProvisioning(tx, { ...expected, transactionIndex: undefined })
+    ).toBe("it proposes a different change than it approves");
+  });
+
+  it("refuses a payment offered as a setup step", () => {
+    expect(checkProvisioning(spend(1n), expected)).not.toBeNull();
+  });
+});
+
+describe("checkoutSwapConfig", () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  it("is null until both keys are configured", () => {
+    process.env.EXPO_PUBLIC_CHECKOUT_GUARD_ADDRESS = primary.toBase58();
+    process.env.EXPO_PUBLIC_CHECKOUT_SETTLEMENT_OWNER = "";
+    expect(checkoutSwapConfig()).toBeNull();
+  });
+
+  it("is null for a key that is not an address", () => {
+    process.env.EXPO_PUBLIC_CHECKOUT_GUARD_ADDRESS = "not-a-key";
+    process.env.EXPO_PUBLIC_CHECKOUT_SETTLEMENT_OWNER = approval.toBase58();
+    expect(checkoutSwapConfig()).toBeNull();
+  });
+
+  it("reads both keys and this build's USDC", () => {
+    process.env.EXPO_PUBLIC_CHECKOUT_GUARD_ADDRESS = primary.toBase58();
+    process.env.EXPO_PUBLIC_CHECKOUT_SETTLEMENT_OWNER = approval.toBase58();
+    expect(checkoutSwapConfig()).toMatchObject({
+      guard: primary.toBase58(),
+      settlementOwner: approval.toBase58(),
+    });
   });
 });

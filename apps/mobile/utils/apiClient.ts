@@ -312,6 +312,7 @@ export const ProvisioningStepSchema = z.object({
   change: z.enum(["provision"]).optional(),
   step: z
     .enum([
+      "write",
       "propose",
       "approve-primary",
       "approve-approval",
@@ -320,6 +321,7 @@ export const ProvisioningStepSchema = z.object({
     ])
     .optional(),
   unsignedTxBase64: z.string().optional(),
+  transactionIndex: z.string().optional(),
   needsApprovalSignature: z.boolean(),
 });
 export type ProvisioningStep = z.infer<typeof ProvisioningStepSchema>;
