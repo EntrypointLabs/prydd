@@ -224,6 +224,20 @@ describe('CheckoutSwapSettlement.forward', () => {
     expect(sent.signatures.every((s) => s.some((b) => b !== 0))).toBe(true);
   });
 
+  it('gives two same-sized forwards to one merchant different signatures', async () => {
+    const first = await setup().settlement.forward(
+      'pi_1',
+      '12000000',
+      MERCHANT,
+    );
+    const second = await setup().settlement.forward(
+      'pi_2',
+      '12000000',
+      MERCHANT,
+    );
+    expect(second).not.toBe(first);
+  });
+
   it('does nothing more once the forward is confirmed', async () => {
     const { settlement, solana } = setup();
     const first = await settlement.forward('pi_1', '12000000', MERCHANT);

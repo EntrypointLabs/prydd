@@ -6,6 +6,7 @@ import {
   Connection,
   Keypair,
   PublicKey,
+  TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
@@ -48,6 +49,10 @@ export class CheckoutForwardPendingError extends Error {
  * signed. Once it confirms, the order's USDC is in Prydd's pool, and this
  * pays it on from the pool to the Merchant's settlement endpoint.
  */
+const MEMO_PROGRAM_ID = new PublicKey(
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+);
+
 @Injectable()
 export class CheckoutSwapSettlement implements OnModuleInit {
   private readonly logger = new Logger(CheckoutSwapSettlement.name);
@@ -182,7 +187,11 @@ export class CheckoutSwapSettlement implements OnModuleInit {
       }
     }
 
-    const built = await this.buildForward(target.amountRaw, target.destination);
+    const built = await this.buildForward(
+      intentId,
+      target.amountRaw,
+      target.destination,
+    );
     await this.db.client
       .update(checkoutSwapForwards)
       .set({
@@ -200,6 +209,7 @@ export class CheckoutSwapSettlement implements OnModuleInit {
   }
 
   private async buildForward(
+    intentId: string,
     amountRaw: string,
     destination: string,
   ): Promise<{
@@ -228,6 +238,14 @@ export class CheckoutSwapSettlement implements OnModuleInit {
           BigInt(amountRaw),
           USDC_DECIMALS,
         ),
+        // Names the Payment, so two same-sized forwards to one merchant under
+        // one blockhash are still different transactions with different
+        // signatures.
+        new TransactionInstruction({
+          programId: MEMO_PROGRAM_ID,
+          keys: [],
+          data: Buffer.from(intentId, 'utf8'),
+        }),
       ],
     }).compileToV0Message();
     const tx = new VersionedTransaction(message);
