@@ -27,6 +27,11 @@ import {
   TOKEN_PROGRAM_ID,
   WRAPPED_SOL_MINT,
 } from "./programs.js";
+import {
+  CHECKOUT_SWAP_CONSTRAINTS,
+  readCheckoutSwapPolicy,
+  type CheckoutSwapPolicyTerms,
+} from "./checkout-swap.js";
 import { associatedTokenAddress } from "./spend.js";
 import {
   JUPITER_ROUTE_ACCOUNTS,
@@ -57,6 +62,7 @@ const COMPUTE_BUDGET_HARMLESS = new Set([1, 2, 3, 4]);
 export type TransactionDescription =
   | SpendDescription
   | SwapDescription
+  | CheckoutSwapDescription
   | SettingsChangeDescription
   | VoteDescription
   | TransferDescription
@@ -131,6 +137,42 @@ export interface DescribedSwapPayment {
   tokenAccount: PublicKey;
   mint: PublicKey;
   /** In the mint's smallest units. */
+  amount: bigint;
+}
+
+/**
+ * A checkout paid from any asset: one call under the checkout-swap policy
+ * that swaps into the settlement asset through Jupiter, then pays the
+ * settlement account from the vault.
+ *
+ * The policy pins where the route pays and where the payment goes, but not
+ * what goes in or how much, so those are what a signer holds it to.
+ */
+export interface CheckoutSwapDescription {
+  kind: "checkout-swap";
+  vault: PublicKey;
+  /** The policy the call executes under. */
+  policy: PublicKey;
+  signers: PublicKey[];
+  /** As the route names it, so paying in SOL reads as wrapped SOL. */
+  inputMint: PublicKey;
+  /** In the input mint's smallest units. */
+  amountIn: bigint;
+  /** What the route was priced at, in the settlement asset's smallest units. */
+  quotedAmountOut: bigint;
+  slippageBps: number;
+  /** Jupiter fails the swap if the vault would receive less than this. */
+  minimumAmountOut: bigint;
+  /** The vault's own account the route pays into. */
+  routeDestination: PublicKey;
+  payment: DescribedCheckoutSwapPayment;
+}
+
+export interface DescribedCheckoutSwapPayment {
+  mint: PublicKey;
+  /** The token account paid. A checkout-swap never names its owner. */
+  to: PublicKey;
+  /** In the mint's smallest units. Never more than `minimumAmountOut`. */
   amount: bigint;
 }
 
@@ -220,6 +262,8 @@ export type PolicyTerms =
       allowedPrograms: PublicKey[];
       /** False when a constraint carries account or data rules beyond the program id. */
       programOnly: boolean;
+      /** Present only when the payload is exactly the checkout-swap policy. */
+      checkoutSwap: CheckoutSwapPolicyTerms | null;
       signers: PublicKey[];
       threshold: number;
       timeLock: number;
@@ -369,7 +413,14 @@ interface DecodedSwapTidy {
   payment: ReadPayment | null;
 }
 
+interface DecodedCheckoutSwap {
+  kind: "checkout-swap";
+  swap: CheckoutSwapDescription;
+  sourceMint: PublicKey;
+}
+
 type Decoded =
+  | DecodedCheckoutSwap
   | {
       kind: "spend";
       spend: SpendDescription;
@@ -577,7 +628,8 @@ function decodeSyncSpend(accounts: PublicKey[], data: Buffer): Decoded {
   }
 
   if (payload.__kind === "ProgramInteraction") {
-    const [{ transactionPayload }] = payload.fields;
+    const [{ transactionPayload, instructionConstraintIndices }] =
+      payload.fields;
     if (transactionPayload.__kind !== "SyncTransaction") {
       return unknown("above-limit spend carries an asynchronous payload");
     }
@@ -589,6 +641,9 @@ function decodeSyncSpend(accounts: PublicKey[], data: Buffer): Decoded {
     }
     const inner = parseInnerInstructions(Buffer.from(instructions), rest);
     if (inner.kind === "unknown") return inner;
+    if (isCheckoutSwapIndices(instructionConstraintIndices)) {
+      return decodeCheckoutSwap(consensus, signers, inner.instructions);
+    }
     if (
       inner.instructions.some((ix) => ix.programId.equals(JUPITER_PROGRAM_ID))
     ) {
@@ -642,6 +697,100 @@ interface InnerInstruction {
   programId: PublicKey;
   accounts: PublicKey[];
   data: Buffer;
+}
+
+/**
+ * The constraint indices only the checkout-swap policy takes for its two
+ * instructions. Under any policy whose first two constraints do not admit
+ * Jupiter and then the Token program, the program refuses the call, so a
+ * message carrying these is read as a checkout-swap or not at all.
+ */
+function isCheckoutSwapIndices(indices: Uint8Array | null): boolean {
+  return (
+    indices !== null &&
+    indices.length === 2 &&
+    indices[0] === CHECKOUT_SWAP_CONSTRAINTS.jupiterRoute &&
+    indices[1] === CHECKOUT_SWAP_CONSTRAINTS.settlementTransfer
+  );
+}
+
+/**
+ * Exactly a route the vault runs into its own settlement-asset account, then
+ * a TransferChecked of that asset out of the same account. No wrapping, no
+ * tidying, nothing else, and never a payment larger than the route
+ * guarantees, which would make up the shortfall from dollars the shopper
+ * already held.
+ */
+function decodeCheckoutSwap(
+  policy: PublicKey,
+  signers: PublicKey[],
+  inner: InnerInstruction[],
+): Decoded {
+  const [routed, paid, ...extra] = inner;
+  if (
+    extra.length > 0 ||
+    !routed ||
+    !paid ||
+    !routed.programId.equals(JUPITER_PROGRAM_ID) ||
+    !isTransferCheckedShaped(paid)
+  ) {
+    return unknown(
+      "a checkout-swap is not exactly a swap route followed by one payment",
+    );
+  }
+  const read = readRoute(routed.accounts, routed.data);
+  if (read.kind === "unknown") return read;
+  const {
+    authority: vault,
+    source,
+    destination,
+    sourceMint,
+    destinationMint,
+  } = read;
+  if (!isAssociatedTokenAccount(source, vault, sourceMint)) {
+    return unknown("swap does not draw on the vault's token account");
+  }
+  if (!isAssociatedTokenAccount(destination, vault, destinationMint)) {
+    return unknown("swap does not pay into the vault's token account");
+  }
+  const payment = readPayment(paid);
+  if (!payment) return unknown("swap is followed by a malformed payment");
+  const refused = holdPayment(
+    payment,
+    vault,
+    destination,
+    destinationMint,
+    false,
+  );
+  if (refused) return refused;
+  const minimum = minimumAmountOut(
+    read.terms.quotedAmountOut,
+    read.terms.slippageBps,
+  );
+  if (payment.amount > minimum) {
+    return unknown("the payment is more than the swap is sure to receive");
+  }
+  return {
+    kind: "checkout-swap",
+    sourceMint,
+    swap: {
+      kind: "checkout-swap",
+      vault,
+      policy,
+      signers,
+      inputMint: sourceMint,
+      amountIn: read.terms.amountIn,
+      quotedAmountOut: read.terms.quotedAmountOut,
+      slippageBps: read.terms.slippageBps,
+      minimumAmountOut: minimum,
+      routeDestination: destination,
+      payment: {
+        mint: payment.mint,
+        to: payment.tokenAccount,
+        amount: payment.amount,
+      },
+    },
+  };
 }
 
 /**
@@ -1205,6 +1354,20 @@ function assemble(
   const transfers = decoded.filter((d) => d.kind === "transfer");
   const opens = decoded.filter((d) => d.kind === "open-token-account");
 
+  const checkoutSwaps = decoded.filter((d) => d.kind === "checkout-swap");
+  if (checkoutSwaps.length > 0) {
+    const others = decoded.filter(
+      (d) =>
+        d.kind !== "checkout-swap" &&
+        d.kind !== "open-token-account" &&
+        d.kind !== "compute-budget",
+    );
+    if (checkoutSwaps.length > 1 || others.length > 0) {
+      return unknown("a checkout-swap travelling with something else");
+    }
+    return assembleCheckoutSwap(checkoutSwaps[0]!, opens, context, feePayer);
+  }
+
   const isAroundASwap = (d: Decoded) =>
     d.kind === "swap-allowance" ||
     d.kind === "swap-route" ||
@@ -1525,6 +1688,40 @@ function assembleSwap(
 }
 
 /**
+ * The fee payer may open the vault's accounts on either side of the pair, and
+ * the account the payment lands in. Nothing else.
+ */
+function assembleCheckoutSwap(
+  decoded: DecodedCheckoutSwap,
+  opens: Extract<Decoded, { kind: "open-token-account" }>[],
+  context: DescribeContext,
+  feePayer: PublicKey,
+): TransactionDescription {
+  const { swap } = decoded;
+  if (!swap.vault.equals(context.addresses.vault)) {
+    return unknown("the swap spends from an account other than this one");
+  }
+  if (opens.length > 3) {
+    return unknown("opens more than a checkout-swap's accounts");
+  }
+  for (const open of opens) {
+    if (!open.payer.equals(feePayer)) {
+      return unknown("a token account is opened at someone else's cost");
+    }
+    const ofTheVault =
+      open.owner.equals(swap.vault) &&
+      (open.mint.equals(decoded.sourceMint) ||
+        open.mint.equals(swap.payment.mint));
+    const ofThePayment =
+      open.ata.equals(swap.payment.to) && open.mint.equals(swap.payment.mint);
+    if (!ofTheVault && !ofThePayment) {
+      return unknown("opens a token account the checkout-swap does not use");
+    }
+  }
+  return swap;
+}
+
+/**
  * An associated token account opened in the same message is only acceptable
  * when it is the one the transfer pays into; it then also tells us who owns it.
  */
@@ -1826,6 +2023,7 @@ function describeTerms(
         (c) =>
           c.accountConstraints.length === 0 && c.dataConstraints.length === 0,
       ),
+      checkoutSwap: readCheckoutSwapPolicy(interaction),
       ...base,
     };
   }

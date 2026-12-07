@@ -3,6 +3,10 @@ import { instructions, types } from "@sqds/smart-account";
 import type { generated } from "@sqds/smart-account";
 
 import { ROLE_PERMISSIONS } from "./account.js";
+import {
+  checkoutSwapPolicyAction,
+  type CheckoutSwapTerms,
+} from "./checkout-swap.js";
 import { derivePolicyAddress } from "./pda.js";
 import { ABOVE_LIMIT_PROGRAM_ALLOWLIST } from "./programs.js";
 import type { SpendingLimit } from "./spend.js";
@@ -929,6 +933,14 @@ export interface ProvisionAccountParams {
    * {@link ABOVE_LIMIT_PROGRAM_ALLOWLIST}.
    */
   allowedPrograms?: readonly PublicKey[];
+  /** Lets Checkout pay from any held token. See {@link checkoutSwapPolicyAction}. */
+  checkoutSwap?: CheckoutSwapProvision;
+}
+
+export interface CheckoutSwapProvision {
+  seed: bigint;
+  guard: PublicKey;
+  terms: CheckoutSwapTerms;
 }
 
 export interface ProvisionAccountResult {
@@ -967,15 +979,26 @@ export function buildProvisionAccount({
   transactionIndex,
   timeLockSeconds,
   allowedPrograms = ABOVE_LIMIT_PROGRAM_ALLOWLIST,
+  checkoutSwap,
 }: ProvisionAccountParams): ProvisionAccountResult {
   if (spendingLimitSeed === aboveLimitSeed) {
     throw new Error("the two policies must take distinct seeds");
+  }
+  if (
+    checkoutSwap &&
+    (checkoutSwap.seed === spendingLimitSeed ||
+      checkoutSwap.seed === aboveLimitSeed)
+  ) {
+    throw new Error("the checkout-swap policy needs a seed of its own");
   }
 
   return {
     policies: [
       derivePolicyAddress(addresses.settings, spendingLimitSeed),
       derivePolicyAddress(addresses.settings, aboveLimitSeed),
+      ...(checkoutSwap
+        ? [derivePolicyAddress(addresses.settings, checkoutSwap.seed)]
+        : []),
     ],
     propose: proposeSettingsChange({
       addresses,
@@ -994,6 +1017,16 @@ export function buildProvisionAccount({
           approval,
           allowedPrograms,
         }),
+        ...(checkoutSwap
+          ? [
+              checkoutSwapPolicyAction({
+                policySeed: checkoutSwap.seed,
+                primary,
+                guard: checkoutSwap.guard,
+                terms: checkoutSwap.terms,
+              }),
+            ]
+          : []),
         setTimeLockAction(timeLockSeconds),
       ],
     }),
@@ -1313,4 +1346,41 @@ function proposeSettingsChange({
       rentPayer,
     }),
   ];
+}
+
+export interface AddCheckoutSwapPolicyParams extends CheckoutSwapProvision {
+  addresses: AccountAddresses;
+  primary: PublicKey;
+  proposer: PublicKey;
+  rentPayer?: PublicKey;
+  transactionIndex: bigint;
+}
+
+/**
+ * Proposes the checkout-swap policy on an Account provisioned before it
+ * existed. It waits out the Settings time lock like any settings change;
+ * nothing else on the Account pauses meanwhile.
+ */
+export function buildAddCheckoutSwapPolicy({
+  addresses,
+  seed,
+  guard,
+  terms,
+  primary,
+  proposer,
+  rentPayer,
+  transactionIndex,
+}: AddCheckoutSwapPolicyParams): CreateSpendingLimitPolicyResult {
+  return {
+    policy: derivePolicyAddress(addresses.settings, seed),
+    propose: proposeSettingsChange({
+      addresses,
+      transactionIndex,
+      proposer,
+      rentPayer,
+      actions: [
+        checkoutSwapPolicyAction({ policySeed: seed, primary, guard, terms }),
+      ],
+    }),
+  };
 }

@@ -145,3 +145,10 @@ async function snapshot(name, inputMint, outputMint, amount) {
 console.log(`vault ${vault.toBase58()} (settings seed ${settingsSeed})`);
 await snapshot("usdc-to-sol", USDC, WRAPPED_SOL, "100000000");
 await snapshot("sol-to-usdc", WRAPPED_SOL, USDC, "1000000000");
+// A long-tail token into USDC, for the any-token checkout proof.
+await snapshot(
+  "bonk-to-usdc",
+  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  USDC,
+  "100000000000",
+);
