@@ -1,3 +1,10 @@
+import {
+  getBase58Decoder,
+  getBase64EncodedWireTransaction,
+  getBase64Encoder,
+  getTransactionDecoder,
+  type SignatureBytes,
+} from '@solana/kit';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Keypair } from '@solana/web3.js';
@@ -155,25 +162,50 @@ describe('DirectUsdcProvider', () => {
     expect(completion).toEqual({ status: 'complete' });
   });
 
-  it('reverse authority-signs a USDC TransferChecked back to the Consumer', async () => {
-    const endpoint = Keypair.generate().publicKey.toBase58();
-    const consumer = Keypair.generate().publicKey.toBase58();
-    const signAndSend = jest.fn().mockResolvedValue('reverse-sig');
-    // Endpoint is authority-owned -> refund proceeds.
-    const solana = makeSolana({
-      getTokenAccountOwner: jest.fn().mockResolvedValue(AUTHORITY),
+  it('reverse reports the signature before it broadcasts', async () => {
+    const order: string[] = [];
+    const sendRawTransaction = jest.fn(() => {
+      order.push('sent');
+      return Promise.resolve('sig');
     });
-    const provider = makeProvider(solana, signAndSend);
+    const provider = new DirectUsdcProvider(
+      makeSolana({ sendRawTransaction }),
+      {
+        address: AUTHORITY,
+        signAndSend: jest.fn(),
+        signTransaction: (wire: string) => {
+          const tx = getTransactionDecoder().decode(
+            getBase64Encoder().encode(wire),
+          );
+          return Promise.resolve(
+            getBase64EncodedWireTransaction({
+              ...tx,
+              signatures: {
+                ...tx.signatures,
+                [AUTHORITY]: new Uint8Array(64).fill(1) as SignatureBytes,
+              },
+            }),
+          );
+        },
+      },
+      makeConfig(),
+    );
+    provider.onModuleInit();
 
     const result = await provider.reverse({
-      endpointAddress: endpoint,
-      consumerAddress: consumer,
+      endpointAddress: Keypair.generate().publicKey.toBase58(),
+      consumerAddress: Keypair.generate().publicKey.toBase58(),
       amountRaw: '500000',
       paymentId: 'pay_1',
+      onSigned: (signature) => {
+        order.push(`signed ${signature}`);
+        return Promise.resolve();
+      },
     });
 
-    expect(result.signature).toBe('reverse-sig');
-    expect(signAndSend).toHaveBeenCalledTimes(1);
+    const signature = getBase58Decoder().decode(new Uint8Array(64).fill(1));
+    expect(result.signature).toBe(signature);
+    expect(order).toEqual([`signed ${signature}`, 'sent']);
   });
 
   it('reverse on a merchant-own endpoint throws REFUND_NOT_SUPPORTED', async () => {

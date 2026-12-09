@@ -48,6 +48,8 @@ function whereResult(rows: unknown[]) {
 function makeDb(cfg: DbCfg) {
   const updates: Record<string, unknown>[] = [];
   const inserts: Record<string, unknown>[] = [];
+  // What the table holds, apart from the record of what was first inserted.
+  const stored: Record<string, unknown>[] = [];
   const lockKeys: string[] = [];
   const client = {
     select: () => ({
@@ -61,7 +63,9 @@ function makeDb(cfg: DbCfg) {
         // Refunds written by an earlier call are visible to the next one,
         // which is what the lock is for.
         else if (tbl === refunds)
-          rows = [...(cfg.priorRefunds ?? []), ...inserts];
+          rows = [...(cfg.priorRefunds ?? []), ...stored].map((r) => ({
+            ...r,
+          }));
         else if (tbl === settlementAccounts)
           rows = cfg.account ? [cfg.account] : [];
         else if (tbl === squadsAccounts)
@@ -73,6 +77,13 @@ function makeDb(cfg: DbCfg) {
     insert: () => ({
       values: (v: Record<string, unknown>) => {
         inserts.push(v);
+        stored.push({
+          id: 'rf_1',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          providerReference: null,
+          ...v,
+        });
         return {
           returning: () =>
             Promise.resolve([{ id: 'rf_1', createdAt: new Date(), ...v }]),
@@ -82,6 +93,8 @@ function makeDb(cfg: DbCfg) {
     update: () => ({
       set: (v: Record<string, unknown>) => {
         updates.push(v);
+        const written = stored.at(-1) ?? cfg.priorRefunds?.at(-1);
+        if (written) Object.assign(written, v);
         return { where: () => Promise.resolve() };
       },
     }),
@@ -99,7 +112,9 @@ function makeDb(cfg: DbCfg) {
 
 function makeProvider(refundSupport: boolean) {
   const reverse = jest.fn().mockResolvedValue({ signature: 'revsig' });
+  const reversalStatus = jest.fn().mockResolvedValue('unseen');
   const provider = {
+    reversalStatus,
     capabilities: {
       provider: 'direct_usdc',
       currencies: ['USDC'],
@@ -109,7 +124,7 @@ function makeProvider(refundSupport: boolean) {
     reverse,
   } as unknown as SettlementProvider;
   const router = { forProvider: () => provider } as unknown as SettlementRouter;
-  return { router, reverse };
+  return { router, reverse, reversalStatus };
 }
 
 /** A real-behaviour idempotency fake: first call runs produce and stores;
@@ -177,6 +192,7 @@ describe('RefundService.refund', () => {
       consumerAddress: 'VaultAddr',
       amountRaw: '1000000',
       paymentId: 'pay_1',
+      onSigned: expect.any(Function) as unknown,
     });
     expect(lockKeys).toEqual(['refund:payment:pay_1']);
     // Durable row written pending BEFORE the provider call, updated after.
@@ -416,6 +432,119 @@ describe('RefundService.refund', () => {
     expect(result.id).toBe('rf_winner');
     expect(result.status).toBe('succeeded');
     expect(result.provider_reference).toBe('revsig');
+  });
+});
+
+describe('RefundService.refund when the broadcast is not confirmed', () => {
+  const setup = () => {
+    const fake = makeDb({
+      payment: payment(),
+      intentStatus: 'succeeded',
+      priorRefunds: [],
+      account,
+      consumerAccount,
+    });
+    const { router, reverse, reversalStatus } = makeProvider(true);
+    return {
+      ...fake,
+      reverse,
+      reversalStatus,
+      svc: new RefundService(fake.db, router, makeIdempotency()),
+    };
+  };
+  type Reverse = { onSigned?: (signature: string) => Promise<void> };
+  const lostResponse = async ({ onSigned }: Reverse) => {
+    await onSigned?.('sent-sig');
+    throw new TypeError('fetch failed');
+  };
+
+  const refund = (svc: RefundService, idempotencyKey: string) =>
+    svc.refund({ paymentId: 'pay_1', idempotencyKey });
+  const sentOnce = async () => {
+    const t = setup();
+    t.reverse.mockImplementationOnce(lostResponse);
+    await expect(refund(t.svc, 'a')).rejects.toMatchObject({
+      code: 'REFUND_UNCONFIRMED',
+    });
+    return t;
+  };
+  const later = () => jest.setSystemTime(Date.now() + 6 * 60_000);
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('does not send a second refund after the response was lost', async () => {
+    const { svc, reverse, updates } = await sentOnce();
+    await expect(refund(svc, 'b')).rejects.toMatchObject({
+      code: 'REFUND_UNCONFIRMED',
+    });
+    await expect(refund(svc, 'a')).rejects.toMatchObject({
+      code: 'REFUND_UNCONFIRMED',
+    });
+    expect(reverse).toHaveBeenCalledTimes(1);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ providerReference: 'sent-sig' });
+  });
+
+  it('refuses a partial refund while an earlier one is unconfirmed', async () => {
+    const { svc, reverse } = setup();
+    reverse.mockImplementationOnce(lostResponse);
+    const partial = (idempotencyKey: string) =>
+      svc.refund({
+        paymentId: 'pay_1',
+        amountUsdcRaw: '300000',
+        idempotencyKey,
+      });
+    await expect(partial('a')).rejects.toThrow();
+    await expect(partial('b')).rejects.toMatchObject({
+      code: 'REFUND_UNCONFIRMED',
+    });
+    expect(reverse).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the same key as succeeded once the chain confirms', async () => {
+    const { svc, reverse, reversalStatus } = await sentOnce();
+    reversalStatus.mockResolvedValue('confirmed');
+    await expect(refund(svc, 'a')).resolves.toMatchObject({
+      status: 'succeeded',
+      provider_reference: 'sent-sig',
+    });
+    expect(reverse).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a new refund once the first can no longer land', async () => {
+    const { svc, reverse } = await sentOnce();
+    later();
+    await expect(refund(svc, 'b')).resolves.toMatchObject({
+      status: 'succeeded',
+    });
+    expect(reverse).toHaveBeenCalledTimes(2);
+  });
+
+  it('never expires a transaction the chain has seen', async () => {
+    const { svc, reverse, reversalStatus } = await sentOnce();
+    reversalStatus.mockResolvedValue('pending');
+    later();
+    await expect(refund(svc, 'b')).rejects.toThrow();
+    expect(reverse).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing new while the chain cannot be read', async () => {
+    const { svc, reverse, reversalStatus } = await sentOnce();
+    reversalStatus.mockRejectedValue(new Error('rpc down'));
+    later();
+    await expect(refund(svc, 'b')).rejects.toThrow('rpc down');
+    expect(reverse).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a failure before signing as failed, so it can be retried', async () => {
+    const { svc, reverse, updates } = setup();
+    reverse.mockRejectedValueOnce(new Error('no blockhash'));
+    await expect(refund(svc, 'a')).rejects.toThrow('no blockhash');
+    expect(updates[0]).toMatchObject({ status: 'failed' });
+    await expect(refund(svc, 'b')).resolves.toMatchObject({
+      status: 'succeeded',
+    });
   });
 });
 

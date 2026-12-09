@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import {
   paymentIntents,
@@ -15,10 +15,12 @@ import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketUsdcRaw, reasonCode } from '../analytics/redact';
 import {
   IdempotencyKeyRequiredError,
+  IdempotencyKeyReuseError,
   PaymentNotRefundableError,
   RefundAmountExceedsRefundableError,
   RefundNotFoundError,
   RefundNotSupportedError,
+  RefundUnconfirmedError,
 } from './merchant.errors';
 import type { RefundObject } from './refund.dtos';
 
@@ -27,6 +29,12 @@ function pgErrorCode(err: unknown): string | undefined {
   const e = err as { code?: string; cause?: { code?: string } };
   return e?.code ?? e?.cause?.code;
 }
+
+/**
+ * Well past a blockhash's life, so a transaction the chain still has no record
+ * of by then can never land.
+ */
+const UNSEEN_IS_DEAD_AFTER_MS = 5 * 60_000;
 
 export interface RefundParams {
   paymentId: string;
@@ -46,6 +54,10 @@ export interface RefundParams {
  * other rather than both reading the same remainder. The naira/Blockradar
  * reverse path is capability-gated (REFUND_NOT_SUPPORTED) until Phase 8; the
  * direct-USDC pilot path works now.
+ *
+ * The signature is saved before broadcast. From then on a refund is only
+ * `failed` when the chain says so, because an error from the broadcast does
+ * not prove nothing was sent.
  */
 @Injectable()
 export class RefundService {
@@ -135,17 +147,30 @@ export class RefundService {
       );
     }
 
-    // Refundable remainder: settled amount minus non-failed refunds (BigInt).
     const prior = await this.db.client
-      .select({ amountUsdcRaw: refunds.amountUsdcRaw })
+      .select()
       .from(refunds)
-      .where(
-        and(eq(refunds.paymentId, payment.id), ne(refunds.status, 'failed')),
-      );
-    const refunded = prior.reduce(
-      (sum, r) => sum + BigInt(r.amountUsdcRaw),
-      0n,
+      .where(eq(refunds.paymentId, payment.id));
+    for (const row of prior) await this.settleUnconfirmed(payment, row);
+
+    // Only reached when the first attempt under this key never answered.
+    const replay = prior.find(
+      (r) => r.idempotencyKey === params.idempotencyKey,
     );
+    if (replay) return this.replayed(replay, params);
+
+    // Even with money left to refund: a new request may be the unconfirmed one
+    // sent again under a fresh key.
+    if (prior.some((r) => r.status === 'pending' && r.providerReference)) {
+      throw new RefundUnconfirmedError(
+        `payment ${payment.id} has an unconfirmed refund; try again in a few minutes`,
+      );
+    }
+
+    // Refundable remainder: settled amount minus non-failed refunds (BigInt).
+    const refunded = prior
+      .filter((r) => r.status !== 'failed')
+      .reduce((sum, r) => sum + BigInt(r.amountUsdcRaw), 0n);
     const remainder = BigInt(payment.usdcSettlementRaw) - refunded;
     const requested = params.amountUsdcRaw
       ? BigInt(params.amountUsdcRaw)
@@ -235,12 +260,20 @@ export class RefundService {
     }
     const refundRow = inserted.row;
 
+    let signed: string | undefined;
     try {
       const { signature } = await provider.reverse({
         endpointAddress: account.address,
         consumerAddress: vaultAddress,
         amountRaw: requested.toString(),
         paymentId: payment.id,
+        onSigned: async (signature) => {
+          await this.db.client
+            .update(refunds)
+            .set({ providerReference: signature, updatedAt: new Date() })
+            .where(eq(refunds.id, refundRow.id));
+          signed = signature;
+        },
       });
       await this.db.client
         .update(refunds)
@@ -269,6 +302,15 @@ export class RefundService {
         },
       };
     } catch (err) {
+      if (signed) {
+        this.logger.warn(
+          `refund.unconfirmed refund_id=${refundRow.id} payment_id=${payment.id} signature=${signed}`,
+          err,
+        );
+        throw new RefundUnconfirmedError(
+          `refund ${refundRow.id} was signed but is not confirmed; retry with the same Idempotency-Key`,
+        );
+      }
       await this.db.client
         .update(refunds)
         .set({ status: 'failed', updatedAt: new Date() })
@@ -276,6 +318,61 @@ export class RefundService {
       this.report(payment, requested, account.provider, err);
       throw err;
     }
+  }
+
+  private async settleUnconfirmed(
+    payment: typeof payments.$inferSelect,
+    row: typeof refunds.$inferSelect,
+  ): Promise<void> {
+    if (row.status !== 'pending' || !row.providerReference) return;
+    // Only direct-USDC reports a signature before it broadcasts.
+    const provider = this.router.forProvider('direct_usdc');
+    const chain = await provider.reversalStatus?.(row.providerReference);
+    const expired =
+      Date.now() - row.updatedAt.getTime() > UNSEEN_IS_DEAD_AFTER_MS;
+    const status =
+      chain === 'confirmed'
+        ? 'succeeded'
+        : chain === 'failed' || (chain === 'unseen' && expired)
+          ? 'failed'
+          : undefined;
+    if (!status) return;
+
+    await this.db.client
+      .update(refunds)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(refunds.id, row.id));
+    row.status = status;
+    this.logger.log(
+      `refund.settled refund_id=${row.id} payment_id=${payment.id} status=${status}`,
+    );
+    this.report(
+      payment,
+      BigInt(row.amountUsdcRaw),
+      'direct_usdc',
+      status === 'failed' ? new Error('refund never landed') : undefined,
+    );
+  }
+
+  private replayed(
+    row: typeof refunds.$inferSelect,
+    params: RefundParams,
+  ): { status: number; body: RefundObject } {
+    if (
+      (params.reason ?? null) !== (row.reason ?? null) ||
+      (params.amountUsdcRaw !== undefined &&
+        params.amountUsdcRaw !== row.amountUsdcRaw)
+    ) {
+      throw new IdempotencyKeyReuseError(
+        'idempotency key reused with a different request body',
+      );
+    }
+    if (row.status === 'pending' && row.providerReference) {
+      throw new RefundUnconfirmedError(
+        `refund ${row.id} is not confirmed yet; try again in a few minutes`,
+      );
+    }
+    return { status: 200, body: this.toRefundObject(row) };
   }
 
   /**
@@ -317,6 +414,11 @@ export class RefundService {
             ),
           )
           .limit(1);
+        if (existing && existing.paymentId !== payment.id) {
+          throw new IdempotencyKeyReuseError(
+            'idempotency key already used for another payment',
+          );
+        }
         if (existing) return { existing };
       }
       throw err;
