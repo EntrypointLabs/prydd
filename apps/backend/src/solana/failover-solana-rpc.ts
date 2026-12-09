@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { getBase58Decoder } from '@solana/kit';
+import { SendTransactionError, VersionedTransaction } from '@solana/web3.js';
 import type { WalletAddress } from '../wallet/wallet-provider.interface';
 import { HeliusAdapter } from './helius.adapter';
 import { PublicMainnetAdapter } from './public-mainnet.adapter';
@@ -8,6 +10,13 @@ import {
   SolanaRpc,
   TokenBalance,
 } from './solana-rpc.interface';
+
+const RESEND_EVERY_MS = 2_000;
+/**
+ * Outlasts a blockhash, and ends before the reconciler gives up on a transfer,
+ * so nothing is still being sent once its row can be marked FAILED.
+ */
+const RESEND_FOR_MS = 90_000;
 
 /**
  * FailoverSolanaRpc — composes HeliusAdapter (primary) with
@@ -19,8 +28,13 @@ import {
  *   fall back to the public endpoint. The fallback uses the same
  *   `Connection`-based shape so a hit returns identical data.
  *
- *   WRITE path (sendRawTransaction) — PRIMARY ONLY. Failure
- *   propagates. See class doc on no-double-broadcast below.
+ *   WRITE path (sendRawTransaction) — primary first. The public endpoint
+ *   is used only when the primary gave no verdict (unreachable, rate
+ *   limited); a transaction the primary rejected is not offered again.
+ *   Once accepted, the same bytes are re-sent through both until the
+ *   chain reports the signature or the blockhash has run out, because one
+ *   node can accept a transaction and never get it into a block. Same
+ *   bytes mean same signature, so this can never pay twice.
  *
  *   CONTROL plane (registerWebhookAddress, unregisterWebhookAddress,
  *   verifyWebhookSignature) — PRIMARY ONLY. Webhooks are a Helius
@@ -34,22 +48,6 @@ import {
  *   failover (a partially-consumed iterator carries pagination state
  *   only the originating connection knows), so the failover decision
  *   is made up-front.
- *
- * IMPORTANT — sendRawTransaction does NOT fall back.
- *   If Helius accepts a sendTransaction but our timeout fires before
- *   the response, retrying against public-mainnet risks double-
- *   broadcast. The Solana network coalesces duplicate signatures (same
- *   blockhash + signer + instructions = same signature), so the chain
- *   itself is idempotent. BUT: if the first attempt actually failed on
- *   Helius for a reason that does not change between RPCs (insufficient
- *   lamports, ATA missing, blockhash expired), the second attempt also
- *   fails, wasting latency and burning a blockhash. The honest
- *   behaviour is to surface the Helius failure directly and let the
- *   caller reissue `prepare` (fresh blockhash + intentId).
- *
- *   This invariant is exercised by a dedicated unit test
- *   (`sendRawTransaction does NOT fallback`) — do not relax it without
- *   updating the test.
  */
 @Injectable()
 export class FailoverSolanaRpc implements SolanaRpc {
@@ -81,12 +79,10 @@ export class FailoverSolanaRpc implements SolanaRpc {
     );
   }
 
-  /**
-   * Primary-only by design. Does NOT fall back to public-mainnet on
-   * failure. See class doc and the dedicated `does NOT fallback` test.
-   */
-  sendRawTransaction(signedTxBase64: string): Promise<string> {
-    return this.primary.sendRawTransaction(signedTxBase64);
+  async sendRawTransaction(signedTxBase64: string): Promise<string> {
+    const signature = await this.broadcast(signedTxBase64);
+    void this.resendUntilLanded(signedTxBase64, signature);
+    return signature;
   }
 
   async getSignatureStatuses(signatures: string[]): Promise<SignatureStatus[]> {
@@ -173,6 +169,64 @@ export class FailoverSolanaRpc implements SolanaRpc {
     return this.primary.verifyWebhookSignature(rawBody, signature);
   }
 
+  private async broadcast(signedTxBase64: string): Promise<string> {
+    try {
+      return await this.primary.sendRawTransaction(signedTxBase64);
+    } catch (err) {
+      if (err instanceof SendTransactionError) throw err;
+      this.logger.warn(
+        `Helius sendRawTransaction unreachable; sending through public mainnet`,
+        err,
+      );
+      try {
+        return await this.fallback.sendRawTransaction(signedTxBase64);
+      } catch (fallbackErr) {
+        if (!(fallbackErr instanceof SendTransactionError)) throw err;
+        // The primary did take it before the connection dropped.
+        if (/already been processed/i.test(fallbackErr.message)) {
+          return signatureOf(signedTxBase64);
+        }
+        throw fallbackErr;
+      }
+    }
+  }
+
+  /**
+   * Nothing here is awaited between sends: an endpoint that takes seconds to
+   * time out must not slow the resends through the other one.
+   */
+  private async resendUntilLanded(
+    signedTxBase64: string,
+    signature: string,
+  ): Promise<void> {
+    const legs = [this.primary, this.fallback];
+    const startedAt = Date.now();
+    let landed = false;
+    const ignore = () => undefined;
+
+    while (Date.now() - startedAt < RESEND_FOR_MS) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, RESEND_EVERY_MS).unref(),
+      );
+      if (landed) {
+        this.logger.log(
+          `broadcast.landed signature=${signature} after_ms=${Date.now() - startedAt}`,
+        );
+        return;
+      }
+      for (const leg of legs) {
+        leg.resendRawTransaction(signedTxBase64).catch(ignore);
+        leg.peekSignatureStatuses([signature]).then(([status]) => {
+          landed ||=
+            !!status?.err ||
+            status?.confirmationStatus === 'confirmed' ||
+            status?.confirmationStatus === 'finalized';
+        }, ignore);
+      }
+    }
+    this.logger.warn(`broadcast.not_landed signature=${signature}`);
+  }
+
   /**
    * Generic read-path failover: try primary, on throw log + try
    * fallback. If both fail, the fallback's error propagates so the
@@ -192,4 +246,11 @@ export class FailoverSolanaRpc implements SolanaRpc {
       return await fn(this.fallback);
     }
   }
+}
+
+function signatureOf(signedTxBase64: string): string {
+  const { signatures } = VersionedTransaction.deserialize(
+    Buffer.from(signedTxBase64, 'base64'),
+  );
+  return getBase58Decoder().decode(signatures[0]);
 }

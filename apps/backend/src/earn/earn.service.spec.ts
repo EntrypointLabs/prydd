@@ -1,3 +1,4 @@
+import type { SolanaRpc } from '../solana/solana-rpc.interface';
 import { ConfigService } from '@nestjs/config';
 import {
   Connection,
@@ -86,10 +87,7 @@ function setup() {
     findByUserId: jest.fn().mockResolvedValue(row),
   } as unknown as SquadsAccountStore;
   const broadcast = jest
-    .fn<
-      ReturnType<Connection['sendRawTransaction']>,
-      Parameters<Connection['sendRawTransaction']>
-    >()
+    .fn<Promise<string>, [string]>()
     .mockResolvedValue('broadcast');
   // The vault's USDC and every receipt it could redeem, each in its own program.
   const vaultTokens = new Map(
@@ -156,7 +154,6 @@ function setup() {
     },
   );
   const rpc = {
-    sendRawTransaction: broadcast,
     getBlockHeight: jest.fn().mockResolvedValue(100),
     isBlockhashValid: jest
       .fn()
@@ -262,6 +259,7 @@ function setup() {
       findBySubOrganization: jest.fn().mockResolvedValue({ policyIds: null }),
     } as unknown as ApprovalSignerStore,
     records,
+    { sendRawTransaction: broadcast } as unknown as SolanaRpc,
     {
       getUsdPrices: (mints: string[]) =>
         Promise.resolve(

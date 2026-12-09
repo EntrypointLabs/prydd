@@ -25,6 +25,7 @@ import { ConfigService } from '@nestjs/config';
 import { Connection, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { createHash, randomUUID, createPublicKey, verify } from 'node:crypto';
 import { getBase58Decoder } from '@solana/kit';
+import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import {
   associatedTokenAddress,
   buildEarnInstructions,
@@ -161,6 +162,7 @@ export class EarnService {
     @Inject(APPROVAL_SIGNER_STORE)
     private readonly approvals: ApprovalSignerStore,
     @Inject(EARN_RECORDS) private readonly records: EarnRecords,
+    @Inject(SOLANA_RPC) private readonly solana: SolanaRpc,
     @Optional()
     @Inject(TOKEN_PRICE_PROVIDER)
     private readonly prices?: TokenPriceProvider,
@@ -896,10 +898,7 @@ export class EarnService {
       blockHeight: pin.blockHeight,
     });
     try {
-      await this.rpc.sendRawTransaction(Buffer.from(pin.wire, 'base64'), {
-        skipPreflight: false,
-        maxRetries: 3,
-      });
+      await this.solana.sendRawTransaction(pin.wire);
     } catch {
       throw new ServiceUnavailableException({
         code: 'EARN_PENDING',

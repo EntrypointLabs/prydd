@@ -134,6 +134,32 @@ export async function sendRawTransactionViaConnection(
   });
 }
 
+/**
+ * A resend that is rate limited is simply dropped, since another follows.
+ * web3.js would otherwise retry each one several times against the same
+ * limit that reads depend on.
+ */
+export function resendConnectionFor(url: string): Connection {
+  return new Connection(url, {
+    commitment: 'confirmed',
+    disableRetryOnRateLimit: true,
+  });
+}
+
+/**
+ * Skips preflight, which already passed on the first send, and asks the node
+ * not to retry because the caller is the one retrying.
+ */
+export async function resendRawTransactionViaConnection(
+  conn: Connection,
+  signedTxBase64: string,
+): Promise<string> {
+  return await conn.sendRawTransaction(Buffer.from(signedTxBase64, 'base64'), {
+    skipPreflight: true,
+    maxRetries: 0,
+  });
+}
+
 export async function accountExistsViaConnection(
   conn: Connection,
   address: WalletAddress,
