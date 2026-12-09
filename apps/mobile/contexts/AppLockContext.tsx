@@ -15,6 +15,7 @@ import { hasLinkedPasskey } from "@/utils/auth";
 import { privacyCover } from "@/modules/privacy-cover/src";
 import { isSystemPromptOpen, withSystemPrompt } from "@/utils/systemPrompt";
 import { analytics } from "@/utils/analytics";
+import { useAuth } from "@/contexts/AuthContext";
 
 // Dev-only escape hatch for automated / e2e testing, where a fingerprint can't
 // be supplied. Safe to commit: gated behind `__DEV__`, so a release build can
@@ -96,6 +97,15 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, []);
+
+  // Signing out keeps this provider mounted, so the lock it held for the last
+  // Consumer has to be dropped here or it greets whoever signs in next.
+  const { isAuthenticated } = useAuth();
+  useEffect(() => {
+    if (isAuthenticated !== false) return;
+    setEnabled(false);
+    setIsLocked(false);
+  }, [isAuthenticated]);
 
   // A passkey on the Privy account is the signal the user opted into biometric
   // protection: turn the lock on (and persist it) without locking mid-session.
