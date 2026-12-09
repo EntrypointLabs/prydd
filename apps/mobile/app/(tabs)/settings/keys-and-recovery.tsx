@@ -22,6 +22,8 @@ import {
 import { PasskeySetupModal } from "@/components/ui/organisms/modals/PasskeySetupModal";
 import { useAccount } from "@/hooks/useAccount";
 import { usePasskey } from "@/hooks/usePasskey";
+import { usePhones } from "@/hooks/usePhones";
+import { PhonesSection } from "@/components/ui/organisms/phones/PhonesSection";
 import { useRecoveryChange } from "@/hooks/useRecoveryChange";
 import { useRecoveryKeys, useRemoveRecoveryKey } from "@/hooks/useRecoveryKeys";
 import { explorerAddressUrl } from "@/utils/explorer";
@@ -37,6 +39,7 @@ export default function KeysAndRecoveryScreen() {
   const [explainerOpen, setExplainerOpen] = useState(false);
   const [explaining, setExplaining] = useState<ExplainedKey>("recovery");
   const [showPasskeySetup, setShowPasskeySetup] = useState(false);
+  const { data: phones } = usePhones();
   const [menu, setMenu] = useState<{
     anchor: PopoverAnchor;
     key: RecoveryKey;
@@ -123,9 +126,11 @@ export default function KeysAndRecoveryScreen() {
               tint={KEY_COLORS.device}
               name="Device Key"
               detail={
-                account
-                  ? truncateAddress(account.signers.approval)
-                  : "This phone"
+                phones && phones.length > 1
+                  ? `${phones.length} phones`
+                  : account
+                    ? truncateAddress(account.signers.approval)
+                    : "This phone"
               }
               onInfo={() => explain("device")}
             />
@@ -138,6 +143,8 @@ export default function KeysAndRecoveryScreen() {
             Your account needs both Active Keys to authorise a change. If you
             lose one, your Recovery Keys can help restore full access.
           </Typography>
+
+          <PhonesSection />
 
           <View className="mt-8 flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">

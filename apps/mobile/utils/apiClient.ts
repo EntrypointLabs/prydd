@@ -890,6 +890,50 @@ export function apiErrorMaskedEmail(err: unknown): string | null {
 /** The demo seed's claimed name, kept for the session so its screens can be shown. */
 let demoName: PryddName | null = null;
 
+const DeviceViewSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  platform: z.enum(["ios", "android"]).nullable(),
+  hardwarePublicKey: z.string(),
+  addedAt: z.string().nullable(),
+});
+export type DeviceView = z.infer<typeof DeviceViewSchema>;
+
+const DevicesResponseSchema = z.object({ devices: z.array(DeviceViewSchema) });
+
+const SignerKeysSchema = z.object({
+  organizationId: z.string(),
+  turnkeyUserId: z.string(),
+  keys: z.array(z.object({ apiKeyId: z.string(), publicKey: z.string() })),
+});
+export type SignerKeys = z.infer<typeof SignerKeysSchema>;
+
+const LinkRequestCreatedSchema = z.object({
+  id: z.string(),
+  expiresAt: z.string(),
+});
+
+const LinkRequestStatusSchema = z.object({
+  status: z.enum(["pending", "approved", "declined", "expired"]),
+});
+export type LinkRequestStatus = z.infer<
+  typeof LinkRequestStatusSchema
+>["status"];
+
+const LinkRequestSchema = z.object({
+  id: z.string(),
+  deviceName: z.string(),
+  platform: z.enum(["ios", "android"]),
+  hardwarePublicKey: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+});
+export type LinkRequest = z.infer<typeof LinkRequestSchema>;
+
+const LinkRequestsResponseSchema = z.object({
+  requests: z.array(LinkRequestSchema),
+});
+
 class BackendClient {
   private baseUrl: string;
   private defaultHeaders: Record<string, string>;
@@ -1926,6 +1970,75 @@ class BackendClient {
   }
 
   /** Records where this installation's notifications should go. */
+  async listDevices(): Promise<DeviceView[]> {
+    if (SEED_DEMO) return [];
+    const raw = await this.request<unknown>("/devices", { auth: true });
+    return DevicesResponseSchema.parse(raw).devices;
+  }
+
+  /** What this phone needs to stamp an add or a removal on Turnkey. */
+  async getSignerKeys(): Promise<SignerKeys> {
+    return SignerKeysSchema.parse(
+      await this.request<unknown>("/devices/signer-keys", { auth: true })
+    );
+  }
+
+  async removeDevice(id: string): Promise<void> {
+    await this.request<unknown>(`/devices/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      auth: true,
+    });
+  }
+
+  async createLinkRequest(req: {
+    platform: "ios" | "android";
+    attestation: string;
+    nonce: string;
+    hardwarePublicKey?: string;
+    deviceName: string;
+  }): Promise<{ id: string; expiresAt: string }> {
+    return LinkRequestCreatedSchema.parse(
+      await this.request<unknown>("/devices/link-requests", {
+        method: "POST",
+        auth: true,
+        body: JSON.stringify(req),
+      })
+    );
+  }
+
+  async getLinkRequestStatus(id: string): Promise<LinkRequestStatus> {
+    const raw = await this.request<unknown>(
+      `/devices/link-requests/${encodeURIComponent(id)}`,
+      { auth: true }
+    );
+    return LinkRequestStatusSchema.parse(raw).status;
+  }
+
+  async listLinkRequests(): Promise<LinkRequest[]> {
+    if (SEED_DEMO) return [];
+    const raw = await this.request<unknown>("/devices/link-requests", {
+      auth: true,
+    });
+    return LinkRequestsResponseSchema.parse(raw).requests;
+  }
+
+  async approveLinkRequest(
+    id: string,
+    approver: { deviceName: string; platform: "ios" | "android" }
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/devices/link-requests/${encodeURIComponent(id)}/approve`,
+      { method: "POST", auth: true, body: JSON.stringify(approver) }
+    );
+  }
+
+  async declineLinkRequest(id: string): Promise<void> {
+    await this.request<unknown>(
+      `/devices/link-requests/${encodeURIComponent(id)}/decline`,
+      { method: "POST", auth: true }
+    );
+  }
+
   async registerPushDevice(req: {
     token: string;
     platform: "ios" | "android";

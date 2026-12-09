@@ -19,6 +19,8 @@ export type MoneyFlow =
   | "recovery_change"
   | "passkey_replace"
   | "device_restore"
+  | "phone_link"
+  | "phone_link_approve"
   | "account_setup";
 
 export type FlowStage =

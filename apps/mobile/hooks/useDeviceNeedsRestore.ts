@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useAccount } from "@/hooks/useAccount";
 import { hardwareKey } from "@/modules/hardware-key/src";
+import { apiClient } from "@/utils/apiClient";
 import { SEED_DEMO } from "@/utils/devSeed";
 
 export const DEVICE_RESTORE_KEY = ["device", "needs-restore"] as const;
@@ -25,15 +26,20 @@ export function useDeviceNeedsRestore() {
     queryFn: async () => {
       // A simulator holds no hardware key, so the seeded Account would always
       // read as locked out and the demo would open on the restore banner.
-      if (SEED_DEMO) return { needsRestore: false };
+      if (SEED_DEMO) return { needsRestore: false, canAskAnotherPhone: false };
       const key = await hardwareKey.getPublicKey();
       // Compared, not merely checked for absence. The native lookup falls back
       // to the pre-scoping alias when this account has no key of its own, so a
       // phone that once enrolled a different account hands back that account's
       // key: present, and useless here.
-      const enrolled = account?.deviceKey ?? null;
+      const phones = await apiClient.listDevices();
+      const linked =
+        key !== null && phones.some((p) => p.hardwarePublicKey === key);
       return {
-        needsRestore: key === null || (enrolled !== null && key !== enrolled),
+        needsRestore: !linked,
+        // Another phone can let this one in, which beats the day-long
+        // lost-phone recovery for anyone still holding it.
+        canAskAnotherPhone: !linked && phones.length > 0,
       };
     },
     // Only meaningful once there is an Account to be locked out of.
