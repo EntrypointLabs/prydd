@@ -96,6 +96,15 @@ export interface SettlementProvider {
   }): Promise<SettlementCompletion>;
 
   /**
+   * What the chain says about a reversal reported through `onSigned`.
+   * 'unseen' means no record of it, which is only final once its blockhash
+   * has expired.
+   */
+  reversalStatus?(
+    signature: string,
+  ): Promise<'confirmed' | 'failed' | 'pending' | 'unseen'>;
+
+  /**
    * Refund in reverse. direct-USDC: authority-signed USDC transfer back to
    * the Consumer. Blockradar (Phase 8): naira -> USDC reverse.
    */
@@ -104,6 +113,11 @@ export interface SettlementProvider {
     consumerAddress: string;
     amountRaw: string;
     paymentId: string;
+    /**
+     * Awaited after signing and before broadcast. An adapter that broadcasts
+     * itself must call it, so a lost response cannot lead to a second send.
+     */
+    onSigned?: (signature: string) => Promise<void>;
   }): Promise<{ signature: string }>;
 
   /** Reconciliation report for the endpoint. */

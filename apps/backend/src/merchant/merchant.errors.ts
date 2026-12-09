@@ -133,6 +133,18 @@ export class RefundNotSupportedError extends Error {
   }
 }
 
+/**
+ * A refund was signed and may have reached the network, but nothing has
+ * confirmed it. Retrying the same Idempotency-Key reports the outcome.
+ */
+export class RefundUnconfirmedError extends Error {
+  readonly code = 'REFUND_UNCONFIRMED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'RefundUnconfirmedError';
+  }
+}
+
 /** The payment is not settlement-confirmed, so it cannot be reversed. */
 export class PaymentNotRefundableError extends Error {
   readonly code = 'PAYMENT_NOT_REFUNDABLE';

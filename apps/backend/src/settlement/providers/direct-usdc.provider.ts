@@ -8,7 +8,10 @@ import {
   createNoopSigner,
   createTransactionMessage,
   generateKeyPairSigner,
+  getBase64Encoder,
   getBase64EncodedWireTransaction,
+  getSignatureFromTransaction,
+  getTransactionDecoder,
   partiallySignTransactionMessageWithSigners,
   pipe,
   setTransactionMessageFeePayer,
@@ -237,6 +240,7 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
     consumerAddress: string;
     amountRaw: string;
     paymentId: string;
+    onSigned?: (signature: string) => Promise<void>;
   }): Promise<{ signature: string }> {
     // Only an authority-owned endpoint can be reversed: a recorded
     // merchant-own address has no Prydd signer, so ops handles it manually.
@@ -282,11 +286,31 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
     );
     const compiled = compileTransaction(message);
     const wire = getBase64EncodedWireTransaction(compiled);
-    const signature = await this.authority.signAndSend(wire);
+    if (!this.authority.signTransaction) {
+      throw new RefundNotSupportedError(
+        'the settlement authority cannot sign without broadcasting',
+      );
+    }
+    const signed = await this.authority.signTransaction(wire);
+    const signature = getSignatureFromTransaction(
+      getTransactionDecoder().decode(getBase64Encoder().encode(signed)),
+    );
+    await params.onSigned?.(signature);
+    await this.solana.sendRawTransaction(signed);
     this.logger.log(
       `settlement.reverse payment_id=${params.paymentId} endpoint=${params.endpointAddress} signature=${signature}`,
     );
     return { signature };
+  }
+
+  async reversalStatus(
+    signature: string,
+  ): Promise<'confirmed' | 'failed' | 'pending' | 'unseen'> {
+    const [status] = await this.solana.getSignatureStatuses([signature]);
+    if (!status.confirmationStatus) return 'unseen';
+    // An error seen only at `processed` may belong to a fork that is dropped.
+    if (status.confirmationStatus === 'processed') return 'pending';
+    return status.err ? 'failed' : 'confirmed';
   }
 
   async report(params: {
