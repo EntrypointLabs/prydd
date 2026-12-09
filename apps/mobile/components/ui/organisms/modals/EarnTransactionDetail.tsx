@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { ActionModal } from "../ActionModal";
 import { Typography } from "../../atoms/Typography";
 import HapticPressable from "../../atoms/HapticPressable";
+import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { EarnMark } from "@/components/ui/organisms/ActivityItem";
 import { usePalette } from "@/hooks/usePalette";
 import { truncateAddress } from "@/utils/helper";
@@ -125,6 +126,7 @@ export function EarnTransactionDetail({
             </View>
           </View>
         </View>
+        <ShareReceiptButton item={item} />
       </View>
     </ActionModal>
   );

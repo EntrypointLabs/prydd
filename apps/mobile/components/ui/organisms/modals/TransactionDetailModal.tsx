@@ -15,6 +15,7 @@ import { cn } from "@/utils/cn";
 import { Typography } from "../../atoms/Typography";
 import { format } from "date-fns";
 import HapticPressable from "../../atoms/HapticPressable";
+import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { useContacts } from "@/hooks/useContacts";
 import {
   activityDetailTimestamp,
@@ -285,6 +286,7 @@ export function TransactionDetailModal({
             </View>
           </View>
         </View>
+        <ShareReceiptButton item={item} />
       </View>
     </ActionModal>
   );
