@@ -2,6 +2,7 @@ import { TurnkeyModule } from '../turnkey/turnkey.module';
 import { EARN_RECORDS, DrizzleEarnRecords } from './earn-records';
 import { DbModule } from '../db/db.module';
 import { Module } from '@nestjs/common';
+import { SolanaModule } from '../solana/solana.module';
 import { PricesModule } from '../prices/prices.module';
 import { TokensModule } from '../tokens/tokens.module';
 import { SpendModule } from '../account/spend.module';
@@ -13,6 +14,7 @@ import { EarnSnapshotJob } from './earn-snapshot.job';
 @Module({
   imports: [
     SpendModule,
+    SolanaModule,
     SettlementAuthorityModule,
     TurnkeyModule,
     DbModule,
