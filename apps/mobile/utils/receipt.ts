@@ -137,7 +137,10 @@ export function receiptContent(
       return {
         ...base,
         status,
-        headline: settled ? `Sent to ${name}` : `Bank transfer to ${name}`,
+        headline:
+          outcome === "completed"
+            ? `Sent to ${name}`
+            : `Bank transfer to ${name}`,
         amount: naira,
         type: "Bank transfer",
         details: [

@@ -76,7 +76,7 @@ describe("receiptContent", () => {
         amountRaw: "31250000",
         ramp: {
           direction: "send",
-          orderStatus: "processing",
+          orderStatus: "completed",
           fiatCurrency: "NGN",
           fiatAmountMinor: "5000000",
           fiatDecimals: 2,
@@ -93,7 +93,7 @@ describe("receiptContent", () => {
     );
     expect(content?.headline).toBe("Sent to Adaeze Okonkwo");
     expect(content?.amount).toBe("₦50,000");
-    expect(content?.status).toEqual({ label: "Processing", tone: "waiting" });
+    expect(content?.status).toEqual({ label: "Completed", tone: "done" });
     expect(content?.details).toEqual(
       expect.arrayContaining([
         { label: "To", value: "Adaeze Okonkwo" },
@@ -103,6 +103,35 @@ describe("receiptContent", () => {
         { label: "Rate", value: "₦1,600 = $1" },
       ])
     );
+  });
+
+  it("only says Sent once the bank payout has completed", () => {
+    const withPayout = (orderStatus: string) =>
+      receiptContent(
+        entry({
+          amountRaw: "31250000",
+          ramp: {
+            direction: "send",
+            orderStatus,
+            fiatCurrency: "NGN",
+            fiatAmountMinor: "5000000",
+            fiatDecimals: 2,
+            rate: "1600",
+            feeMinor: null,
+            counterpartyName: "Adaeze Okonkwo",
+            bankName: "Guaranty Trust Bank",
+            bankCode: "058",
+            logoKey: null,
+            accountLast4: "4471",
+          } as ActivityEntry["ramp"],
+        }),
+        nobody
+      );
+    for (const orderStatus of ["processing", "failed", "returned"]) {
+      expect(withPayout(orderStatus)?.headline).toBe(
+        "Bank transfer to Adaeze Okonkwo"
+      );
+    }
   });
 
   it("leads a swap with what was received", () => {
