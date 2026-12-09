@@ -32,14 +32,14 @@ export type StatusItem = StatusCardProps & { key: string };
 interface StatusCarouselProps {
   /** The page for an Account known to hold nothing, or null. */
   empty: StatusItem | null;
-  /** Offers for what the Consumer has not tried, shown after everything else. */
+  /** Offers for what the Consumer has not tried, shown after anything that needs them. */
   nudges: StatusItem[];
   style?: StyleProp<ViewStyle>;
 }
 
 /**
  * Home's status slot, one page at a time: first whatever needs the Consumer,
- * then the empty state, then nudges. Nothing here can be dismissed; each page
+ * then nudges, then the empty state. Nothing here can be dismissed; each page
  * goes when what it describes stops being true.
  *
  * A carousel rather than a single slot because these arrive independently: a
@@ -179,8 +179,10 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     });
   }
 
-  if (empty) banners.push(empty);
+  // Nudges go ahead of the empty state: on an empty Account the only nudge is
+  // the tour, and that is what a newcomer should land on, not "No activity".
   banners.push(...nudges);
+  if (empty) banners.push(empty);
 
   const onLayout = (event: LayoutChangeEvent) =>
     setWidth(event.nativeEvent.layout.width);
