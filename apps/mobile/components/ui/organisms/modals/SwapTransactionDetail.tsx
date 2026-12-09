@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { ActionModal } from "../ActionModal";
 import { Typography } from "../../atoms/Typography";
 import HapticPressable from "../../atoms/HapticPressable";
+import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { SwapMarks } from "@/components/ui/organisms/ActivityItem";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
@@ -146,6 +147,7 @@ export function SwapTransactionDetail({
             </Typography>
           </Row>
         </View>
+        <ShareReceiptButton item={item} />
       </View>
     </ActionModal>
   );

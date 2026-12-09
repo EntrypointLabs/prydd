@@ -28,6 +28,7 @@ const MAPPING: Record<
   "info.circle": "info",
   plus: "add",
   xmark: "close",
+  "square.and.arrow.up": "ios-share",
 };
 
 export type IconSymbolName = string;
