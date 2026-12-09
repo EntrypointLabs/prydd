@@ -20,6 +20,8 @@ export const NOTICE_KIND = {
   pendingChange: 'pending_change',
   /** A Merchant is waiting. Lands on the Payment they have to finish. */
   paymentApproval: 'payment_approval',
+  /** Another phone wants to approve for the Account. Lands on its request. */
+  deviceLink: 'device_link',
 } as const;
 
 export type NoticeKind = (typeof NOTICE_KIND)[keyof typeof NOTICE_KIND];

@@ -24,6 +24,10 @@ _Avoid_: wallet, smart wallet, smart account (in user-facing copy — "**Account
 The platform-keychain-stored credential that unlocks the **Consumer**'s primary signer on its own. Approving a **Payment** in **Checkout** prompts it and nothing else: no app, no login, no code. Not device-bound: synced across devices on the same Apple ID / Google account via iCloud Keychain / Google Password Manager, so an iPhone and iPad on the same Apple ID share one **Passkey**. It does not cross ecosystems, which is what **Recover** is for.
 _Avoid_: key, credential, login, device key
 
+**Device Key**:
+The non-exportable key in a phone's secure hardware that lets that phone approve for the **Account**. An **Account** can have several, one per phone the **Consumer** uses. A new phone gets one by asking, and a phone that already has one approves it with Face ID or fingerprint; nothing changes on-chain. Either phone can remove the other. A lost phone with no other phone to approve from is what **Recover** is for.
+_Avoid_: device, phone key, authenticator (in user-facing copy)
+
 **Contact Email**:
 The one address a **Consumer** gives, proved by a code at the start of signing up. It anchors a recovery signer, so there is no **Account** without it. It is how Prydd reaches a **Consumer** and how they start **Recover**, and it is never a way to **Spend**: proving it unlocks one signer, which is one vote short of the threshold.
 _Avoid_: sign-in email, login email, primary email

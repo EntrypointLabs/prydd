@@ -55,6 +55,9 @@ function fakeApi(overrides: Partial<TurnkeyApi> = {}) {
     getRootQuorum() {
       return Promise.resolve(quorum);
     },
+    getUserApiKeys() {
+      return Promise.resolve([]);
+    },
     createPolicy(params) {
       calls.createPolicy.push(params);
       calls.order.push('createPolicy');
@@ -89,6 +92,10 @@ class FakeApprovalStore implements ApprovalSignerStore {
     return Promise.resolve(
       this.rows.find((r) => r.subOrganizationId === subOrganizationId) ?? null,
     );
+  }
+
+  linkedDeviceKeys() {
+    return Promise.resolve([]);
   }
 
   insert(row: NewApprovalSigner) {

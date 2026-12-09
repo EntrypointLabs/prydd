@@ -526,6 +526,13 @@
       "when": 1796315781131,
       "tag": "0074_swap_payout_order",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796857328916,
+      "tag": "0076_device_keys",
+      "breakpoints": true
     }
   ]
 }
