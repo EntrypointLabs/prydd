@@ -1,22 +1,35 @@
+import { useRef, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
+import type { PopoverAnchor } from "@/components/ui/molecules/ContactActionsPopover";
+import { KeyActionsPopover } from "@/components/ui/molecules/KeyActionsPopover";
 import { usePalette } from "@/hooks/usePalette";
 import { usePhones, useRemovePhone, useThisPhoneKey } from "@/hooks/usePhones";
 import { useToast } from "@/contexts/ToastContext";
 import type { DeviceView } from "@/utils/apiClient";
+import { phoneColor } from "@/utils/keyColors";
 
 /** The phones that approve for the Account, once there is more than one. */
-export function PhonesSection() {
-  const palette = usePalette();
+export function PhonesSection({ onInfo }: { onInfo: () => void }) {
   const { showToast } = useToast();
   const { data: phones } = usePhones();
   const { data: myKey } = useThisPhoneKey();
   const remove = useRemovePhone();
+  const [menu, setMenu] = useState<{
+    anchor: PopoverAnchor;
+    phone: DeviceView;
+  } | null>(null);
 
   if (!phones || phones.length < 2) return null;
+
+  const ordered = [...phones].sort(
+    (a, b) =>
+      Number(b.hardwarePublicKey === myKey) -
+      Number(a.hardwarePublicKey === myKey)
+  );
 
   const confirmRemove = (phone: DeviceView) => {
     const name = phone.name ?? "this phone";
@@ -46,56 +59,121 @@ export function PhonesSection() {
 
   return (
     <View className="mt-8">
-      <Typography weight="600" className="text-[15px] text-foreground">
-        Your phones
-      </Typography>
-      <View className="mt-2">
-        {phones.map((phone) => {
-          const mine = phone.hardwarePublicKey === myKey;
-          const removing =
-            remove.isPending && remove.variables?.id === phone.id;
-          return (
-            <View key={phone.id} className="flex-row items-center gap-3 py-4">
-              <Ionicons
-                name="phone-portrait"
-                size={17}
-                color={palette.foreground}
-              />
-              <View className="flex-1">
-                <Typography
-                  weight="600"
-                  className="text-[15px] text-foreground"
-                >
-                  {phone.name ?? "Phone"}
-                </Typography>
-                <Typography
-                  weight="500"
-                  className="text-[13px] text-foreground/40"
-                >
-                  {mine ? "This phone" : added(phone.addedAt)}
-                </Typography>
-              </View>
-              {mine ? null : removing ? (
-                <ActivityIndicator size="small" color={palette.fg(0.4)} />
-              ) : (
-                <HapticPressable
-                  onPress={() => confirmRemove(phone)}
-                  disabled={remove.isPending}
-                  className="px-1 py-2"
-                  accessibilityLabel={`Remove ${phone.name ?? "phone"}`}
-                >
-                  <Typography
-                    weight="600"
-                    className="text-[13px] text-destructive"
-                  >
-                    Remove
-                  </Typography>
-                </HapticPressable>
-              )}
-            </View>
-          );
-        })}
+      <View className="flex-row items-center gap-2">
+        <Typography weight="600" className="text-[15px] text-foreground">
+          Your phones
+        </Typography>
+        <View className="rounded-full bg-foreground/5 px-2 py-0.5">
+          <Typography weight="500" className="text-sm text-foreground/50">
+            {phones.length}
+          </Typography>
+        </View>
       </View>
+
+      <View className="mt-2">
+        {ordered.map((phone, index) => (
+          <PhoneRow
+            key={phone.id}
+            phone={phone}
+            color={phoneColor(index)}
+            mine={phone.hardwarePublicKey === myKey}
+            removing={remove.isPending && remove.variables?.id === phone.id}
+            onMenu={(anchor) => setMenu({ anchor, phone })}
+          />
+        ))}
+      </View>
+
+      <KeyActionsPopover
+        visible={menu !== null}
+        anchor={menu?.anchor ?? null}
+        onClose={() => setMenu(null)}
+        onInfo={onInfo}
+        onDelete={
+          menu && menu.phone.hardwarePublicKey !== myKey && !remove.isPending
+            ? () => confirmRemove(menu.phone)
+            : undefined
+        }
+        deleteLabel="Remove phone"
+      />
+    </View>
+  );
+}
+
+function PhoneRow({
+  phone,
+  color,
+  mine,
+  removing,
+  onMenu,
+}: {
+  phone: DeviceView;
+  color: string;
+  mine: boolean;
+  removing: boolean;
+  onMenu: (anchor: PopoverAnchor) => void;
+}) {
+  const palette = usePalette();
+  const trigger = useRef<View>(null);
+
+  const open = () => {
+    trigger.current?.measureInWindow((x, y, width, height) =>
+      onMenu({ x, y, width, height })
+    );
+  };
+
+  return (
+    <View className="flex-row items-center gap-3 py-4">
+      <Ionicons
+        name={
+          phone.platform === "ios"
+            ? "logo-apple"
+            : phone.platform === "android"
+              ? "logo-android"
+              : "phone-portrait"
+        }
+        size={17}
+        color={color}
+      />
+      <Typography
+        weight="600"
+        className="shrink text-[15px] text-foreground"
+        numberOfLines={1}
+      >
+        {phone.name ?? "Phone"}
+      </Typography>
+      {mine && (
+        <View className="rounded-full bg-foreground/5 px-2 py-0.5">
+          <Typography weight="500" className="text-xs text-foreground/50">
+            This phone
+          </Typography>
+        </View>
+      )}
+
+      <Typography
+        weight="600"
+        className="flex-1 text-right text-[13px] text-foreground/40"
+        numberOfLines={1}
+      >
+        {added(phone.addedAt)}
+      </Typography>
+
+      {removing ? (
+        <ActivityIndicator size="small" color={palette.fg(0.4)} />
+      ) : (
+        <View ref={trigger} collapsable={false}>
+          <HapticPressable
+            onPress={open}
+            className="px-1"
+            accessibilityLabel={`${phone.name ?? "Phone"} options`}
+          >
+            <Ionicons
+              name="ellipsis-horizontal"
+              size={17}
+              color={palette.fg(0.25)}
+            />
+          </HapticPressable>
+        </View>
+      )}
     </View>
   );
 }

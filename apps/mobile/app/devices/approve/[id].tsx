@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { ScreenLayout } from "@/components/ui/layout";
 import { Typography } from "@/components/ui/atoms/Typography";
+import { Wash } from "@/components/ui/organisms/home/StatusCard";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import {
   useApproveLink,
@@ -15,12 +16,6 @@ import {
 import { usePalette } from "@/hooks/usePalette";
 import { useToast } from "@/contexts/ToastContext";
 import { trackFlow } from "@/utils/analytics";
-
-const POINTS = [
-  "It can send money and approve changes, just like this phone.",
-  "This phone keeps working.",
-  "You can remove it any time in Settings.",
-];
 
 /**
  * A phone that already approves lets a new one in. The Face ID or fingerprint
@@ -96,60 +91,28 @@ export default function ApprovePhoneScreen() {
 
         <Typography
           weight="700"
-          className="mt-10 text-4xl leading-[40px] text-foreground"
+          accessibilityRole="header"
+          className="mt-8 text-[40px] leading-[42px] text-foreground"
         >
           {`Let ${request.deviceName} use your Account?`}
         </Typography>
 
-        <View className="mt-8 flex-row items-center gap-3 rounded-3xl bg-foreground/[0.04] p-4">
-          <View className="size-10 items-center justify-center rounded-2xl bg-primary">
-            <Ionicons
-              name="phone-portrait"
-              size={20}
-              color={palette.primaryForeground}
-            />
-          </View>
-          <View>
-            <Typography weight="600" className="text-base text-foreground">
-              {request.deviceName}
-            </Typography>
-            <Typography weight="500" className="text-sm text-foreground/40">
-              {askedAgo(request.createdAt)}
-            </Typography>
-          </View>
-        </View>
+        <RequestCard
+          name={request.deviceName}
+          platform={request.platform}
+          createdAt={request.createdAt}
+          expiresAt={request.expiresAt}
+        />
 
-        <View className="mt-6 gap-4">
-          {POINTS.map((point) => (
-            <View key={point} className="flex-row items-start gap-3">
-              <Ionicons
-                name="checkmark-circle"
-                size={22}
-                color={palette.foreground}
-              />
-              <Typography
-                weight="500"
-                className="flex-1 text-base leading-6 text-foreground/70"
-              >
-                {point}
-              </Typography>
-            </View>
-          ))}
-        </View>
-
-        <View className="mt-8 flex-row items-start gap-3 rounded-3xl bg-warning/10 p-4">
-          <Ionicons name="warning" size={20} color={palette.warning} />
-          <Typography
-            weight="500"
-            className="flex-1 text-sm leading-5 text-foreground/70"
-          >
-            Only approve a phone you&apos;re holding. Prydd will never ask you
-            to do this over a call or a message.
-          </Typography>
-        </View>
+        <Typography
+          weight="500"
+          className="mt-6 text-[15px] leading-6 text-foreground/50"
+        >
+          {`${request.deviceName} will be able to send money and approve changes, just like this phone. Prydd never asks for this on a call or in a message.`}
+        </Typography>
       </View>
 
-      <View className="px-3 pb-2">
+      <View className="gap-2 px-3 pb-2">
         <HapticPressable
           onPress={onApprove}
           disabled={busy}
@@ -176,19 +139,89 @@ export default function ApprovePhoneScreen() {
         <HapticPressable
           onPress={onDecline}
           disabled={busy}
-          className="mt-2 h-12 items-center justify-center"
+          className="h-12 items-center justify-center"
         >
-          <Typography weight="600" className="text-sm text-foreground/60">
-            This isn&apos;t my phone
-          </Typography>
+          {decline.isPending ? (
+            <ActivityIndicator color={palette.foreground} />
+          ) : (
+            <Typography
+              weight="600"
+              className="text-[15px] text-foreground underline"
+            >
+              This isn&apos;t my phone
+            </Typography>
+          )}
         </HapticPressable>
       </View>
     </ScreenLayout>
   );
 }
 
-function askedAgo(createdAt: string): string {
-  const minutes = Math.floor((Date.now() - Date.parse(createdAt)) / 60_000);
+/**
+ * Who is asking and how long the ask stays open, the way a bank shows a login
+ * to confirm. The clock is there so a request nobody expected is easy to let
+ * run out.
+ */
+function RequestCard({
+  name,
+  platform,
+  createdAt,
+  expiresAt,
+}: {
+  name: string;
+  platform: "ios" | "android";
+  createdAt: string;
+  expiresAt: string;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const left = Math.max(0, Date.parse(expiresAt) - now);
+  const minutes = Math.floor(left / 60_000);
+  const seconds = Math.floor((left % 60_000) / 1_000);
+
+  return (
+    <View className="mt-6 flex-row items-center gap-3 overflow-hidden rounded-3xl p-4">
+      <Wash scene="phone" />
+      <View className="size-11 items-center justify-center rounded-2xl bg-white/60">
+        <Ionicons
+          name={platform === "ios" ? "logo-apple" : "logo-android"}
+          size={22}
+          color="#0E0F0C"
+        />
+      </View>
+      <View className="flex-1">
+        <Typography
+          weight="600"
+          className="text-base text-[#0E0F0C]"
+          numberOfLines={1}
+        >
+          {name}
+        </Typography>
+        <Typography weight="500" className="text-[13px] text-[#0E0F0C]/60">
+          {askedAgo(createdAt, now)}
+        </Typography>
+      </View>
+      <View className="items-end">
+        <Typography
+          weight="700"
+          className="text-base tabular-nums text-[#0E0F0C]"
+        >
+          {`${minutes}:${String(seconds).padStart(2, "0")}`}
+        </Typography>
+        <Typography weight="500" className="text-[13px] text-[#0E0F0C]/60">
+          left to answer
+        </Typography>
+      </View>
+    </View>
+  );
+}
+
+function askedAgo(createdAt: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(createdAt)) / 60_000);
   if (minutes < 1) return "Asked just now";
   return minutes === 1 ? "Asked a minute ago" : `Asked ${minutes} minutes ago`;
 }

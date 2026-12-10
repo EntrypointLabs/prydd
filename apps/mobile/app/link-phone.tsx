@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Platform, View } from "react-native";
 import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ScreenLayout } from "@/components/ui/layout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import {
-  PhoneReadyArt,
-  TwoPhonesArt,
-} from "@/components/ui/organisms/phones/PhoneArt";
+import { PhoneLinkArt } from "@/components/ui/organisms/phones/PhoneArt";
 import { DEVICE_RESTORE_KEY } from "@/hooks/useDeviceNeedsRestore";
 import {
   PHONES_KEY,
@@ -88,39 +86,7 @@ export default function LinkPhoneScreen() {
         ? "Android phone"
         : "other phone");
 
-  if (ready) {
-    return (
-      <ScreenLayout>
-        <View className="flex-1 items-center justify-center px-3">
-          <PhoneReadyArt />
-          <Typography weight="700" className="mt-8 text-3xl text-foreground">
-            This phone is ready
-          </Typography>
-          <Typography
-            weight="500"
-            className="mt-3 text-center text-base leading-6 text-foreground/40"
-          >
-            {`You can send and approve from this phone and your ${otherName}.`}
-          </Typography>
-        </View>
-        <View className="px-3 pb-2">
-          <HapticPressable
-            onPress={() => router.replace("/(tabs)")}
-            className="h-14 w-full items-center justify-center rounded-full bg-primary"
-          >
-            <Typography
-              weight="700"
-              className="text-[15px] text-primary-foreground"
-            >
-              Done
-            </Typography>
-          </HapticPressable>
-        </View>
-      </ScreenLayout>
-    );
-  }
-
-  const closed = status === "declined" || status === "expired";
+  const closed = !ready && (status === "declined" || status === "expired");
   const statusLine = error
     ? error
     : status === "declined"
@@ -132,30 +98,59 @@ export default function LinkPhoneScreen() {
   return (
     <ScreenLayout>
       <View className="flex-1 items-center justify-center px-3">
-        <TwoPhonesArt />
+        <PhoneLinkArt
+          ready={ready}
+          thisPlatform={Platform.OS === "ios" ? "ios" : "android"}
+          otherPlatform={other?.platform ?? "ios"}
+        />
         <Typography
           weight="700"
-          className="mt-8 text-center text-3xl text-foreground"
+          accessibilityRole="header"
+          className="mt-8 text-center text-[34px] leading-[38px] text-foreground"
         >
-          {`Approve on your ${otherName}`}
+          {ready ? "This phone\nis ready" : `Approve on\nyour ${otherName}`}
         </Typography>
         <Typography
           weight="500"
-          className="mt-3 text-center text-base leading-6 text-foreground/40"
+          className="mt-3 px-4 text-center text-[15px] leading-[22px] text-foreground/50"
         >
-          {`Open Prydd on your ${otherName} and tap Approve. Then this phone can send money too.`}
+          {ready
+            ? `Send and approve from here or from your ${otherName}. Both work.`
+            : `Open Prydd on your ${otherName} and tap Approve to let this phone send.`}
         </Typography>
-        <View className="mt-8 flex-row items-center gap-2">
-          {!closed && !error ? (
-            <ActivityIndicator size="small" color={palette.fg(0.4)} />
-          ) : null}
-          <Typography weight="500" className="text-sm text-foreground/60">
-            {statusLine}
-          </Typography>
-        </View>
+        {/* Kept in the layout once ready so the art does not jump. */}
+        {ready ? (
+          <View className="mt-6 h-10" />
+        ) : (
+          <View className="mt-6 h-10 flex-row items-center gap-2 rounded-full bg-foreground/[0.05] px-4">
+            {!closed && !error ? (
+              <ActivityIndicator size="small" color={palette.fg(0.5)} />
+            ) : (
+              <Ionicons name="alert-circle" size={16} color={palette.fg(0.5)} />
+            )}
+            <Typography
+              weight="600"
+              className="shrink text-[13px] text-foreground/60"
+            >
+              {statusLine}
+            </Typography>
+          </View>
+        )}
       </View>
       <View className="px-3 pb-2">
-        {closed || error ? (
+        {ready ? (
+          <HapticPressable
+            onPress={() => router.replace("/(tabs)")}
+            className="h-14 w-full items-center justify-center rounded-full bg-primary"
+          >
+            <Typography
+              weight="700"
+              className="text-[15px] text-primary-foreground"
+            >
+              Done
+            </Typography>
+          </HapticPressable>
+        ) : closed || error ? (
           <HapticPressable
             onPress={ask}
             disabled={request.isPending}
@@ -178,14 +173,18 @@ export default function LinkPhoneScreen() {
             </Typography>
           </HapticPressable>
         )}
-        <HapticPressable
-          onPress={() => router.push("/settings/restore-device")}
-          className="mt-2 h-12 items-center justify-center"
-        >
-          <Typography weight="600" className="text-sm text-foreground/60">
-            {`Don't have your ${otherName}?`}
-          </Typography>
-        </HapticPressable>
+        {ready ? (
+          <View className="mt-2 h-12" />
+        ) : (
+          <HapticPressable
+            onPress={() => router.push("/settings/restore-device")}
+            className="mt-2 h-12 items-center justify-center"
+          >
+            <Typography weight="600" className="text-sm text-foreground/60">
+              {`Don't have your ${otherName}?`}
+            </Typography>
+          </HapticPressable>
+        )}
       </View>
     </ScreenLayout>
   );

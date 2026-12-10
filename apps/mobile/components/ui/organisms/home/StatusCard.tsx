@@ -94,7 +94,7 @@ export function StatusCard({ title, subtitle, art, onPress }: StatusCardProps) {
 }
 
 /** A soft diagonal wash with a bloom of light behind the art. */
-function Wash({ scene }: { scene: StatusScene }) {
+export function Wash({ scene }: { scene: StatusScene }) {
   const [light, mid, deep] = WASH[scene];
   const id = `wash-${scene}`;
   return (

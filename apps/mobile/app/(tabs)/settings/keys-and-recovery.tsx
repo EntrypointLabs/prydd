@@ -23,7 +23,6 @@ import { PasskeySetupModal } from "@/components/ui/organisms/modals/PasskeySetup
 import { useAccount } from "@/hooks/useAccount";
 import { usePasskey } from "@/hooks/usePasskey";
 import { usePhones } from "@/hooks/usePhones";
-import { PhonesSection } from "@/components/ui/organisms/phones/PhonesSection";
 import { useRecoveryChange } from "@/hooks/useRecoveryChange";
 import { useRecoveryKeys, useRemoveRecoveryKey } from "@/hooks/useRecoveryKeys";
 import { explorerAddressUrl } from "@/utils/explorer";
@@ -133,6 +132,11 @@ export default function KeysAndRecoveryScreen() {
                     : "This phone"
               }
               onInfo={() => explain("device")}
+              onPress={
+                phones && phones.length > 1
+                  ? () => router.push("/settings/device-key" as never)
+                  : undefined
+              }
             />
           </View>
 
@@ -143,8 +147,6 @@ export default function KeysAndRecoveryScreen() {
             Your account needs both Active Keys to authorise a change. If you
             lose one, your Recovery Keys can help restore full access.
           </Typography>
-
-          <PhonesSection />
 
           <View className="mt-8 flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">

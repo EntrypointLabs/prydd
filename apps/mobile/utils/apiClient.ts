@@ -78,6 +78,7 @@ import {
 import { SWAP_TOKEN_CATEGORIES, type SwapTokenCategory } from "@/utils/swap";
 import { demoFiat } from "@/utils/devSeedFiat";
 import { demoApproval } from "@/utils/devSeedApproval";
+import { demoPhones } from "@/utils/devSeedPhones";
 import {
   FeedbackResponseSchema,
   SupportRequestResponseSchema,
@@ -1971,19 +1972,21 @@ class BackendClient {
 
   /** Records where this installation's notifications should go. */
   async listDevices(): Promise<DeviceView[]> {
-    if (SEED_DEMO) return [];
+    if (SEED_DEMO) return demoPhones.list();
     const raw = await this.request<unknown>("/devices", { auth: true });
     return DevicesResponseSchema.parse(raw).devices;
   }
 
   /** What this phone needs to stamp an add or a removal on Turnkey. */
   async getSignerKeys(): Promise<SignerKeys> {
+    if (SEED_DEMO) return demoPhones.signerKeys();
     return SignerKeysSchema.parse(
       await this.request<unknown>("/devices/signer-keys", { auth: true })
     );
   }
 
   async removeDevice(id: string): Promise<void> {
+    if (SEED_DEMO) return demoPhones.remove(id);
     await this.request<unknown>(`/devices/${encodeURIComponent(id)}`, {
       method: "DELETE",
       auth: true,
@@ -1997,6 +2000,7 @@ class BackendClient {
     hardwarePublicKey?: string;
     deviceName: string;
   }): Promise<{ id: string; expiresAt: string }> {
+    if (SEED_DEMO) return demoPhones.ask();
     return LinkRequestCreatedSchema.parse(
       await this.request<unknown>("/devices/link-requests", {
         method: "POST",
@@ -2007,6 +2011,7 @@ class BackendClient {
   }
 
   async getLinkRequestStatus(id: string): Promise<LinkRequestStatus> {
+    if (SEED_DEMO) return demoPhones.status();
     const raw = await this.request<unknown>(
       `/devices/link-requests/${encodeURIComponent(id)}`,
       { auth: true }
@@ -2015,7 +2020,7 @@ class BackendClient {
   }
 
   async listLinkRequests(): Promise<LinkRequest[]> {
-    if (SEED_DEMO) return [];
+    if (SEED_DEMO) return demoPhones.requests();
     const raw = await this.request<unknown>("/devices/link-requests", {
       auth: true,
     });
@@ -2026,6 +2031,7 @@ class BackendClient {
     id: string,
     approver: { deviceName: string; platform: "ios" | "android" }
   ): Promise<void> {
+    if (SEED_DEMO) return demoPhones.approve();
     await this.request<unknown>(
       `/devices/link-requests/${encodeURIComponent(id)}/approve`,
       { method: "POST", auth: true, body: JSON.stringify(approver) }
@@ -2033,6 +2039,7 @@ class BackendClient {
   }
 
   async declineLinkRequest(id: string): Promise<void> {
+    if (SEED_DEMO) return demoPhones.decline();
     await this.request<unknown>(
       `/devices/link-requests/${encodeURIComponent(id)}/decline`,
       { method: "POST", auth: true }

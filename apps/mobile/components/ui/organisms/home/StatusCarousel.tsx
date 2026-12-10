@@ -156,8 +156,8 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     banners.push({
       key: "link-request",
       art: "phone",
-      title: `${linkRequest.deviceName} wants to use your Account`,
-      subtitle: "Approve it if it's yours",
+      title: `Approve ${linkRequest.deviceName}?`,
+      subtitle: "It wants to use your Account",
       onPress: () =>
         router.push(
           `/devices/approve/${encodeURIComponent(linkRequest.id)}` as never
@@ -208,7 +208,7 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
         ? "Approve this phone"
         : "Set up this phone to send",
       subtitle: restore.canAskAnotherPhone
-        ? "Use your other phone to let this one send"
+        ? "Tap Approve on your other phone"
         : "Recover your Account on this phone",
       onPress: () =>
         router.push(

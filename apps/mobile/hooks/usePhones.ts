@@ -8,6 +8,8 @@ import {
   removePhoneKey,
 } from "@/modules/hardware-key/src/turnkeyKeys";
 import { apiClient, type DeviceView } from "@/utils/apiClient";
+import { SEED_DEMO } from "@/utils/devSeed";
+import { demoPhones } from "@/utils/devSeedPhones";
 
 export const PHONES_KEY = ["devices"] as const;
 export const LINK_REQUESTS_KEY = ["devices", "link-requests"] as const;
@@ -28,7 +30,8 @@ export function thisPhoneName(): string {
 export function useThisPhoneKey() {
   return useQuery({
     queryKey: THIS_PHONE_KEY,
-    queryFn: () => hardwareKey.getPublicKey(),
+    queryFn: () =>
+      SEED_DEMO ? demoPhones.thisKey() : hardwareKey.getPublicKey(),
     staleTime: Infinity,
   });
 }
@@ -65,7 +68,10 @@ export function useApproveLink() {
     mutationFn: async (request: { id: string; hardwarePublicKey: string }) => {
       const signer = await apiClient.getSignerKeys();
       // A retry after the stamp landed but the confirm did not.
-      if (!signer.keys.some((k) => k.publicKey === request.hardwarePublicKey)) {
+      if (
+        !SEED_DEMO &&
+        !signer.keys.some((k) => k.publicKey === request.hardwarePublicKey)
+      ) {
         await addPhoneKey({
           organizationId: signer.organizationId,
           turnkeyUserId: signer.turnkeyUserId,
@@ -101,7 +107,7 @@ export function useRemovePhone() {
       const key = signer.keys.find(
         (k) => k.publicKey === phone.hardwarePublicKey
       );
-      if (key) {
+      if (key && !SEED_DEMO) {
         await removePhoneKey({
           organizationId: signer.organizationId,
           turnkeyUserId: signer.turnkeyUserId,
@@ -124,6 +130,14 @@ export function useRequestLink() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
+      if (SEED_DEMO) {
+        return apiClient.createLinkRequest({
+          platform: devicePlatform(),
+          attestation: "demo",
+          nonce: "demo",
+          deviceName: thisPhoneName(),
+        });
+      }
       const { nonce } = await apiClient.requestEnrolmentNonce();
       const { attestation, publicKey } = await hardwareKey.enrol(nonce);
       void queryClient.invalidateQueries({ queryKey: THIS_PHONE_KEY });
