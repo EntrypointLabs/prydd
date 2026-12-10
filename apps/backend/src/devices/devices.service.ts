@@ -6,14 +6,15 @@ import { TurnkeyService } from '../turnkey/turnkey.service';
 import {
   type AccountSigner,
   DEVICE_STORE,
+  type DeviceKeyRow,
   type DeviceStore,
 } from './device.store';
 import { DeviceLinkError } from './devices.errors';
 import type { ApproveLinkRequestDto, CreateLinkRequestDto } from './dtos';
 
 export const LINK_REQUEST_TTL_MS = 10 * 60 * 1000;
-/** How long a removal may wait for its Turnkey delete before it is undone. */
-export const REMOVAL_GRACE_MS = 2 * 60 * 1000;
+/** How long a removal holds its reservation while the phone deletes the key. */
+export const REMOVAL_GRACE_MS = 10 * 60 * 1000;
 
 export type LinkRequestStatus = 'pending' | 'approved' | 'declined' | 'expired';
 
@@ -262,25 +263,59 @@ export class DevicesService {
       : [];
   }
 
-  async remove(userId: string, id: string, now = new Date()): Promise<void> {
+  /**
+   * The first of two steps: reserves the phone so no other removal can take
+   * the Account's last working phone while this one deletes the key on
+   * Turnkey. The phone keeps approving until `confirmRemoval`.
+   */
+  async startRemoval(
+    userId: string,
+    id: string,
+    now = new Date(),
+  ): Promise<void> {
+    const signer = await this.requireSigner(userId);
+    const active = await this.store.activeKeys(signer.subOrganizationId);
+    if (!active.some((row) => row.id === id)) {
+      throw new DeviceLinkError('DEVICE_NOT_FOUND', 'no such phone');
+    }
+    const { keys } = await this.turnkey.consumerKeys(signer.subOrganizationId);
+    const reserved = await this.store.reserveRemoval(
+      id,
+      signer.subOrganizationId,
+      now,
+      new Date(now.getTime() - REMOVAL_GRACE_MS),
+      new Set(keys.map((k) => k.publicKey)),
+    );
+    if (!reserved) {
+      throw new DeviceLinkError('LAST_DEVICE', 'an Account keeps one phone');
+    }
+  }
+
+  /** Records a removal once the phone's key is gone from Turnkey. */
+  async confirmRemoval(
+    userId: string,
+    id: string,
+    now = new Date(),
+  ): Promise<void> {
     const signer = await this.requireSigner(userId);
     const active = await this.store.activeKeys(signer.subOrganizationId);
     const device = active.find((row) => row.id === id);
     if (!device) {
       throw new DeviceLinkError('DEVICE_NOT_FOUND', 'no such phone');
     }
-    if (active.length < 2) {
-      throw new DeviceLinkError('LAST_DEVICE', 'an Account keeps one phone');
+    const { keys } = await this.turnkey.consumerKeys(signer.subOrganizationId);
+    if (keys.some((k) => k.publicKey === device.hardwarePublicKey)) {
+      throw new DeviceLinkError(
+        'KEY_STILL_PRESENT',
+        'the phone key is still on the signer',
+      );
     }
+    if (await this.store.markRemoved(device.id, now)) {
+      await this.announceRemoval(userId, device);
+    }
+  }
 
-    // Recorded before the phone deletes the key on Turnkey, under a lock, so
-    // two phones removing each other cannot both get that far. A delete that
-    // never follows is undone by settle once the grace runs out.
-    if (
-      !(await this.store.markRemoved(device.id, signer.subOrganizationId, now))
-    ) {
-      throw new DeviceLinkError('LAST_DEVICE', 'an Account keeps one phone');
-    }
+  private async announceRemoval(userId: string, device: DeviceKeyRow) {
     this.logger.log(`devices.removed userId=${userId} deviceId=${device.id}`);
     await this.notifications.notifySecurityAlert(userId, {
       title: `${device.deviceName} was removed`,
@@ -292,34 +327,29 @@ export class DevicesService {
    * Brings the records in line with Turnkey, where only a phone that already
    * approves can add or delete a key. A request whose key is on the signer
    * was approved, even if that phone's confirm never arrived or the request
-   * was declined or expired meanwhile; a removal whose
-   * key is still there after the grace did not happen. Either way no key on
-   * the signer is missing from the Account's phones.
+   * was declined or expired meanwhile. A phone being removed whose key is
+   * gone was removed, even if the confirm never arrived. No key on the signer
+   * is missing from the Account's phones, and none that is gone stays listed.
    */
   private async settle(userId: string, signer: AccountSigner, now: Date) {
-    const [pending, removed] = await Promise.all([
+    const [pending, active] = await Promise.all([
       this.store.unapprovedRequests(userId),
-      this.store.removedKeys(signer.subOrganizationId),
+      this.store.activeKeys(signer.subOrganizationId),
     ]);
     const open = pending.filter(
       (r) => r.subOrganizationId === signer.subOrganizationId,
     );
-    const stale = removed.filter(
-      (r) => now.getTime() - r.removedAt!.getTime() > REMOVAL_GRACE_MS,
-    );
-    if (open.length === 0 && stale.length === 0) return;
+    const removing = active.filter((r) => r.removalStartedAt);
+    if (open.length === 0 && removing.length === 0) return;
 
     const { keys } = await this.turnkey.consumerKeys(signer.subOrganizationId);
     const onSigner = new Set(keys.map((k) => k.publicKey));
 
-    for (const row of stale) {
-      if (
-        onSigner.has(row.hardwarePublicKey) &&
-        (await this.store.restore(row.id))
-      ) {
-        this.logger.warn(
-          `devices.removal_undone userId=${userId} deviceId=${row.id}`,
-        );
+    // An empty read is a Turnkey fault, not every phone gone.
+    for (const row of keys.length > 0 ? removing : []) {
+      if (onSigner.has(row.hardwarePublicKey)) continue;
+      if (await this.store.markRemoved(row.id, now)) {
+        await this.announceRemoval(userId, row);
       }
     }
 

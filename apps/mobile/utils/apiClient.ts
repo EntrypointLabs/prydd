@@ -1985,6 +1985,16 @@ class BackendClient {
     );
   }
 
+  /** Reserves a phone for removal; it keeps approving until removeDevice. */
+  async startDeviceRemoval(id: string): Promise<void> {
+    if (SEED_DEMO) return;
+    await this.request<unknown>(`/devices/${encodeURIComponent(id)}/removal`, {
+      method: "POST",
+      auth: true,
+    });
+  }
+
+  /** Records a removal once the phone's key is gone from the signer. */
   async removeDevice(id: string): Promise<void> {
     if (SEED_DEMO) return demoPhones.remove(id);
     await this.request<unknown>(`/devices/${encodeURIComponent(id)}`, {

@@ -135,7 +135,10 @@ export function useDeclineLink() {
         const phone = phones.find(
           (p) => p.hardwarePublicKey === request.hardwarePublicKey
         );
-        if (phone) await apiClient.removeDevice(phone.id);
+        if (phone) {
+          await apiClient.startDeviceRemoval(phone.id);
+          await apiClient.removeDevice(phone.id);
+        }
       }
     },
     onSettled: () => {
@@ -163,10 +166,10 @@ export function useRemovePhone() {
       if (!SEED_DEMO && !signer.keys.some((k) => k.publicKey === myKey)) {
         throw new Error("This phone can no longer approve for the Account");
       }
-      // The server records the removal first and refuses the last phone, so
-      // two phones removing each other cannot both delete a key. If the
-      // delete below never lands, the server undoes the removal.
-      await apiClient.removeDevice(phone.id);
+      // Reserved first, so two phones removing each other cannot both delete
+      // a key; recorded once the key is gone. A confirm that never arrives is
+      // recorded by the server when it next sees the key missing.
+      await apiClient.startDeviceRemoval(phone.id);
       const key = signer.keys.find(
         (k) => k.publicKey === phone.hardwarePublicKey
       );
@@ -177,6 +180,7 @@ export function useRemovePhone() {
           apiKeyId: key.apiKeyId,
         });
       }
+      await apiClient.removeDevice(phone.id);
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: PHONES_KEY });
@@ -216,8 +220,16 @@ async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
  */
 export function useRequestLink() {
   const queryClient = useQueryClient();
+  const { data: account } = useAccount();
   return useMutation({
     mutationFn: async () => {
+      // A recovery waiting out its delay holds this phone's new key for the
+      // signer it will install. Enrolling here would replace that key.
+      if (account?.pendingApprovalSigner) {
+        throw new ApiError("a recovery is under way on this phone", 409, {
+          code: "ROTATION_PENDING",
+        });
+      }
       if (SEED_DEMO) {
         return apiClient.createLinkRequest({
           platform: devicePlatform(),

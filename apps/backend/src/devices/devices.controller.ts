@@ -64,10 +64,19 @@ export class DevicesController {
     return this.run(() => this.devices.signerKeys(req.user.userId));
   }
 
+  @Post(':id/removal')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async startRemoval(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    await this.run(() => this.devices.startRemoval(req.user.userId, id));
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    await this.run(() => this.devices.remove(req.user.userId, id));
+    await this.run(() => this.devices.confirmRemoval(req.user.userId, id));
   }
 
   @Post('link-requests')

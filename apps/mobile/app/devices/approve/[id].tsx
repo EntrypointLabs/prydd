@@ -26,7 +26,7 @@ export default function ApprovePhoneScreen() {
   const palette = usePalette();
   const { showToast } = useToast();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data: requests, isLoading } = useLinkRequests();
+  const { data: requests, isFetching, isFetchedAfterMount } = useLinkRequests();
   const approve = useApproveLink();
   const decline = useDeclineLink();
   const flow = useRef(trackFlow("phone_link_approve"));
@@ -35,11 +35,21 @@ export default function ApprovePhoneScreen() {
   const busy = approve.isPending || decline.isPending;
 
   // Its own request, or one already decided or run out: nothing to do here.
+  // Judged on a fresh read, since a list cached before the push arrived
+  // would not have this request yet.
   useEffect(() => {
-    if (!isLoading && requests && !request && !busy && !approve.isSuccess) {
+    const fresh = isFetchedAfterMount && !isFetching;
+    if (fresh && requests && !request && !busy && !approve.isSuccess) {
       router.replace("/(tabs)");
     }
-  }, [isLoading, requests, request, busy, approve.isSuccess]);
+  }, [
+    isFetchedAfterMount,
+    isFetching,
+    requests,
+    request,
+    busy,
+    approve.isSuccess,
+  ]);
 
   if (!request) {
     return (

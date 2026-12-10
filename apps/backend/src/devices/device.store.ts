@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, gt, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull } from 'drizzle-orm';
 
 import { DbService } from '../db/db.service';
 import {
@@ -28,20 +28,20 @@ export interface DeviceStore {
   /** Phones still able to approve on this sub-organization. */
   activeKeys(subOrganizationId: string): Promise<DeviceKeyRow[]>;
   /**
-   * Marks a phone removed unless it is the sub-organization's last active one;
-   * false when it was not marked. Two phones removing each other at once
-   * cannot both succeed.
+   * Reserves a phone for removal while another active phone stays: one with no
+   * removal of its own under way since `freshSince` and whose key is in
+   * `onSigner`. False when none would. Reserving changes nothing about what
+   * the phone may do; two phones removing each other cannot both reserve.
    */
-  markRemoved(
+  reserveRemoval(
     id: string,
     subOrganizationId: string,
     at: Date,
+    freshSince: Date,
+    onSigner: ReadonlySet<string>,
   ): Promise<boolean>;
-
-  /** Phones marked removed on this sub-organization. */
-  removedKeys(subOrganizationId: string): Promise<DeviceKeyRow[]>;
-  /** Clears a removal; false when the phone was not marked removed. */
-  restore(id: string): Promise<boolean>;
+  /** Marks a phone removed; false when it already was. */
+  markRemoved(id: string, at: Date): Promise<boolean>;
 
   insertRequest(row: NewLinkRequest): Promise<LinkRequestRow>;
   /** Declines every request still pending for this Consumer. */
@@ -103,16 +103,18 @@ export class DrizzleDeviceStore implements DeviceStore {
       );
   }
 
-  markRemoved(
+  reserveRemoval(
     id: string,
     subOrganizationId: string,
     at: Date,
+    freshSince: Date,
+    onSigner: ReadonlySet<string>,
   ): Promise<boolean> {
     return this.db.client.transaction(async (tx) => {
-      // Locks the active phones, so a second removal waits here and then sees
-      // this one's result instead of the count before it.
+      // Locks the active phones, so a second reservation waits here and then
+      // sees this one instead of the state before it.
       const active = await tx
-        .select({ id: deviceKeys.id })
+        .select()
         .from(deviceKeys)
         .where(
           and(
@@ -121,34 +123,27 @@ export class DrizzleDeviceStore implements DeviceStore {
           ),
         )
         .for('update');
-      if (active.length < 2 || !active.some((row) => row.id === id)) {
-        return false;
-      }
+      if (!active.some((row) => row.id === id)) return false;
+      const remaining = active.filter(
+        (row) =>
+          row.id !== id &&
+          onSigner.has(row.hardwarePublicKey) &&
+          !(row.removalStartedAt && row.removalStartedAt > freshSince),
+      );
+      if (remaining.length === 0) return false;
       await tx
         .update(deviceKeys)
-        .set({ removedAt: at })
+        .set({ removalStartedAt: at })
         .where(eq(deviceKeys.id, id));
       return true;
     });
   }
 
-  removedKeys(subOrganizationId: string): Promise<DeviceKeyRow[]> {
-    return this.db.client
-      .select()
-      .from(deviceKeys)
-      .where(
-        and(
-          eq(deviceKeys.subOrganizationId, subOrganizationId),
-          isNotNull(deviceKeys.removedAt),
-        ),
-      );
-  }
-
-  async restore(id: string): Promise<boolean> {
+  async markRemoved(id: string, at: Date): Promise<boolean> {
     const updated = await this.db.client
       .update(deviceKeys)
-      .set({ removedAt: null })
-      .where(and(eq(deviceKeys.id, id), isNotNull(deviceKeys.removedAt)))
+      .set({ removedAt: at })
+      .where(and(eq(deviceKeys.id, id), isNull(deviceKeys.removedAt)))
       .returning({ id: deviceKeys.id });
     return updated.length === 1;
   }

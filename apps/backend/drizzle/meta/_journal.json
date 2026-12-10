@@ -533,6 +533,13 @@
       "when": 1796857328916,
       "tag": "0076_device_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796903699594,
+      "tag": "0077_device_key_removal",
+      "breakpoints": true
     }
   ]
 }

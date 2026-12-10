@@ -947,6 +947,8 @@ export const deviceKeys = pgTable(
       .defaultNow()
       .notNull(),
     removedAt: timestamp('removed_at', { withTimezone: true }),
+    /** Set when a phone starts removing this one, before the Turnkey delete. */
+    removalStartedAt: timestamp('removal_started_at', { withTimezone: true }),
   },
   (table) => [
     uniqueIndex('device_keys_sub_org_key_idx').on(

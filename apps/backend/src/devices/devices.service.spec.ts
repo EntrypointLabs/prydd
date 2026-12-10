@@ -58,33 +58,36 @@ class FakeStore implements DeviceStore {
         security: null,
         addedAt: NOW,
         removedAt: null,
+        removalStartedAt: null,
         ...row,
       } as DeviceKeyRow);
     }
   }
-  markRemoved(id: string, subOrganizationId: string, at: Date) {
-    const others = this.keys.filter(
-      (k) =>
-        k.subOrganizationId === subOrganizationId &&
-        !k.removedAt &&
-        k.id !== id,
+  reserveRemoval(
+    id: string,
+    subOrganizationId: string,
+    at: Date,
+    freshSince: Date,
+    onSigner: ReadonlySet<string>,
+  ) {
+    const active = this.keys.filter(
+      (k) => k.subOrganizationId === subOrganizationId && !k.removedAt,
     );
-    const key = this.keys.find((k) => k.id === id && !k.removedAt);
-    if (!key || others.length === 0) return Promise.resolve(false);
-    key.removedAt = at;
+    const key = active.find((k) => k.id === id);
+    const remaining = active.filter(
+      (k) =>
+        k.id !== id &&
+        onSigner.has(k.hardwarePublicKey) &&
+        !(k.removalStartedAt && k.removalStartedAt > freshSince),
+    );
+    if (!key || remaining.length === 0) return Promise.resolve(false);
+    key.removalStartedAt = at;
     return Promise.resolve(true);
   }
-  removedKeys(subOrganizationId: string) {
-    return Promise.resolve(
-      this.keys.filter(
-        (k) => k.subOrganizationId === subOrganizationId && !!k.removedAt,
-      ),
-    );
-  }
-  restore(id: string) {
-    const key = this.keys.find((k) => k.id === id && k.removedAt);
+  markRemoved(id: string, at: Date) {
+    const key = this.keys.find((k) => k.id === id && !k.removedAt);
     if (!key) return Promise.resolve(false);
-    key.removedAt = null;
+    key.removedAt = at;
     return Promise.resolve(true);
   }
   insertRequest(row: NewLinkRequest) {
@@ -417,51 +420,52 @@ describe('DevicesService', () => {
       return { ...ctx, seeker };
     };
 
-    it('undoes a removal whose Turnkey delete never followed', async () => {
-      const { service, seeker } = await linked();
-      await service.remove(USER, seeker.id, NOW);
-
-      const soon = new Date(NOW.getTime() + REMOVAL_GRACE_MS - 1);
-      expect((await service.list(USER, soon)).length).toBe(1);
-      const later = new Date(NOW.getTime() + REMOVAL_GRACE_MS + 1);
-      const phones = await service.list(USER, later);
-      expect(phones.map((d) => d.hardwarePublicKey)).toContain(NEW_KEY);
-    });
-
-    it('marks the phone removed once its key is gone from Turnkey', async () => {
+    it('keeps a reserved phone approving until its key is gone', async () => {
       const { service, seeker, setTurnkeyKeys } = await linked();
+      await service.startRemoval(USER, seeker.id, NOW);
+
+      expect((await service.list(USER, NOW)).length).toBe(2);
+      await expect(
+        service.confirmRemoval(USER, seeker.id, NOW),
+      ).rejects.toMatchObject({ code: 'KEY_STILL_PRESENT' });
+
       setTurnkeyKeys([FIRST_KEY]);
-
-      await service.remove(USER, seeker.id, NOW);
-
-      const left = await service.list(USER);
+      await service.confirmRemoval(USER, seeker.id, NOW);
+      const left = await service.list(USER, NOW);
       expect(left.map((d) => d.hardwarePublicKey)).toEqual([FIRST_KEY]);
     });
 
-    it('keeps one phone when both are removed at once', async () => {
-      const { service, store, seeker, setTurnkeyKeys } = await linked();
+    it('records a removal whose confirm never arrived', async () => {
+      const { service, seeker, setTurnkeyKeys } = await linked();
+      await service.startRemoval(USER, seeker.id, NOW);
+      setTurnkeyKeys([FIRST_KEY]);
+
+      const left = await service.list(USER, NOW);
+      expect(left.map((d) => d.hardwarePublicKey)).toEqual([FIRST_KEY]);
+    });
+
+    it('lets only one of two phones removing each other go ahead', async () => {
+      const { service, seeker } = await linked();
       const [iphone] = await service.list(USER);
-      setTurnkeyKeys([]);
 
       const results = await Promise.allSettled([
-        service.remove(USER, seeker.id, NOW),
-        service.remove(USER, iphone.id, NOW),
+        service.startRemoval(USER, seeker.id, NOW),
+        service.startRemoval(USER, iphone.id, NOW),
       ]);
 
       expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
-      expect(store.keys.filter((k) => !k.removedAt)).toHaveLength(1);
     });
 
-    it('keeps the last phone', async () => {
+    it('does not count a phone whose key is already gone as the one left', async () => {
       const { service, seeker, setTurnkeyKeys } = await linked();
-      setTurnkeyKeys([FIRST_KEY]);
-      await service.remove(USER, seeker.id, NOW);
       const [iphone] = await service.list(USER);
-      setTurnkeyKeys([]);
+      await service.startRemoval(USER, seeker.id, NOW);
+      setTurnkeyKeys([FIRST_KEY]);
+      const later = new Date(NOW.getTime() + REMOVAL_GRACE_MS + 1);
 
-      await expect(service.remove(USER, iphone.id, NOW)).rejects.toMatchObject({
-        code: 'LAST_DEVICE',
-      });
+      await expect(
+        service.startRemoval(USER, iphone.id, later),
+      ).rejects.toMatchObject({ code: 'LAST_DEVICE' });
     });
   });
 });

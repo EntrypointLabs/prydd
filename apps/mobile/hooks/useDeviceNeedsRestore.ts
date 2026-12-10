@@ -23,7 +23,11 @@ export function useDeviceNeedsRestore() {
   const { data: account } = useAccount();
 
   return useQuery({
-    queryKey: [...DEVICE_RESTORE_KEY, account?.address ?? null],
+    queryKey: [
+      ...DEVICE_RESTORE_KEY,
+      account?.address ?? null,
+      account?.pendingApprovalSigner ?? null,
+    ],
     queryFn: async () => {
       // A simulator holds no hardware key, so the seeded Account would always
       // read as locked out and the demo would open on the restore banner.
@@ -44,7 +48,10 @@ export function useDeviceNeedsRestore() {
         needsRestore: !linked,
         // Another phone can let this one in, which beats the day-long
         // lost-phone recovery for anyone still holding it.
-        canAskAnotherPhone: !linked && phones.length > 0,
+        // Not while a recovery is waiting: its new key is already on this
+        // phone, and asking another phone would replace it.
+        canAskAnotherPhone:
+          !linked && phones.length > 0 && !account?.pendingApprovalSigner,
       };
     },
     // Only meaningful once there is an Account to be locked out of.
