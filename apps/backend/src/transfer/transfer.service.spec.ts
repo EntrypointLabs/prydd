@@ -922,6 +922,7 @@ describe('TransferService.submit', () => {
       return {
         prep,
         submit,
+        service,
         signedTxBase64: Buffer.from(tx.serialize()).toString('base64'),
         send: (presenceProof?: string) =>
           service.submit('u_test', {
@@ -1069,6 +1070,86 @@ describe('TransferService.submit', () => {
       // told it was sent.
       await expect(send()).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
       expect(submit).not.toHaveBeenCalled();
+    });
+
+    describe('for a Payment approved in the app', () => {
+      it('refuses a Spend the approval signer did not sign and no proof came with', async () => {
+        const { service, signedTxBase64 } = await vaultSpend({
+          device: makeDeviceKey(),
+        });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            undefined,
+          ),
+        ).rejects.toMatchObject({ code: 'PRESENCE_REQUIRED' });
+      });
+
+      it('accepts a proof over the same message from a linked phone', async () => {
+        const first = makeDeviceKey();
+        const second = makeDeviceKey();
+        const { service, prep, signedTxBase64 } = await vaultSpend({
+          device: first,
+          linked: [first, second],
+        });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            second.proofFor(prep.unsignedTxBase64),
+          ),
+        ).resolves.toBeUndefined();
+      });
+
+      it('refuses a proof over a different message', async () => {
+        const device = makeDeviceKey();
+        const other = await vaultSpend({ device });
+        const { service, signedTxBase64 } = await vaultSpend({ device });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            device.proofFor(other.prep.unsignedTxBase64),
+          ),
+        ).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
+      });
+
+      it('asks no proof when the approval signer already signed', async () => {
+        const device = makeDeviceKey();
+        const { service, signedTxBase64 } = await vaultSpend({
+          device,
+          approvalSigner: new PublicKey(device.address),
+        });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            undefined,
+          ),
+        ).resolves.toBeUndefined();
+      });
+
+      it('refuses bytes that are not a transaction', async () => {
+        const { service } = await vaultSpend({ device: makeDeviceKey() });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            'bm90LWEtdHg=',
+            'ab',
+          ),
+        ).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
+      });
     });
   });
 

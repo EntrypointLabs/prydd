@@ -843,9 +843,52 @@ export class TransferService {
    * rotation leaves the old phone's row in place, and a key that has been
    * rotated out of the signer set must not go on proving presence for it.
    */
+  /**
+   * The same check for a Pay with Prydd Payment approved in the app. Its
+   * Spend either carries the approval signer's signature or is signed by the
+   * Privy session alone, which asks the Consumer for nothing; then, as for a
+   * send, the device key must have signed the message too.
+   */
+  async requirePaymentPresence(
+    userId: string,
+    reference: string,
+    signedTxBase64: string,
+    presenceProof: string | undefined,
+  ): Promise<void> {
+    let signedTx: VersionedTransaction;
+    try {
+      signedTx = VersionedTransaction.deserialize(
+        Buffer.from(signedTxBase64, 'base64'),
+      );
+    } catch {
+      throw new PresenceProofInvalidError('the signed Payment does not parse');
+    }
+    const account = await this.accounts.findByUserId(userId);
+    const enrolled = (await this.approvalSigners.listByUser(userId)).filter(
+      (row) => row.address === account?.approvalSigner,
+    );
+    await this.requirePresence(
+      userId,
+      {
+        intentId: reference,
+        needsApprovalSignature: enrolled.some((row) =>
+          hasSignatureFrom(signedTx, row.address),
+        ),
+        messageBase64: Buffer.from(signedTx.message.serialize()).toString(
+          'base64',
+        ),
+      },
+      signedTx,
+      presenceProof,
+    );
+  }
+
   private async requirePresence(
     userId: string,
-    intent: IntentRecord,
+    intent: Pick<
+      IntentRecord,
+      'intentId' | 'needsApprovalSignature' | 'messageBase64'
+    >,
     signedTx: VersionedTransaction,
     presenceProof: string | undefined,
   ): Promise<void> {

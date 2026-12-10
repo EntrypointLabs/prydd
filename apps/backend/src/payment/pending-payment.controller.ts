@@ -23,6 +23,11 @@ import { DbService } from '../db/db.service';
 import { merchants } from '../db/schema';
 import { SettlementService } from '../settlement/settlement.service';
 import {
+  PresenceProofInvalidError,
+  PresenceProofRequiredError,
+} from '../transfer/transfer.errors';
+import { TransferService } from '../transfer/transfer.service';
+import {
   FiatSettlementDisabledError,
   SettlementAccountNotProvisionedError,
 } from '../settlement/settlement.errors';
@@ -39,7 +44,11 @@ interface AuthenticatedRequest extends Request {
   user: { userId: string; walletAddress: string };
 }
 
-const SubmitSchema = z.object({ signedTxBase64: z.string().min(1) });
+const SubmitSchema = z.object({
+  signedTxBase64: z.string().min(1),
+  /** The device key's signature over the message, when the Spend lacks S2. */
+  presenceProof: z.string().min(1).optional(),
+});
 type SubmitBody = z.infer<typeof SubmitSchema>;
 
 export interface PendingPaymentView {
@@ -82,6 +91,7 @@ export class PendingPaymentController {
     private readonly auth: PaymentAuthorizationService,
     private readonly settlement: SettlementService,
     private readonly db: DbService,
+    private readonly transfers: TransferService,
   ) {}
 
   @Get()
@@ -204,6 +214,14 @@ export class PendingPaymentController {
   ): Promise<{ signature: string }> {
     try {
       await this.assertOwned(req.user.userId, reference);
+      // The checkout's own route asks for the passkey; this one is the phone,
+      // where the Privy signature asks for nothing, so the device key must.
+      await this.transfers.requirePaymentPresence(
+        req.user.userId,
+        reference,
+        body.signedTxBase64,
+        body.presenceProof,
+      );
       const { signature } = await this.settlement.submitSettlement(
         reference,
         body.signedTxBase64,
@@ -231,6 +249,19 @@ export class PendingPaymentController {
   }
 
   private mapServiceError(err: unknown): never {
+    // 428: a precondition the phone can go and satisfy, as for a send.
+    if (err instanceof PresenceProofRequiredError) {
+      throw new HttpException(
+        { code: err.code, message: err.message },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    if (err instanceof PresenceProofInvalidError) {
+      throw new HttpException(
+        { code: err.code, message: err.message },
+        HttpStatus.FORBIDDEN,
+      );
+    }
     if (err instanceof IntentNotFoundError) {
       throw new HttpException(
         { code: err.code, message: err.message },

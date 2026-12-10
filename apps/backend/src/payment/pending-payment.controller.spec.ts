@@ -6,6 +6,8 @@ import type { SettlementService } from '../settlement/settlement.service';
 import { CapacityExceededError } from '../capability/capability.errors';
 import { PendingPaymentController } from './pending-payment.controller';
 import type { PaymentIntentService } from './payment-intent.service';
+import type { TransferService } from '../transfer/transfer.service';
+import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 import { IntentExpiredError, IntentStateConflictError } from './payment.errors';
 
 const OWNER = 'u_1';
@@ -89,15 +91,20 @@ function makeController(
     ...intentFakes,
   };
   const settlementFakes = makeSettlement();
+  const transfers = {
+    requirePaymentPresence: jest.fn().mockResolvedValue(undefined),
+  };
   const controller = new PendingPaymentController(
     intents as unknown as PaymentIntentService,
     { authorize, withdrawUnsigned } as unknown as PaymentAuthorizationService,
     settlementFakes.settlement,
     makeDb(),
+    transfers as unknown as TransferService,
   );
   return {
     controller,
     intents,
+    transfers,
     authorize,
     withdrawUnsigned,
     ...settlementFakes,
@@ -230,6 +237,36 @@ describe('PendingPaymentController.submit', () => {
 
     expect(out).toEqual({ signature: 'sig-1' });
     expect(submitSettlement).toHaveBeenCalledWith('pi_1', 'SIGNED');
+  });
+
+  it('checks the device key before handing the Spend to settlement', async () => {
+    const { controller, transfers } = makeController({});
+
+    await controller.submit(makeReq(), 'pi_1', {
+      signedTxBase64: 'SIGNED',
+      presenceProof: 'PROOF',
+    });
+
+    expect(transfers.requirePaymentPresence).toHaveBeenCalledWith(
+      makeReq().user.userId,
+      'pi_1',
+      'SIGNED',
+      'PROOF',
+    );
+  });
+
+  it('refuses with 428 and submits nothing when the device key has not signed', async () => {
+    const { controller, transfers, submitSettlement } = makeController({});
+    transfers.requirePaymentPresence.mockRejectedValue(
+      new PresenceProofRequiredError('this payment needs the device key'),
+    );
+
+    await expectRejectHttp(
+      controller.submit(makeReq(), 'pi_1', { signedTxBase64: 'SIGNED' }),
+      428,
+      'PRESENCE_REQUIRED',
+    );
+    expect(submitSettlement).not.toHaveBeenCalled();
   });
 
   it('refuses to submit another Consumer’s Payment', async () => {
