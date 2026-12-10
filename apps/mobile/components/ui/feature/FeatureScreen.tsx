@@ -1,5 +1,5 @@
 import React from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -83,7 +83,7 @@ export function FeatureScreen({
       <KeyboardAvoidingView
         className="flex-1"
         enabled={avoidKeyboard}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
         // The footer already clears the home indicator; over the keyboard
         // that inset would show as a gap.
         keyboardVerticalOffset={-insets.bottom}

@@ -63,7 +63,7 @@ export default function FeedbackScreen() {
     <ScreenLayout>
       <KeyboardAvoidingView
         className="flex-1 px-3"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
         keyboardVerticalOffset={insets.top + MESSAGE_SCREEN_INSET}
       >
         <GlassButton
