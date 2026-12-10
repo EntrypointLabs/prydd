@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
   Image,
+  Platform,
   ScrollView,
   StyleSheet,
   useWindowDimensions,
@@ -28,6 +29,7 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { useSurface } from "@/components/ui/glass";
+import { NoBlurTarget } from "@/contexts/BlurTargetContext";
 import { OverlayPaneContext } from "@/contexts/OverlayPaneContext";
 import { ToastProvider } from "@/contexts/ToastContext";
 import CashScreen from "@/app/cash";
@@ -218,13 +220,23 @@ export default function BalanceScreen() {
           <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
             {/* Heavier than the shared frost: this page is read on top of
                 Home, and Home's numbers showing through compete with it. */}
-            <FrostBlurView
-              veil={false}
-              intensity={BALANCE_FROST_INTENSITY}
-              style={StyleSheet.absoluteFill}
-            >
-              <View className="flex-1 bg-background/75" />
-            </FrostBlurView>
+            <NoBlurTarget>
+              <FrostBlurView
+                veil={false}
+                intensity={BALANCE_FROST_INTENSITY}
+                style={StyleSheet.absoluteFill}
+              >
+                <View
+                  className={cn(
+                    "flex-1",
+                    // Android cannot blur Home from inside its own window.
+                    Platform.OS === "android"
+                      ? "bg-background/[0.96]"
+                      : "bg-background/75"
+                  )}
+                />
+              </FrostBlurView>
+            </NoBlurTarget>
           </Animated.View>
 
           {/* Reanimated's style cannot share a view with NativeWind's className,

@@ -34,6 +34,19 @@ export function BlurTargetProvider({
 }
 
 /**
+ * For a blur drawn in the same window as the BlurTargetView, such as a
+ * transparent modal screen. On Android a BlurView that snapshots a target
+ * containing itself recurses until the render thread overflows its stack.
+ */
+export function NoBlurTarget({ children }: { children: React.ReactNode }) {
+  return (
+    <BlurTargetContext.Provider value={null}>
+      {children}
+    </BlurTargetContext.Provider>
+  );
+}
+
+/**
  * Wraps the app content in the actual BlurTargetView that BlurViews snapshot.
  * Place it around the screen output; the provider above supplies the ref.
  */
