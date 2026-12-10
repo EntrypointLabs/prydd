@@ -16,7 +16,7 @@ const KEY_ATTESTATION_OID = '1.3.6.1.4.1.11129.2.1.17';
  * attestationApplicationId authorization. A genuine Google-rooted chain from
  * any other app on the phone would otherwise pass every check here.
  */
-export const ANDROID_PACKAGE_NAME = 'com.giftedborg.xend';
+export const ANDROID_PACKAGE_NAME = 'xyz.entrypointlabs.prydd';
 
 /** Tag of attestationApplicationId inside an AuthorizationList. */
 const ATTESTATION_APPLICATION_ID_TAG = 709;

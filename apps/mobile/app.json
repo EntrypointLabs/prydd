@@ -73,7 +73,7 @@
       ],
       "permissions": ["CAMERA"],
       "softwareKeyboardLayoutMode": "pan",
-      "package": "com.giftedborg.xend",
+      "package": "xyz.entrypointlabs.prydd",
       "googleServicesFile": "./google-services.json"
     },
     "web": {
