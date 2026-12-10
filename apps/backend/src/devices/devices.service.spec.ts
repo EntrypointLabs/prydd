@@ -20,7 +20,7 @@ const NOW = new Date('2026-12-09T12:00:00Z');
 class FakeStore implements DeviceStore {
   signer: AccountSigner | null = {
     subOrganizationId: SUB_ORG,
-    firstKey: { hardwarePublicKey: FIRST_KEY, security: 'StrongBox' },
+    firstKey: { hardwarePublicKey: FIRST_KEY, security: 'strongbox' },
   };
   keys: DeviceKeyRow[] = [];
   requests: LinkRequestRow[] = [];
@@ -143,7 +143,11 @@ describe('DevicesService', () => {
   it('lists the Account’s first phone, unnamed, before any second phone joins', async () => {
     const { service } = setup();
     await expect(service.list(USER)).resolves.toEqual([
-      expect.objectContaining({ id: 'first', hardwarePublicKey: FIRST_KEY }),
+      expect.objectContaining({
+        id: 'first',
+        hardwarePublicKey: FIRST_KEY,
+        platform: 'android',
+      }),
     ]);
   });
 

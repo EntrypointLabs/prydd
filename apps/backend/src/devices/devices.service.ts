@@ -222,7 +222,7 @@ export class DevicesService {
           {
             id: 'first',
             name: null,
-            platform: null,
+            platform: platformOf(signer.firstKey.security),
             hardwarePublicKey: signer.firstKey.hardwarePublicKey,
             addedAt: null,
           },
@@ -264,4 +264,11 @@ export class DevicesService {
     }
     return signer;
   }
+}
+
+/** Only an iPhone attests from the Secure Enclave; the other two are Android. */
+function platformOf(security: string | null): 'ios' | 'android' | null {
+  if (security === 'secure_enclave') return 'ios';
+  if (security === 'strongbox' || security === 'tee') return 'android';
+  return null;
 }
