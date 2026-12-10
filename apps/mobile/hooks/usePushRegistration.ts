@@ -217,13 +217,14 @@ export function usePushRegistration() {
           importance: Notifications.AndroidImportance.DEFAULT,
         });
         // Named by the server's URGENT_ANDROID_CHANNEL. Heads-up and sound,
-        // because someone is waiting at a till for this one.
+        // because someone is waiting at a till for this one. No `sound` key:
+        // Android channels already ring the system sound, and the string
+        // "default" is looked up as a bundled custom sound that does not exist.
         await Notifications.setNotificationChannelAsync("payment-approval", {
           name: "Payment approvals",
           importance: Notifications.AndroidImportance.MAX,
           lockscreenVisibility:
             Notifications.AndroidNotificationVisibility.PRIVATE,
-          sound: "default",
         });
       }
 
