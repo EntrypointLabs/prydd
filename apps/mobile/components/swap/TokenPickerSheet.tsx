@@ -86,14 +86,22 @@ interface TokenPickerSheetProps {
   stackBehavior?: "push" | "replace" | "switch";
   /** Over another sheet, a zIndex above that sheet's, or it opens underneath. */
   containerStyle?: BottomSheetModalProps["containerStyle"];
+  onDismiss?: () => void;
 }
 
 export const TokenPickerSheet = forwardRef<
   BottomSheetModal,
   TokenPickerSheetProps
 >((props, ref) => {
-  const { side, title, selectedMint, onPick, stackBehavior, containerStyle } =
-    props;
+  const {
+    side,
+    title,
+    selectedMint,
+    onPick,
+    stackBehavior,
+    containerStyle,
+    onDismiss,
+  } = props;
   const palette = usePalette();
   const { stacked, sheetProps: stackProps } = useCoveringSheet();
   const insets = useSafeAreaInsets();
@@ -138,10 +146,14 @@ export const TokenPickerSheet = forwardRef<
             (section) => section.data.length > 0
           )
         : rest;
+    // An empty section still counts as rows to the list, which would hide
+    // its empty message.
     if (!receiving)
-      return withNaira([
-        { title: naira.length ? "Your tokens" : "", data: mine },
-      ]);
+      return withNaira(
+        [{ title: naira.length ? "Your tokens" : "", data: mine }].filter(
+          (section) => section.data.length > 0
+        )
+      );
 
     const holdings = new Map(held.map((token) => [token.mint, token]));
     const listed: Row[] = offered.tokens.map((token) => {
@@ -215,6 +227,7 @@ export const TokenPickerSheet = forwardRef<
       onDismiss={() => {
         setSearch("");
         setCategory(null);
+        onDismiss?.();
       }}
       backgroundStyle={[
         { backgroundColor: palette.card },
