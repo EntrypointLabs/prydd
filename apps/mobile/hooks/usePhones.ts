@@ -8,6 +8,7 @@ import {
   removePhoneKey,
 } from "@/modules/hardware-key/src/turnkeyKeys";
 import {
+  ApiError,
   apiClient,
   apiErrorCode,
   type DeviceView,
@@ -115,32 +116,31 @@ export function useApproveLink() {
 }
 
 /**
- * Declining also takes back a key an earlier approval left on Turnkey without
- * recording, so a request that ended badly leaves nothing behind.
+ * The request's key comes off the signer before the decline is recorded; the
+ * server refuses a decline while it is there. If the request was settled as
+ * approved meanwhile, declining it removes that phone.
  */
 export function useDeclineLink() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (request: { id: string; hardwarePublicKey: string }) => {
-      if (!SEED_DEMO) {
-        const [signer, phones] = await Promise.all([
-          apiClient.getSignerKeys(),
-          apiClient.listDevices(),
-        ]);
-        const onTurnkey = signer.keys.some(
-          (k) => k.publicKey === request.hardwarePublicKey
-        );
-        const recorded = phones.some(
+      if (!SEED_DEMO) await takeKeyBack(request.hardwarePublicKey);
+      try {
+        await apiClient.declineLinkRequest(request.id);
+      } catch (err) {
+        if (apiErrorCode(err) !== "REQUEST_CLOSED") throw err;
+        const status = await apiClient.getLinkRequestStatus(request.id);
+        if (status !== "approved") return;
+        const phones = await apiClient.listDevices();
+        const phone = phones.find(
           (p) => p.hardwarePublicKey === request.hardwarePublicKey
         );
-        if (onTurnkey && !recorded) {
-          await takeKeyBack(request.hardwarePublicKey, signer);
-        }
+        if (phone) await apiClient.removeDevice(phone.id);
       }
-      await apiClient.declineLinkRequest(request.id);
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: LINK_REQUESTS_KEY });
+      void queryClient.invalidateQueries({ queryKey: PHONES_KEY });
     },
   });
 }
@@ -225,6 +225,22 @@ export function useRequestLink() {
           nonce: "demo",
           deviceName: thisPhoneName(),
         });
+      }
+      // Asking again would make a new key and discard this one, which may
+      // already be on the signer or waiting on a request: carry on with it.
+      const current = await hardwareKey.getPublicKey();
+      if (current) {
+        const [phones, requests] = await Promise.all([
+          apiClient.listDevices(),
+          apiClient.listLinkRequests(),
+        ]);
+        if (phones.some((p) => p.hardwarePublicKey === current)) {
+          throw new ApiError("this phone can already approve", 409, {
+            code: "ALREADY_LINKED",
+          });
+        }
+        const open = requests.find((r) => r.hardwarePublicKey === current);
+        if (open) return { id: open.id, expiresAt: open.expiresAt };
       }
       const { nonce } = await apiClient.requestEnrolmentNonce();
       const { attestation, publicKey } = await hardwareKey.enrol(nonce);

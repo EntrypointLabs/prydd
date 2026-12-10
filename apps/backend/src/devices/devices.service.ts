@@ -208,12 +208,26 @@ export class DevicesService {
     });
   }
 
+  /**
+   * Refused while the request's key is on the signer: a phone takes it back
+   * first, so a decline never leaves a working key behind.
+   */
   async decline(userId: string, id: string, now = new Date()): Promise<void> {
+    const signer = await this.requireSigner(userId);
     const request = await this.store.findRequest(id);
     if (!request || request.userId !== userId) {
       throw new DeviceLinkError('REQUEST_NOT_FOUND', 'no such request');
     }
-    await this.store.declineRequest(id, now);
+    const { keys } = await this.turnkey.consumerKeys(signer.subOrganizationId);
+    if (keys.some((k) => k.publicKey === request.hardwarePublicKey)) {
+      throw new DeviceLinkError(
+        'KEY_STILL_PRESENT',
+        'the requesting phone key is still on the signer',
+      );
+    }
+    if (!(await this.store.declineRequest(id, now))) {
+      throw new DeviceLinkError('REQUEST_CLOSED', 'this request is closed');
+    }
     this.logger.log(`devices.link_declined userId=${userId} requestId=${id}`);
   }
 
@@ -277,13 +291,14 @@ export class DevicesService {
   /**
    * Brings the records in line with Turnkey, where only a phone that already
    * approves can add or delete a key. A request whose key is on the signer
-   * was approved, even if that phone's confirm never arrived; a removal whose
+   * was approved, even if that phone's confirm never arrived or the request
+   * was declined or expired meanwhile; a removal whose
    * key is still there after the grace did not happen. Either way no key on
    * the signer is missing from the Account's phones.
    */
   private async settle(userId: string, signer: AccountSigner, now: Date) {
     const [pending, removed] = await Promise.all([
-      this.store.pendingRequests(userId),
+      this.store.unapprovedRequests(userId),
       this.store.removedKeys(signer.subOrganizationId),
     ]);
     const open = pending.filter(
@@ -338,7 +353,7 @@ export class DevicesService {
             platform: request.platform,
           },
         ],
-        { anyExpiry: true },
+        { settle: true },
       );
       if (!approved) continue;
       this.logger.warn(

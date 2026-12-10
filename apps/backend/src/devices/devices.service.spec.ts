@@ -125,19 +125,26 @@ class FakeStore implements DeviceStore {
     request.decidedAt = at;
     return Promise.resolve(true);
   }
+  unapprovedRequests(userId: string) {
+    return Promise.resolve(
+      this.requests.filter(
+        (r) =>
+          r.userId === userId &&
+          (r.status === 'pending' || r.status === 'declined'),
+      ),
+    );
+  }
   approveRequest(
     id: string,
     at: Date,
     rows: NewDeviceKey[],
-    options: { anyExpiry?: boolean } = {},
+    options: { settle?: boolean } = {},
   ) {
     const request = this.requests.find((r) => r.id === id);
-    if (
-      !request ||
-      request.status !== 'pending' ||
-      (!options.anyExpiry && request.expiresAt <= at) ||
-      this.failApprove
-    ) {
+    const open = options.settle
+      ? request?.status === 'pending' || request?.status === 'declined'
+      : request?.status === 'pending' && request.expiresAt > at;
+    if (!request || !open || this.failApprove) {
       return Promise.resolve(false);
     }
     request.status = 'approved';
@@ -362,6 +369,27 @@ describe('DevicesService', () => {
       ['Solana Seeker', NEW_KEY],
     ]);
     expect(notifications.notifySecurityAlert).toHaveBeenCalled();
+  });
+
+  it('will not decline while the request’s key is on the signer', async () => {
+    const { service, store, setTurnkeyKeys } = setup();
+    const { id } = await service.requestLink(USER, linkBody, NOW);
+    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
+
+    await expect(service.decline(USER, id, NOW)).rejects.toMatchObject({
+      code: 'KEY_STILL_PRESENT',
+    });
+    expect(store.requests[0].status).toBe('pending');
+  });
+
+  it('records a declined request whose key reached the signer after all', async () => {
+    const { service, setTurnkeyKeys } = setup();
+    const { id } = await service.requestLink(USER, linkBody, NOW);
+    await service.decline(USER, id, NOW);
+    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
+
+    const phones = await service.list(USER, NOW);
+    expect(phones.map((d) => d.hardwarePublicKey)).toContain(NEW_KEY);
   });
 
   it('hides another Consumer’s request', async () => {

@@ -39,6 +39,7 @@ const STATUS: Record<DeviceLinkError['code'], HttpStatus> = {
   REQUEST_CLOSED: HttpStatus.GONE,
   KEY_NOT_ADDED: HttpStatus.CONFLICT,
   DEVICE_NOT_FOUND: HttpStatus.NOT_FOUND,
+  KEY_STILL_PRESENT: HttpStatus.CONFLICT,
   LAST_DEVICE: HttpStatus.CONFLICT,
 };
 

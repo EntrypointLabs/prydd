@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull } from 'drizzle-orm';
 
 import { DbService } from '../db/db.service';
 import {
@@ -50,16 +50,19 @@ export interface DeviceStore {
   pendingRequests(userId: string): Promise<LinkRequestRow[]>;
   /** Declines a pending request; false when it was already decided. */
   declineRequest(id: string, at: Date): Promise<boolean>;
+  /** Requests still pending or declined, whose key may yet be on the signer. */
+  unapprovedRequests(userId: string): Promise<LinkRequestRow[]>;
   /**
-   * Approves a request still pending, and unexpired at `at` unless
-   * `anyExpiry`, and records the phones, together or not at all. False when
-   * the request was closed.
+   * Approves a request still pending and unexpired at `at`, and records the
+   * phones, together or not at all. False when the request was closed. With
+   * `settle`, a declined or expired request is recorded too: its key is
+   * already on the signer.
    */
   approveRequest(
     id: string,
     at: Date,
     rows: NewDeviceKey[],
-    options?: { anyExpiry?: boolean },
+    options?: { settle?: boolean },
   ): Promise<boolean>;
 }
 
@@ -205,11 +208,23 @@ export class DrizzleDeviceStore implements DeviceStore {
     return updated.length === 1;
   }
 
+  unapprovedRequests(userId: string): Promise<LinkRequestRow[]> {
+    return this.db.client
+      .select()
+      .from(deviceLinkRequests)
+      .where(
+        and(
+          eq(deviceLinkRequests.userId, userId),
+          inArray(deviceLinkRequests.status, ['pending', 'declined']),
+        ),
+      );
+  }
+
   approveRequest(
     id: string,
     at: Date,
     rows: NewDeviceKey[],
-    options: { anyExpiry?: boolean } = {},
+    options: { settle?: boolean } = {},
   ): Promise<boolean> {
     return this.db.client.transaction(async (tx) => {
       const updated = await tx
@@ -218,10 +233,12 @@ export class DrizzleDeviceStore implements DeviceStore {
         .where(
           and(
             eq(deviceLinkRequests.id, id),
-            eq(deviceLinkRequests.status, 'pending'),
-            options.anyExpiry
-              ? undefined
-              : gt(deviceLinkRequests.expiresAt, at),
+            options.settle
+              ? inArray(deviceLinkRequests.status, ['pending', 'declined'])
+              : and(
+                  eq(deviceLinkRequests.status, 'pending'),
+                  gt(deviceLinkRequests.expiresAt, at),
+                ),
           ),
         )
         .returning({ id: deviceLinkRequests.id });
