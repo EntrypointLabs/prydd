@@ -127,6 +127,7 @@
           "color": "#0a0a0a"
         }
       ],
+      "./plugins/withLauncherOnlyIconAliases",
       [
         "expo-alternate-app-icons",
         [
