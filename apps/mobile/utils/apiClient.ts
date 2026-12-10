@@ -1193,13 +1193,19 @@ class BackendClient {
   }
   async payoutAccountLookup(bankCode: string, accountNumber: string) {
     if (SEED_DEMO) return demoFiat.payoutLookup(bankCode, accountNumber);
-    return z.object({ accountName: z.string().nullable() }).parse(
-      await this.request<unknown>("/fiat/payout-banks/lookup", {
+    let raw: unknown;
+    try {
+      raw = await this.request<unknown>("/fiat/payout-banks/lookup", {
         auth: true,
         method: "POST",
         body: JSON.stringify({ bankCode, accountNumber }),
-      })
-    );
+      });
+    } catch (err) {
+      if (apiErrorCode(err) === "ACCOUNT_NOT_FOUND")
+        throw new BankAccountNotFoundError();
+      throw err;
+    }
+    return z.object({ accountName: z.string().nullable() }).parse(raw);
   }
   async verification() {
     if (SEED_DEMO) return demoFiat.verification();
