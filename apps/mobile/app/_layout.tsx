@@ -38,6 +38,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { privacyCover } from "@/modules/privacy-cover/src";
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
 import { PaymentApprovalHost } from "@/components/payment-approval/PaymentApprovalHost";
+import { SheetBackHandler } from "@/components/ui/organisms/modals/SheetBackHandler";
 import { AnalyticsWatch } from "@/components/AnalyticsWatch";
 import {
   focusManager,
@@ -387,6 +388,7 @@ function RootLayout() {
                       can't be flattened keeps them all in here. */}
                     <View collapsable={false} className="flex-1">
                       <BottomSheetModalProvider>
+                        <SheetBackHandler />
                         <AuthLayout />
                       </BottomSheetModalProvider>
                     </View>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  BackHandler,
   Dimensions,
   View,
   useWindowDimensions,
@@ -209,6 +210,17 @@ function Spotlight({
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`${stop.title}. ${stop.body}`);
   }, [stop]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        onSkip();
+        return true;
+      }
+    );
+    return () => subscription.remove();
+  }, [onSkip]);
 
   // The whole screen with the lit area cut out of it, as one even-odd path.
   const dim = useAnimatedProps(() => {

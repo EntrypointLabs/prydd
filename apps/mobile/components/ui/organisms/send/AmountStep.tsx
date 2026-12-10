@@ -5,6 +5,7 @@ import {
   ActivityIndicator,
   Keyboard,
   Pressable,
+  BackHandler,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -63,7 +64,12 @@ type AmountStatus = "idle" | "ready" | "error";
 export default function AmountStep(props: AmountStepProps) {
   if (props.mode === "crypto") return <CryptoAmountStep {...props} />;
   return props.recipient ? (
-    <BankAmountStep {...props} recipient={props.recipient} />
+    <BankAmountStep
+      {...props}
+      // A prepared order belongs to one account: another recipient starts over.
+      key={`${props.recipient.bankCode}:${props.recipient.accountNumber}`}
+      recipient={props.recipient}
+    />
   ) : (
     <View className="flex-1" />
   );
@@ -207,6 +213,20 @@ function BankAmountStep({
     queryFn: () => apiClient.fiatLimits(),
   });
   const [review, setReview] = useState<FiatOrder | null>(null);
+
+  // Android back on the review returns to the amount, as its own back button
+  // does, before the flow's back returns to the recipient.
+  useEffect(() => {
+    if (!review) return;
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        setReview(null);
+        return true;
+      }
+    );
+    return () => subscription.remove();
+  }, [review]);
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
