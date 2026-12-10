@@ -96,6 +96,7 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   // Another phone asking to approve for the Account, and the phones that can.
   'GET /devices',
   'GET /devices/signer-keys',
+  'POST /devices/:id/removal',
   'DELETE /devices/:id',
   'POST /devices/link-requests',
   'GET /devices/link-requests',
