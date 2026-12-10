@@ -16,6 +16,7 @@ import {
   useThisPhoneKey,
 } from "@/hooks/usePhones";
 import { usePalette } from "@/hooks/usePalette";
+import { usePasskey } from "@/hooks/usePasskey";
 import { apiClient, apiErrorCode } from "@/utils/apiClient";
 import { trackFlow } from "@/utils/analytics";
 
@@ -31,6 +32,7 @@ export default function LinkPhoneScreen() {
   const { data: phones } = usePhones();
   const { data: myKey } = useThisPhoneKey();
   const [error, setError] = useState<string | null>(null);
+  const passkey = usePasskey();
   const flow = useRef(trackFlow("phone_link"));
   const started = useRef(false);
 
@@ -86,6 +88,14 @@ export default function LinkPhoneScreen() {
         ? "Android phone"
         : "other phone");
 
+  // Signing in here with the other phone's passkey (the QR code) leaves none on
+  // this phone, so without its own it would need the other phone to sign in
+  // again or to pay on a store's website.
+  const addPasskey = async () => {
+    const added = await passkey.registerPasskey();
+    if (added) router.replace("/(tabs)");
+  };
+
   const closed = !ready && (status === "declined" || status === "expired");
   const statusLine = error
     ? error
@@ -115,12 +125,21 @@ export default function LinkPhoneScreen() {
           className="mt-3 px-4 text-center text-[15px] leading-[22px] text-foreground/50"
         >
           {ready
-            ? `Send and approve from here or from your ${otherName}. Both work.`
+            ? `Add a passkey so this phone can sign in and pay on its own, without your ${otherName}.`
             : `Open Prydd on your ${otherName} and tap Approve to let this phone send.`}
         </Typography>
         {/* Kept in the layout once ready so the art does not jump. */}
         {ready ? (
-          <View className="mt-6 h-10" />
+          <View className="mt-6 h-10 items-center justify-center px-4">
+            {passkey.error ? (
+              <Typography
+                weight="600"
+                className="text-center text-[13px] text-foreground/60"
+              >
+                {"Couldn't add the passkey. Try again."}
+              </Typography>
+            ) : null}
+          </View>
         ) : (
           <View className="mt-6 h-10 flex-row items-center gap-2 rounded-full bg-foreground/[0.05] px-4">
             {!closed && !error ? (
@@ -140,15 +159,20 @@ export default function LinkPhoneScreen() {
       <View className="px-3 pb-2">
         {ready ? (
           <HapticPressable
-            onPress={() => router.replace("/(tabs)")}
+            onPress={addPasskey}
+            disabled={passkey.isRegistering}
             className="h-14 w-full items-center justify-center rounded-full bg-primary"
           >
-            <Typography
-              weight="700"
-              className="text-[15px] text-primary-foreground"
-            >
-              Done
-            </Typography>
+            {passkey.isRegistering ? (
+              <ActivityIndicator color={palette.primaryForeground} />
+            ) : (
+              <Typography
+                weight="700"
+                className="text-[15px] text-primary-foreground"
+              >
+                Add a passkey
+              </Typography>
+            )}
           </HapticPressable>
         ) : closed || error ? (
           <HapticPressable
@@ -174,7 +198,15 @@ export default function LinkPhoneScreen() {
           </HapticPressable>
         )}
         {ready ? (
-          <View className="mt-2 h-12" />
+          <HapticPressable
+            onPress={() => router.replace("/(tabs)")}
+            disabled={passkey.isRegistering}
+            className="mt-2 h-12 items-center justify-center"
+          >
+            <Typography weight="600" className="text-sm text-foreground/60">
+              Later
+            </Typography>
+          </HapticPressable>
         ) : (
           <HapticPressable
             onPress={() => router.push("/settings/restore-device")}
