@@ -128,7 +128,7 @@ export default function PhoneDetailsScreen() {
             />
           </HapticPressable>
 
-          {!mine && (
+          {myKey !== undefined && !mine && (
             <HapticPressable
               onPress={() => confirmRemove(phone, back)}
               disabled={remove.isPending}

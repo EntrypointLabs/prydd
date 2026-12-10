@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 
 import { DbService } from '../db/db.service';
 import {
@@ -27,19 +27,29 @@ export interface DeviceStore {
   accountSigner(userId: string): Promise<AccountSigner | null>;
   /** Phones still able to approve on this sub-organization. */
   activeKeys(subOrganizationId: string): Promise<DeviceKeyRow[]>;
-  /** Writes each key unless the sub-organization already holds it. */
-  addKeys(rows: NewDeviceKey[]): Promise<void>;
-  markRemoved(id: string, at: Date): Promise<void>;
-
-  insertRequest(row: NewLinkRequest): Promise<LinkRequestRow>;
-  findRequest(id: string): Promise<LinkRequestRow | null>;
-  pendingRequests(userId: string): Promise<LinkRequestRow[]>;
-  /** Decides a pending request; false when it was already decided. */
-  decideRequest(
+  /**
+   * Marks a phone removed unless it is the sub-organization's last active one;
+   * false when it was not marked. Two phones removing each other at once
+   * cannot both succeed.
+   */
+  markRemoved(
     id: string,
-    status: 'approved' | 'declined',
+    subOrganizationId: string,
     at: Date,
   ): Promise<boolean>;
+
+  insertRequest(row: NewLinkRequest): Promise<LinkRequestRow>;
+  /** Declines every request still pending for this Consumer. */
+  declinePending(userId: string, at: Date): Promise<void>;
+  findRequest(id: string): Promise<LinkRequestRow | null>;
+  pendingRequests(userId: string): Promise<LinkRequestRow[]>;
+  /** Declines a pending request; false when it was already decided. */
+  declineRequest(id: string, at: Date): Promise<boolean>;
+  /**
+   * Approves a request still pending and unexpired at `at`, and records the
+   * phones, together or not at all. False when the request was closed.
+   */
+  approveRequest(id: string, at: Date, rows: NewDeviceKey[]): Promise<boolean>;
 }
 
 @Injectable()
@@ -79,16 +89,33 @@ export class DrizzleDeviceStore implements DeviceStore {
       );
   }
 
-  async addKeys(rows: NewDeviceKey[]): Promise<void> {
-    if (rows.length === 0) return;
-    await this.db.client.insert(deviceKeys).values(rows).onConflictDoNothing();
-  }
-
-  async markRemoved(id: string, at: Date): Promise<void> {
-    await this.db.client
-      .update(deviceKeys)
-      .set({ removedAt: at })
-      .where(eq(deviceKeys.id, id));
+  markRemoved(
+    id: string,
+    subOrganizationId: string,
+    at: Date,
+  ): Promise<boolean> {
+    return this.db.client.transaction(async (tx) => {
+      // Locks the active phones, so a second removal waits here and then sees
+      // this one's result instead of the count before it.
+      const active = await tx
+        .select({ id: deviceKeys.id })
+        .from(deviceKeys)
+        .where(
+          and(
+            eq(deviceKeys.subOrganizationId, subOrganizationId),
+            isNull(deviceKeys.removedAt),
+          ),
+        )
+        .for('update');
+      if (active.length < 2 || !active.some((row) => row.id === id)) {
+        return false;
+      }
+      await tx
+        .update(deviceKeys)
+        .set({ removedAt: at })
+        .where(eq(deviceKeys.id, id));
+      return true;
+    });
   }
 
   async insertRequest(row: NewLinkRequest): Promise<LinkRequestRow> {
@@ -97,6 +124,18 @@ export class DrizzleDeviceStore implements DeviceStore {
       .values(row)
       .returning();
     return inserted;
+  }
+
+  async declinePending(userId: string, at: Date): Promise<void> {
+    await this.db.client
+      .update(deviceLinkRequests)
+      .set({ status: 'declined', decidedAt: at })
+      .where(
+        and(
+          eq(deviceLinkRequests.userId, userId),
+          eq(deviceLinkRequests.status, 'pending'),
+        ),
+      );
   }
 
   async findRequest(id: string): Promise<LinkRequestRow | null> {
@@ -120,14 +159,10 @@ export class DrizzleDeviceStore implements DeviceStore {
       );
   }
 
-  async decideRequest(
-    id: string,
-    status: 'approved' | 'declined',
-    at: Date,
-  ): Promise<boolean> {
+  async declineRequest(id: string, at: Date): Promise<boolean> {
     const updated = await this.db.client
       .update(deviceLinkRequests)
-      .set({ status, decidedAt: at })
+      .set({ status: 'declined', decidedAt: at })
       .where(
         and(
           eq(deviceLinkRequests.id, id),
@@ -136,5 +171,26 @@ export class DrizzleDeviceStore implements DeviceStore {
       )
       .returning({ id: deviceLinkRequests.id });
     return updated.length === 1;
+  }
+
+  approveRequest(id: string, at: Date, rows: NewDeviceKey[]): Promise<boolean> {
+    return this.db.client.transaction(async (tx) => {
+      const updated = await tx
+        .update(deviceLinkRequests)
+        .set({ status: 'approved', decidedAt: at })
+        .where(
+          and(
+            eq(deviceLinkRequests.id, id),
+            eq(deviceLinkRequests.status, 'pending'),
+            gt(deviceLinkRequests.expiresAt, at),
+          ),
+        )
+        .returning({ id: deviceLinkRequests.id });
+      if (updated.length !== 1) return false;
+      if (rows.length > 0) {
+        await tx.insert(deviceKeys).values(rows).onConflictDoNothing();
+      }
+      return true;
+    });
   }
 }

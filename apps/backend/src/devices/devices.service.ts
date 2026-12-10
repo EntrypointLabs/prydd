@@ -60,6 +60,9 @@ export class DevicesService {
       );
     }
 
+    // Asking again makes a new key on the phone and discards the old one, so
+    // an earlier request would add a key nobody holds.
+    await this.store.declinePending(userId, now);
     const request = await this.store.insertRequest({
       userId,
       subOrganizationId: signer.subOrganizationId,
@@ -131,6 +134,7 @@ export class DevicesService {
     approver: ApproveLinkRequestDto,
     now = new Date(),
   ): Promise<void> {
+    const startedAt = Date.now();
     const signer = await this.requireSigner(userId);
     const request = await this.store.findRequest(id);
     if (!request || request.userId !== userId) {
@@ -152,10 +156,6 @@ export class DevicesService {
       );
     }
 
-    if (!(await this.store.decideRequest(id, 'approved', now))) {
-      throw new DeviceLinkError('REQUEST_CLOSED', 'this request is closed');
-    }
-
     // Until the first link the Account's only phone has no row here, and the
     // phone approving the first link can only be that one.
     const active = await this.store.activeKeys(signer.subOrganizationId);
@@ -172,7 +172,11 @@ export class DevicesService {
             },
           ]
         : [];
-    await this.store.addKeys([
+
+    // The Turnkey read takes real time; a request that ran out during it is
+    // closed, so expiry is judged at the moment of the write.
+    const decidedAt = new Date(now.getTime() + (Date.now() - startedAt));
+    const approved = await this.store.approveRequest(id, decidedAt, [
       ...seed,
       {
         userId,
@@ -183,6 +187,9 @@ export class DevicesService {
         platform: request.platform,
       },
     ]);
+    if (!approved) {
+      throw new DeviceLinkError('REQUEST_CLOSED', 'this request is closed');
+    }
 
     this.logger.log(`devices.link_approved userId=${userId} requestId=${id}`);
     await this.notifications.notifySecurityAlert(userId, {
@@ -196,7 +203,7 @@ export class DevicesService {
     if (!request || request.userId !== userId) {
       throw new DeviceLinkError('REQUEST_NOT_FOUND', 'no such request');
     }
-    await this.store.decideRequest(id, 'declined', now);
+    await this.store.declineRequest(id, now);
     this.logger.log(`devices.link_declined userId=${userId} requestId=${id}`);
   }
 
@@ -249,7 +256,11 @@ export class DevicesService {
       );
     }
 
-    await this.store.markRemoved(device.id, now);
+    if (
+      !(await this.store.markRemoved(device.id, signer.subOrganizationId, now))
+    ) {
+      throw new DeviceLinkError('LAST_DEVICE', 'an Account keeps one phone');
+    }
     this.logger.log(`devices.removed userId=${userId} deviceId=${device.id}`);
     await this.notifications.notifySecurityAlert(userId, {
       title: `${device.deviceName} was removed`,

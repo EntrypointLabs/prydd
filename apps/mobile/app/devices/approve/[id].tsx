@@ -16,6 +16,7 @@ import {
 import { usePalette } from "@/hooks/usePalette";
 import { useToast } from "@/contexts/ToastContext";
 import { trackFlow } from "@/utils/analytics";
+import { apiErrorCode } from "@/utils/apiClient";
 
 /**
  * A phone that already approves lets a new one in. The Face ID or fingerprint
@@ -62,15 +63,19 @@ export default function ApprovePhoneScreen() {
       },
       onError: (err) => {
         flow.current.failed(err);
-        showToast("Couldn't approve it. Nothing was added.", undefined, {
-          tone: "failed",
-        });
+        showToast(
+          apiErrorCode(err) === "REQUEST_CLOSED"
+            ? "This request has closed. Ask again from the new phone."
+            : "Couldn't approve it. Try again.",
+          undefined,
+          { tone: "failed" }
+        );
       },
     });
   };
 
   const onDecline = () => {
-    decline.mutate(request.id, {
+    decline.mutate(request, {
       onSettled: () => router.replace("/(tabs)"),
     });
   };

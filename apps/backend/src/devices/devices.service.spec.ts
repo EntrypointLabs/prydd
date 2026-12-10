@@ -24,6 +24,7 @@ class FakeStore implements DeviceStore {
   };
   keys: DeviceKeyRow[] = [];
   requests: LinkRequestRow[] = [];
+  failApprove = false;
   private seq = 0;
 
   accountSigner() {
@@ -36,7 +37,7 @@ class FakeStore implements DeviceStore {
       ),
     );
   }
-  addKeys(rows: NewDeviceKey[]) {
+  private addKeys(rows: NewDeviceKey[]) {
     for (const row of rows) {
       if (
         this.keys.some(
@@ -56,12 +57,18 @@ class FakeStore implements DeviceStore {
         ...row,
       } as DeviceKeyRow);
     }
-    return Promise.resolve();
   }
-  markRemoved(id: string, at: Date) {
-    const key = this.keys.find((k) => k.id === id);
-    if (key) key.removedAt = at;
-    return Promise.resolve();
+  markRemoved(id: string, subOrganizationId: string, at: Date) {
+    const others = this.keys.filter(
+      (k) =>
+        k.subOrganizationId === subOrganizationId &&
+        !k.removedAt &&
+        k.id !== id,
+    );
+    const key = this.keys.find((k) => k.id === id && !k.removedAt);
+    if (!key || others.length === 0) return Promise.resolve(false);
+    key.removedAt = at;
+    return Promise.resolve(true);
   }
   insertRequest(row: NewLinkRequest) {
     const created = {
@@ -85,11 +92,35 @@ class FakeStore implements DeviceStore {
       ),
     );
   }
-  decideRequest(id: string, status: 'approved' | 'declined', at: Date) {
+  declinePending(userId: string, at: Date) {
+    for (const r of this.requests) {
+      if (r.userId === userId && r.status === 'pending') {
+        r.status = 'declined';
+        r.decidedAt = at;
+      }
+    }
+    return Promise.resolve();
+  }
+  declineRequest(id: string, at: Date) {
     const request = this.requests.find((r) => r.id === id);
     if (!request || request.status !== 'pending') return Promise.resolve(false);
-    request.status = status;
+    request.status = 'declined';
     request.decidedAt = at;
+    return Promise.resolve(true);
+  }
+  approveRequest(id: string, at: Date, rows: NewDeviceKey[]) {
+    const request = this.requests.find((r) => r.id === id);
+    if (
+      !request ||
+      request.status !== 'pending' ||
+      request.expiresAt <= at ||
+      this.failApprove
+    ) {
+      return Promise.resolve(false);
+    }
+    request.status = 'approved';
+    request.decidedAt = at;
+    this.addKeys(rows);
     return Promise.resolve(true);
   }
 }
@@ -240,6 +271,61 @@ describe('DevicesService', () => {
     ).rejects.toMatchObject({ code: 'REQUEST_CLOSED' });
   });
 
+  it('closes an earlier request when the phone asks again', async () => {
+    const { service, store, setTurnkeyKeys } = setup();
+    const first = await service.requestLink(USER, linkBody, NOW);
+    await service.requestLink(USER, linkBody, NOW);
+    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
+
+    expect(store.requests.map((r) => r.status)).toEqual([
+      'declined',
+      'pending',
+    ]);
+    await expect(
+      service.approve(
+        USER,
+        first.id,
+        { deviceName: 'iPhone', platform: 'ios' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({ code: 'REQUEST_CLOSED' });
+  });
+
+  it('records no phone when the approval does not land', async () => {
+    const { service, store, setTurnkeyKeys } = setup();
+    const { id } = await service.requestLink(USER, linkBody, NOW);
+    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
+    store.failApprove = true;
+
+    await expect(
+      service.approve(USER, id, { deviceName: 'iPhone', platform: 'ios' }, NOW),
+    ).rejects.toMatchObject({ code: 'REQUEST_CLOSED' });
+    expect(store.keys).toHaveLength(0);
+    expect(store.requests[0].status).toBe('pending');
+  });
+
+  it('closes a request that runs out while Turnkey is read', async () => {
+    const { service, setTurnkeyKeys } = setup();
+    const { id } = await service.requestLink(USER, linkBody, NOW);
+    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
+    const justBefore = new Date(NOW.getTime() + LINK_REQUEST_TTL_MS - 1);
+    const realNow = Date.now();
+    jest
+      .spyOn(Date, 'now')
+      .mockReturnValueOnce(realNow)
+      .mockReturnValueOnce(realNow + 5);
+
+    await expect(
+      service.approve(
+        USER,
+        id,
+        { deviceName: 'iPhone', platform: 'ios' },
+        justBefore,
+      ),
+    ).rejects.toMatchObject({ code: 'REQUEST_CLOSED' });
+    jest.restoreAllMocks();
+  });
+
   it('hides another Consumer’s request', async () => {
     const { service } = setup();
     const { id } = await service.requestLink(USER, linkBody, NOW);
@@ -280,6 +366,20 @@ describe('DevicesService', () => {
 
       const left = await service.list(USER);
       expect(left.map((d) => d.hardwarePublicKey)).toEqual([FIRST_KEY]);
+    });
+
+    it('keeps one phone when both are removed at once', async () => {
+      const { service, store, seeker, setTurnkeyKeys } = await linked();
+      const [iphone] = await service.list(USER);
+      setTurnkeyKeys([]);
+
+      const results = await Promise.allSettled([
+        service.remove(USER, seeker.id, NOW),
+        service.remove(USER, iphone.id, NOW),
+      ]);
+
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      expect(store.keys.filter((k) => !k.removedAt)).toHaveLength(1);
     });
 
     it('keeps the last phone', async () => {

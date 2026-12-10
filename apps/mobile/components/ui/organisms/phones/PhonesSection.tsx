@@ -62,7 +62,10 @@ export function PhonesSection({
         onClose={() => setMenu(null)}
         onInfo={() => menu && onInfo(menu.phone)}
         onDelete={
-          menu && menu.phone.hardwarePublicKey !== myKey && !remove.isPending
+          menu &&
+          myKey !== undefined &&
+          menu.phone.hardwarePublicKey !== myKey &&
+          !remove.isPending
             ? () => confirmRemove(menu.phone)
             : undefined
         }
