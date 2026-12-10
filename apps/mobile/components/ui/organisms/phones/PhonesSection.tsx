@@ -13,11 +13,14 @@ import type { DeviceView } from "@/utils/apiClient";
 import { phoneColor } from "@/utils/keyColors";
 
 /** The phones that approve for the Account, once there is more than one. */
-export function PhonesSection({ onInfo }: { onInfo: () => void }) {
-  const { showToast } = useToast();
+export function PhonesSection({
+  onInfo,
+}: {
+  onInfo: (phone: DeviceView) => void;
+}) {
   const { data: phones } = usePhones();
   const { data: myKey } = useThisPhoneKey();
-  const remove = useRemovePhone();
+  const { remove, confirmRemove } = useConfirmRemovePhone();
   const [menu, setMenu] = useState<{
     anchor: PopoverAnchor;
     phone: DeviceView;
@@ -25,37 +28,7 @@ export function PhonesSection({ onInfo }: { onInfo: () => void }) {
 
   if (!phones || phones.length < 2) return null;
 
-  const ordered = [...phones].sort(
-    (a, b) =>
-      Number(b.hardwarePublicKey === myKey) -
-      Number(a.hardwarePublicKey === myKey)
-  );
-
-  const confirmRemove = (phone: DeviceView) => {
-    const name = phone.name ?? "this phone";
-    Alert.alert(
-      `Remove ${name}?`,
-      "It will no longer be able to send or approve for your Account.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: () =>
-            remove.mutate(phone, {
-              onSuccess: () =>
-                showToast(`${name} was removed`, undefined, {
-                  tone: "success",
-                }),
-              onError: () =>
-                showToast("Couldn't remove it. Try again.", undefined, {
-                  tone: "failed",
-                }),
-            }),
-        },
-      ]
-    );
-  };
+  const ordered = orderPhones(phones, myKey);
 
   return (
     <View className="mt-8">
@@ -87,7 +60,7 @@ export function PhonesSection({ onInfo }: { onInfo: () => void }) {
         visible={menu !== null}
         anchor={menu?.anchor ?? null}
         onClose={() => setMenu(null)}
-        onInfo={onInfo}
+        onInfo={() => menu && onInfo(menu.phone)}
         onDelete={
           menu && menu.phone.hardwarePublicKey !== myKey && !remove.isPending
             ? () => confirmRemove(menu.phone)
@@ -97,6 +70,53 @@ export function PhonesSection({ onInfo }: { onInfo: () => void }) {
       />
     </View>
   );
+}
+
+/** This phone first, so it always takes the first colour. */
+export function orderPhones(
+  phones: DeviceView[],
+  myKey: string | null | undefined
+): DeviceView[] {
+  return [...phones].sort(
+    (a, b) =>
+      Number(b.hardwarePublicKey === myKey) -
+      Number(a.hardwarePublicKey === myKey)
+  );
+}
+
+export function useConfirmRemovePhone() {
+  const { showToast } = useToast();
+  const remove = useRemovePhone();
+
+  const confirmRemove = (phone: DeviceView, onRemoved?: () => void) => {
+    const name = phone.name ?? "this phone";
+    Alert.alert(
+      `Remove ${name}?`,
+      "It will no longer be able to send or approve for your Account.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () =>
+            remove.mutate(phone, {
+              onSuccess: () => {
+                showToast(`${name} was removed`, undefined, {
+                  tone: "success",
+                });
+                onRemoved?.();
+              },
+              onError: () =>
+                showToast("Couldn't remove it. Try again.", undefined, {
+                  tone: "failed",
+                }),
+            }),
+        },
+      ]
+    );
+  };
+
+  return { remove, confirmRemove };
 }
 
 function PhoneRow({

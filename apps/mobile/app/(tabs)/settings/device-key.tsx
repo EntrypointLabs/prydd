@@ -6,7 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ScreenLayout } from "@/components/ui/layout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import { GlassButton } from "@/components/ui/atoms/Glass";
+import { FloatingBackButton } from "@/components/ui/molecules/FloatingBackButton";
 import { KeyExplainerModal } from "@/components/ui/organisms/modals/KeyExplainerModal";
 import { PhoneLinkArt } from "@/components/ui/organisms/phones/PhoneArt";
 import { PhonesSection } from "@/components/ui/organisms/phones/PhonesSection";
@@ -44,7 +44,11 @@ export default function DeviceKeyScreen() {
   return (
     <ScreenLayout>
       <View className="flex-1">
-        <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="pb-24"
+          showsVerticalScrollIndicator={false}
+        >
           <Typography
             weight="700"
             accessibilityRole="header"
@@ -68,7 +72,13 @@ export default function DeviceKeyScreen() {
             />
           </View>
 
-          <PhonesSection onInfo={() => setExplainerOpen(true)} />
+          <PhonesSection
+            onInfo={(phone) =>
+              router.push(
+                `/settings/phone/${encodeURIComponent(phone.id)}` as never
+              )
+            }
+          />
 
           <Typography weight="600" className="mt-8 text-[15px] text-foreground">
             Add another phone
@@ -108,7 +118,7 @@ export default function DeviceKeyScreen() {
           <HapticPressable
             onPress={() => setExplainerOpen(true)}
             feedback="selection"
-            className="mb-6 mt-2 flex-row items-center justify-between py-4"
+            className="mt-2 flex-row items-center justify-between py-4"
             accessibilityRole="button"
           >
             <Typography weight="600" className="text-[15px] text-foreground">
@@ -122,20 +132,13 @@ export default function DeviceKeyScreen() {
           </HapticPressable>
         </ScrollView>
 
-        <GlassButton
-          radius={999}
+        <FloatingBackButton
           onPress={() =>
             router.canGoBack()
               ? router.back()
               : router.replace("/settings/keys-and-recovery" as never)
           }
-          className="mt-2 h-14 w-14 items-center justify-center rounded-full"
-          fallbackClassName="bg-card shadow-md shadow-black/10"
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="chevron-back" size={22} color={palette.foreground} />
-        </GlassButton>
+        />
       </View>
 
       <KeyExplainerModal
