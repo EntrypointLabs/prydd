@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 
 import { DbService } from '../db/db.service';
 import {
@@ -38,6 +38,11 @@ export interface DeviceStore {
     at: Date,
   ): Promise<boolean>;
 
+  /** Phones marked removed on this sub-organization. */
+  removedKeys(subOrganizationId: string): Promise<DeviceKeyRow[]>;
+  /** Clears a removal; false when the phone was not marked removed. */
+  restore(id: string): Promise<boolean>;
+
   insertRequest(row: NewLinkRequest): Promise<LinkRequestRow>;
   /** Declines every request still pending for this Consumer. */
   declinePending(userId: string, at: Date): Promise<void>;
@@ -46,10 +51,16 @@ export interface DeviceStore {
   /** Declines a pending request; false when it was already decided. */
   declineRequest(id: string, at: Date): Promise<boolean>;
   /**
-   * Approves a request still pending and unexpired at `at`, and records the
-   * phones, together or not at all. False when the request was closed.
+   * Approves a request still pending, and unexpired at `at` unless
+   * `anyExpiry`, and records the phones, together or not at all. False when
+   * the request was closed.
    */
-  approveRequest(id: string, at: Date, rows: NewDeviceKey[]): Promise<boolean>;
+  approveRequest(
+    id: string,
+    at: Date,
+    rows: NewDeviceKey[],
+    options?: { anyExpiry?: boolean },
+  ): Promise<boolean>;
 }
 
 @Injectable()
@@ -118,6 +129,27 @@ export class DrizzleDeviceStore implements DeviceStore {
     });
   }
 
+  removedKeys(subOrganizationId: string): Promise<DeviceKeyRow[]> {
+    return this.db.client
+      .select()
+      .from(deviceKeys)
+      .where(
+        and(
+          eq(deviceKeys.subOrganizationId, subOrganizationId),
+          isNotNull(deviceKeys.removedAt),
+        ),
+      );
+  }
+
+  async restore(id: string): Promise<boolean> {
+    const updated = await this.db.client
+      .update(deviceKeys)
+      .set({ removedAt: null })
+      .where(and(eq(deviceKeys.id, id), isNotNull(deviceKeys.removedAt)))
+      .returning({ id: deviceKeys.id });
+    return updated.length === 1;
+  }
+
   async insertRequest(row: NewLinkRequest): Promise<LinkRequestRow> {
     const [inserted] = await this.db.client
       .insert(deviceLinkRequests)
@@ -173,7 +205,12 @@ export class DrizzleDeviceStore implements DeviceStore {
     return updated.length === 1;
   }
 
-  approveRequest(id: string, at: Date, rows: NewDeviceKey[]): Promise<boolean> {
+  approveRequest(
+    id: string,
+    at: Date,
+    rows: NewDeviceKey[],
+    options: { anyExpiry?: boolean } = {},
+  ): Promise<boolean> {
     return this.db.client.transaction(async (tx) => {
       const updated = await tx
         .update(deviceLinkRequests)
@@ -182,7 +219,9 @@ export class DrizzleDeviceStore implements DeviceStore {
           and(
             eq(deviceLinkRequests.id, id),
             eq(deviceLinkRequests.status, 'pending'),
-            gt(deviceLinkRequests.expiresAt, at),
+            options.anyExpiry
+              ? undefined
+              : gt(deviceLinkRequests.expiresAt, at),
           ),
         )
         .returning({ id: deviceLinkRequests.id });

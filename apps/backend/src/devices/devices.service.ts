@@ -3,11 +3,17 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AttestationService } from '../attestation/attestation.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TurnkeyService } from '../turnkey/turnkey.service';
-import { DEVICE_STORE, type DeviceStore } from './device.store';
+import {
+  type AccountSigner,
+  DEVICE_STORE,
+  type DeviceStore,
+} from './device.store';
 import { DeviceLinkError } from './devices.errors';
 import type { ApproveLinkRequestDto, CreateLinkRequestDto } from './dtos';
 
 export const LINK_REQUEST_TTL_MS = 10 * 60 * 1000;
+/** How long a removal may wait for its Turnkey delete before it is undone. */
+export const REMOVAL_GRACE_MS = 2 * 60 * 1000;
 
 export type LinkRequestStatus = 'pending' | 'approved' | 'declined' | 'expired';
 
@@ -94,8 +100,12 @@ export class DevicesService {
     if (!request || request.userId !== userId) {
       throw new DeviceLinkError('REQUEST_NOT_FOUND', 'no such request');
     }
-    if (request.status === 'pending' && request.expiresAt <= now) {
-      return { status: 'expired' };
+    if (request.status === 'pending') {
+      const signer = await this.store.accountSigner(userId);
+      if (signer) await this.settle(userId, signer, now);
+      const settled = await this.store.findRequest(id);
+      if (settled?.status === 'approved') return { status: 'approved' };
+      if (request.expiresAt <= now) return { status: 'expired' };
     }
     return { status: request.status };
   }
@@ -211,9 +221,10 @@ export class DevicesService {
    * Phones that approve for the Account. Before any second phone joined, the
    * one key the Account was made with, unnamed.
    */
-  async list(userId: string): Promise<DeviceView[]> {
+  async list(userId: string, now = new Date()): Promise<DeviceView[]> {
     const signer = await this.store.accountSigner(userId);
     if (!signer) return [];
+    await this.settle(userId, signer, now);
     const active = await this.store.activeKeys(signer.subOrganizationId);
     if (active.length > 0) {
       return active.map((row) => ({
@@ -248,14 +259,9 @@ export class DevicesService {
       throw new DeviceLinkError('LAST_DEVICE', 'an Account keeps one phone');
     }
 
-    const { keys } = await this.turnkey.consumerKeys(signer.subOrganizationId);
-    if (keys.some((k) => k.publicKey === device.hardwarePublicKey)) {
-      throw new DeviceLinkError(
-        'KEY_STILL_PRESENT',
-        'the phone key is still on the signer',
-      );
-    }
-
+    // Recorded before the phone deletes the key on Turnkey, under a lock, so
+    // two phones removing each other cannot both get that far. A delete that
+    // never follows is undone by settle once the grace runs out.
     if (
       !(await this.store.markRemoved(device.id, signer.subOrganizationId, now))
     ) {
@@ -268,6 +274,83 @@ export class DevicesService {
     });
   }
 
+  /**
+   * Brings the records in line with Turnkey, where only a phone that already
+   * approves can add or delete a key. A request whose key is on the signer
+   * was approved, even if that phone's confirm never arrived; a removal whose
+   * key is still there after the grace did not happen. Either way no key on
+   * the signer is missing from the Account's phones.
+   */
+  private async settle(userId: string, signer: AccountSigner, now: Date) {
+    const [pending, removed] = await Promise.all([
+      this.store.pendingRequests(userId),
+      this.store.removedKeys(signer.subOrganizationId),
+    ]);
+    const open = pending.filter(
+      (r) => r.subOrganizationId === signer.subOrganizationId,
+    );
+    const stale = removed.filter(
+      (r) => now.getTime() - r.removedAt!.getTime() > REMOVAL_GRACE_MS,
+    );
+    if (open.length === 0 && stale.length === 0) return;
+
+    const { keys } = await this.turnkey.consumerKeys(signer.subOrganizationId);
+    const onSigner = new Set(keys.map((k) => k.publicKey));
+
+    for (const row of stale) {
+      if (
+        onSigner.has(row.hardwarePublicKey) &&
+        (await this.store.restore(row.id))
+      ) {
+        this.logger.warn(
+          `devices.removal_undone userId=${userId} deviceId=${row.id}`,
+        );
+      }
+    }
+
+    for (const request of open) {
+      if (!onSigner.has(request.hardwarePublicKey)) continue;
+      const active = await this.store.activeKeys(signer.subOrganizationId);
+      const seed =
+        active.length === 0 && signer.firstKey
+          ? [
+              {
+                userId,
+                subOrganizationId: signer.subOrganizationId,
+                hardwarePublicKey: signer.firstKey.hardwarePublicKey,
+                security: signer.firstKey.security,
+                deviceName: firstPhoneName(signer.firstKey.security),
+                platform: platformOf(signer.firstKey.security),
+              },
+            ]
+          : [];
+      const approved = await this.store.approveRequest(
+        request.id,
+        now,
+        [
+          ...seed,
+          {
+            userId,
+            subOrganizationId: signer.subOrganizationId,
+            hardwarePublicKey: request.hardwarePublicKey,
+            security: request.security,
+            deviceName: request.deviceName,
+            platform: request.platform,
+          },
+        ],
+        { anyExpiry: true },
+      );
+      if (!approved) continue;
+      this.logger.warn(
+        `devices.link_settled userId=${userId} requestId=${request.id}`,
+      );
+      await this.notifications.notifySecurityAlert(userId, {
+        title: `${request.deviceName} can now use your Account`,
+        body: "If this wasn't you, remove it in Settings, Keys & Recovery.",
+      });
+    }
+  }
+
   private async requireSigner(userId: string) {
     const signer = await this.store.accountSigner(userId);
     if (!signer) {
@@ -275,6 +358,13 @@ export class DevicesService {
     }
     return signer;
   }
+}
+
+function firstPhoneName(security: string | null): string {
+  const platform = platformOf(security);
+  if (platform === 'ios') return 'iPhone';
+  if (platform === 'android') return 'Android phone';
+  return 'Your first phone';
 }
 
 /** Only an iPhone attests from the Secure Enclave; the other two are Android. */

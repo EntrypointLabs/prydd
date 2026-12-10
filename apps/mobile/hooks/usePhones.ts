@@ -67,20 +67,17 @@ export function useLinkRequests() {
   });
 }
 
-/** Refusals that mean the request is over, so the key it added must go. */
-const CLOSED = new Set(["REQUEST_CLOSED", "REQUEST_NOT_FOUND"]);
-
 /**
- * The key is added on Turnkey first and the server told second. If telling
- * the server fails for good, a key the Account cannot see would stay able to
- * sign, so a closed request takes its key back off.
+ * The key is added on Turnkey first and the server told second. A confirm
+ * that never arrives is settled by the server, which records any requested
+ * key it finds on the signer; only a request that was declined meanwhile
+ * takes its key back off.
  */
 export function useApproveLink() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (request: { id: string; hardwarePublicKey: string }) => {
       const signer = await apiClient.getSignerKeys();
-      let added = false;
       // A retry after the stamp landed but the confirm did not.
       if (
         !SEED_DEMO &&
@@ -91,7 +88,6 @@ export function useApproveLink() {
           turnkeyUserId: signer.turnkeyUserId,
           hardwarePublicKey: request.hardwarePublicKey,
         });
-        added = true;
       }
       try {
         await withRetry(() =>
@@ -101,17 +97,11 @@ export function useApproveLink() {
           })
         );
       } catch (err) {
-        // A confirm whose answer was lost may have landed; its retry then
-        // reads as closed. Only a request that really ended loses its key.
         const status = await apiClient
           .getLinkRequestStatus(request.id)
           .catch(() => null);
         if (status === "approved") return;
-        const ended =
-          CLOSED.has(apiErrorCode(err) ?? "") ||
-          status === "declined" ||
-          status === "expired";
-        if (added && ended) {
+        if (status === "declined" && !SEED_DEMO) {
           await takeKeyBack(request.hardwarePublicKey);
         }
         throw err;
@@ -173,6 +163,10 @@ export function useRemovePhone() {
       if (!SEED_DEMO && !signer.keys.some((k) => k.publicKey === myKey)) {
         throw new Error("This phone can no longer approve for the Account");
       }
+      // The server records the removal first and refuses the last phone, so
+      // two phones removing each other cannot both delete a key. If the
+      // delete below never lands, the server undoes the removal.
+      await apiClient.removeDevice(phone.id);
       const key = signer.keys.find(
         (k) => k.publicKey === phone.hardwarePublicKey
       );
@@ -183,7 +177,6 @@ export function useRemovePhone() {
           apiKeyId: key.apiKeyId,
         });
       }
-      await apiClient.removeDevice(phone.id);
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: PHONES_KEY });

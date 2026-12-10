@@ -9,7 +9,11 @@ import type {
   NewDeviceKey,
   NewLinkRequest,
 } from './device.store';
-import { DevicesService, LINK_REQUEST_TTL_MS } from './devices.service';
+import {
+  DevicesService,
+  LINK_REQUEST_TTL_MS,
+  REMOVAL_GRACE_MS,
+} from './devices.service';
 
 const USER = 'user-1';
 const SUB_ORG = 'sub-org-1';
@@ -70,6 +74,19 @@ class FakeStore implements DeviceStore {
     key.removedAt = at;
     return Promise.resolve(true);
   }
+  removedKeys(subOrganizationId: string) {
+    return Promise.resolve(
+      this.keys.filter(
+        (k) => k.subOrganizationId === subOrganizationId && !!k.removedAt,
+      ),
+    );
+  }
+  restore(id: string) {
+    const key = this.keys.find((k) => k.id === id && k.removedAt);
+    if (!key) return Promise.resolve(false);
+    key.removedAt = null;
+    return Promise.resolve(true);
+  }
   insertRequest(row: NewLinkRequest) {
     const created = {
       id: `req-${++this.seq}`,
@@ -108,12 +125,17 @@ class FakeStore implements DeviceStore {
     request.decidedAt = at;
     return Promise.resolve(true);
   }
-  approveRequest(id: string, at: Date, rows: NewDeviceKey[]) {
+  approveRequest(
+    id: string,
+    at: Date,
+    rows: NewDeviceKey[],
+    options: { anyExpiry?: boolean } = {},
+  ) {
     const request = this.requests.find((r) => r.id === id);
     if (
       !request ||
       request.status !== 'pending' ||
-      request.expiresAt <= at ||
+      (!options.anyExpiry && request.expiresAt <= at) ||
       this.failApprove
     ) {
       return Promise.resolve(false);
@@ -241,9 +263,8 @@ describe('DevicesService', () => {
   });
 
   it('treats a request past its time as expired and closed', async () => {
-    const { service, setTurnkeyKeys } = setup();
+    const { service } = setup();
     const { id } = await service.requestLink(USER, linkBody, NOW);
-    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
     const later = new Date(NOW.getTime() + LINK_REQUEST_TTL_MS + 1);
 
     await expect(service.requestStatus(USER, id, later)).resolves.toEqual({
@@ -326,6 +347,23 @@ describe('DevicesService', () => {
     jest.restoreAllMocks();
   });
 
+  it('records a phone whose key landed though the confirm never did', async () => {
+    const { service, setTurnkeyKeys, notifications } = setup();
+    const { id } = await service.requestLink(USER, linkBody, NOW);
+    setTurnkeyKeys([FIRST_KEY, NEW_KEY]);
+    const later = new Date(NOW.getTime() + LINK_REQUEST_TTL_MS + 1);
+
+    await expect(service.requestStatus(USER, id, later)).resolves.toEqual({
+      status: 'approved',
+    });
+    const phones = await service.list(USER, later);
+    expect(phones.map((d) => [d.name, d.hardwarePublicKey])).toEqual([
+      ['Android phone', FIRST_KEY],
+      ['Solana Seeker', NEW_KEY],
+    ]);
+    expect(notifications.notifySecurityAlert).toHaveBeenCalled();
+  });
+
   it('hides another Consumer’s request', async () => {
     const { service } = setup();
     const { id } = await service.requestLink(USER, linkBody, NOW);
@@ -351,11 +389,15 @@ describe('DevicesService', () => {
       return { ...ctx, seeker };
     };
 
-    it('refuses while Turnkey still holds the key', async () => {
+    it('undoes a removal whose Turnkey delete never followed', async () => {
       const { service, seeker } = await linked();
-      await expect(service.remove(USER, seeker.id, NOW)).rejects.toMatchObject({
-        code: 'KEY_STILL_PRESENT',
-      });
+      await service.remove(USER, seeker.id, NOW);
+
+      const soon = new Date(NOW.getTime() + REMOVAL_GRACE_MS - 1);
+      expect((await service.list(USER, soon)).length).toBe(1);
+      const later = new Date(NOW.getTime() + REMOVAL_GRACE_MS + 1);
+      const phones = await service.list(USER, later);
+      expect(phones.map((d) => d.hardwarePublicKey)).toContain(NEW_KEY);
     });
 
     it('marks the phone removed once its key is gone from Turnkey', async () => {

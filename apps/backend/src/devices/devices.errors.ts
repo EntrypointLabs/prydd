@@ -7,7 +7,6 @@ export class DeviceLinkError extends Error {
       | 'REQUEST_CLOSED'
       | 'KEY_NOT_ADDED'
       | 'DEVICE_NOT_FOUND'
-      | 'KEY_STILL_PRESENT'
       | 'LAST_DEVICE',
     message: string,
   ) {
