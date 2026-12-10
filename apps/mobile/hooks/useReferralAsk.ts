@@ -4,8 +4,10 @@ import { useRouter } from "expo-router";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiClient } from "@/utils/apiClient";
 import {
+  accountCreatedHere,
   clearPendingReferral,
   isInviteCodeOpen,
+  joinedExistingAccount,
   markReferralAskShown,
   pendingReferral,
   referralAskShown,
@@ -16,8 +18,9 @@ const SETTLE_MS = 1200;
 
 /**
  * Asks a new Consumer once whether a friend invited them, and offers a code
- * that arrived by link before they had an Account. Only while the server still
- * accepts a code, so established Accounts never see it.
+ * that arrived by link before they had an Account. Only on the phone that
+ * created the Account, so adding a phone or recovering never asks, and only
+ * while the server still accepts a code, so established Accounts never see it.
  */
 export function useReferralAsk(): void {
   const router = useRouter();
@@ -31,9 +34,13 @@ export function useReferralAsk(): void {
         if (isInviteCodeOpen()) return;
         const pending = await pendingReferral();
         if (!pending && (await referralAskShown())) return;
-        const mine = await apiClient.getMyReferrals();
+        const [account, createdHere, mine] = await Promise.all([
+          apiClient.getAccount(),
+          accountCreatedHere(),
+          apiClient.getMyReferrals(),
+        ]);
         if (cancelled || isInviteCodeOpen()) return;
-        if (!mine.canClaim) {
+        if (!mine.canClaim || joinedExistingAccount(account, createdHere)) {
           await markReferralAskShown();
           await clearPendingReferral();
           return;
