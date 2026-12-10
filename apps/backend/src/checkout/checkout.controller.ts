@@ -63,6 +63,7 @@ import {
   type SettleResponse,
 } from './dtos';
 import { PayWithPryddEnabledGuard } from '../config/pay-with-prydd.guard';
+import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 
 type IntentRow = typeof paymentIntents.$inferSelect;
 type MerchantRow = typeof merchants.$inferSelect;
@@ -550,6 +551,13 @@ export class CheckoutController {
   }
 
   private mapServiceError(err: unknown): never {
+    // A Payment pinned from the app, sent here instead of through the app.
+    if (err instanceof PresenceProofRequiredError) {
+      throw new HttpException(
+        { code: err.code, message: err.message },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
     if (
       err instanceof SessionInvalidError ||
       err instanceof UnknownConsumerError

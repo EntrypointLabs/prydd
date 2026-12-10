@@ -236,7 +236,9 @@ describe('PendingPaymentController.submit', () => {
     });
 
     expect(out).toEqual({ signature: 'sig-1' });
-    expect(submitSettlement).toHaveBeenCalledWith('pi_1', 'SIGNED');
+    expect(submitSettlement).toHaveBeenCalledWith('pi_1', 'SIGNED', {
+      presenceChecked: true,
+    });
   });
 
   it('checks the device key before handing the Spend to settlement', async () => {

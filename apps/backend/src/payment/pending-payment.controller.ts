@@ -159,7 +159,9 @@ export class PendingPaymentController {
           consumerId: req.user.userId,
         });
       }
-      await this.settlement.pinSettlement(reference, built);
+      await this.settlement.pinSettlement(reference, built, {
+        requiresPresence: true,
+      });
       return {
         unsignedTxBase64: built.unsignedTxBase64,
         needsApprovalSignature: built.needsApprovalSignature,
@@ -225,6 +227,7 @@ export class PendingPaymentController {
       const { signature } = await this.settlement.submitSettlement(
         reference,
         body.signedTxBase64,
+        { presenceChecked: true },
       );
       return { signature };
     } catch (err) {
