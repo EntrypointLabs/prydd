@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { CapabilityModule } from '../capability/capability.module';
 import { SettlementModule } from '../settlement/settlement.module';
+import { TransferModule } from '../transfer/transfer.module';
 import { PendingPaymentController } from './pending-payment.controller';
 import { PaymentModule } from './payment.module';
 
@@ -12,7 +13,8 @@ import { PaymentModule } from './payment.module';
  * the graph circular. Nothing imports this one.
  */
 @Module({
-  imports: [PaymentModule, CapabilityModule, SettlementModule],
+  // TransferModule checks the device key's presence proof, as for a send.
+  imports: [PaymentModule, CapabilityModule, SettlementModule, TransferModule],
   controllers: [PendingPaymentController],
 })
 export class PendingPaymentModule {}

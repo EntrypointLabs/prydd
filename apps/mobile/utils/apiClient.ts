@@ -2516,12 +2516,17 @@ class BackendClient {
    *  broadcasts what this phone signed. */
   async submitPayment(
     reference: string,
-    signedTxBase64: string
+    signedTxBase64: string,
+    presenceProof?: string
   ): Promise<string> {
     if (SEED_DEMO) return demoApproval.submit(reference);
     const raw = await this.request<unknown>(
       `/payments/pending/${encodeURIComponent(reference)}/submit`,
-      { method: "POST", body: JSON.stringify({ signedTxBase64 }), auth: true }
+      {
+        method: "POST",
+        body: JSON.stringify({ signedTxBase64, presenceProof }),
+        auth: true,
+      }
     );
     return SubmitPaymentResponseSchema.parse(raw).signature;
   }

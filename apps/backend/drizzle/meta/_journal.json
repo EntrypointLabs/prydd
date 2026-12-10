@@ -540,6 +540,13 @@
       "when": 1796903699594,
       "tag": "0077_device_key_removal",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796911200598,
+      "tag": "0078_payment_attempt_presence",
+      "breakpoints": true
     }
   ]
 }

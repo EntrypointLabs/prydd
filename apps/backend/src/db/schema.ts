@@ -1323,6 +1323,9 @@ export const paymentAttempts = pgTable(
     txSignature: text('tx_signature').unique(),
     blockhash: text('blockhash'),
     failureReason: text('failure_reason'),
+    // Pinned from the app, where the Consumer's signature asks for nothing, so
+    // whichever route submits it must first see the phone's device key.
+    requiresPresence: boolean('requires_presence').notNull().default(false),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

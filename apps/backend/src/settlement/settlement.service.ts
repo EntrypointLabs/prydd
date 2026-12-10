@@ -13,6 +13,7 @@ import { paymentAttempts } from '../db/schema';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import { PaymentIntentService } from '../payment/payment-intent.service';
 import { IntentExpiredError } from '../payment/payment.errors';
+import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 import { SpendService } from '../account/spend.service';
 import { SettlementProvisioningService } from './settlement-provisioning.service';
 import { SettlementConfirmationService } from './settlement-confirmation.service';
@@ -154,6 +155,7 @@ export class SettlementService implements OnModuleInit {
   async pinSettlement(
     intentId: string,
     built: BuiltSettlement,
+    options: { requiresPresence?: boolean } = {},
   ): Promise<{ attemptId: string }> {
     const attempt = await this.loadLiveAttempt(intentId, ['authorized']);
     if (!attempt) {
@@ -167,6 +169,7 @@ export class SettlementService implements OnModuleInit {
       .set({
         messageBase64: built.messageBase64,
         blockhash: built.blockhash,
+        requiresPresence: options.requiresPresence ?? false,
         updatedAt: new Date(),
       })
       .where(
@@ -230,21 +233,31 @@ export class SettlementService implements OnModuleInit {
     }
   }
 
+  /**
+   * `presenceChecked` is the caller saying it has verified the phone's device
+   * key for these bytes; an attempt the app pinned is refused without it.
+   */
   async submitSettlement(
     intentId: string,
     consumerSignedTxBase64: string,
+    options: { presenceChecked?: boolean } = {},
   ): Promise<{ attemptId: string; signature: string; status: 'settling' }> {
     // Cross-process serialization, before reading the attempt or signing.
     // A concurrent retry observes the first caller's recorded signature and
     // reconciles it instead of racing another authority-sign/broadcast call.
     return this.db.withAdvisoryLock(`payment-submit:${intentId}`, () =>
-      this.submitSettlementLocked(intentId, consumerSignedTxBase64),
+      this.submitSettlementLocked(
+        intentId,
+        consumerSignedTxBase64,
+        options.presenceChecked ?? false,
+      ),
     );
   }
 
   private async submitSettlementLocked(
     intentId: string,
     consumerSignedTxBase64: string,
+    presenceChecked: boolean,
   ): Promise<{ attemptId: string; signature: string; status: 'settling' }> {
     const intent = await this.intents.findById(intentId);
     this.assertExecutionCluster(intent.executionCluster);
@@ -298,6 +311,16 @@ export class SettlementService implements OnModuleInit {
 
     if (!intent.consumerId) {
       throw new IntentNotSettleableError(`intent ${intentId} has no consumer`);
+    }
+
+    // The checkout's settle route takes any Consumer signature over the pinned
+    // message. One the app pinned was signed by a Privy session that asks for
+    // nothing, so only the app's route, after checking the device key, may
+    // send it.
+    if (attempt.requiresPresence && !presenceChecked) {
+      throw new PresenceProofRequiredError(
+        'this payment needs a signature from the device key',
+      );
     }
 
     // The fee payer's signature, added last. What the Consumer signed is a
