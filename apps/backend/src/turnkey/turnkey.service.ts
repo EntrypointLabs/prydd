@@ -95,6 +95,38 @@ export class TurnkeyService {
     return row?.hardwarePublicKey ?? null;
   }
 
+  /**
+   * The Consumer's user on a sub-organization and the hardware keys it holds,
+   * read from Turnkey rather than from our records. The Consumer is the root
+   * quorum's only member once enrolment has narrowed it.
+   */
+  async consumerKeys(subOrganizationId: string): Promise<{
+    userId: string;
+    keys: { apiKeyId: string; publicKey: string }[];
+  }> {
+    try {
+      const quorum = await this.api.getRootQuorum({
+        organizationId: subOrganizationId,
+      });
+      const [userId] = quorum.userIds;
+      if (quorum.userIds.length !== 1 || !userId) {
+        throw new TurnkeyUnavailableError(
+          `Expected one root user, found ${quorum.userIds.length}`,
+        );
+      }
+      const keys = await this.api.getUserApiKeys({
+        organizationId: subOrganizationId,
+        userId,
+      });
+      return { userId, keys };
+    } catch (cause) {
+      if (cause instanceof TurnkeyUnavailableError) throw cause;
+      throw new TurnkeyUnavailableError(
+        `Could not read the device keys: ${describe(cause)}`,
+      );
+    }
+  }
+
   async ensureApprovalSigner(
     params: EnrolApprovalSignerParams,
   ): Promise<EnrolledApprovalSigner> {

@@ -36,6 +36,7 @@ const DESTINATIONS: Record<string, string> = {
 const ARRIVAL_KIND = "arrival";
 const PAYMENT_APPROVAL_KIND = "payment_approval";
 const PENDING_CHANGE_KIND = "pending_change";
+const DEVICE_LINK_KIND = "device_link";
 const HOME = "/(tabs)";
 
 function noticeKind(
@@ -113,6 +114,14 @@ export function useNotificationRouting() {
     // wants to see the change, whichever phone they are holding.
     if (kind === PENDING_CHANGE_KIND) {
       void requestPendingChangeReview(queryClient);
+    }
+
+    // The phone that asked gets the notice too, and its approve screen sends
+    // it back home on seeing its own request.
+    const reference = noticeReference(response.notification);
+    if (kind === DEVICE_LINK_KIND && reference) {
+      router.push(`/devices/approve/${encodeURIComponent(reference)}` as never);
+      return;
     }
 
     router.push(((kind && DESTINATIONS[kind]) ?? HOME) as never);

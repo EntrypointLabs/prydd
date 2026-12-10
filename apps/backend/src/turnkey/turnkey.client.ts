@@ -126,6 +126,14 @@ export class TurnkeySdkClient implements TurnkeyApi {
     return { threshold: quorum.threshold, userIds: quorum.userIds };
   }
 
+  async getUserApiKeys(params: { organizationId: string; userId: string }) {
+    const { user } = await this.delegated.getUser(params);
+    return (user?.apiKeys ?? []).map((key) => ({
+      apiKeyId: key.apiKeyId,
+      publicKey: key.credential.publicKey,
+    }));
+  }
+
   private require(key: string): string {
     const value = this.config.get<string>(key);
     if (!value) {

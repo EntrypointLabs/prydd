@@ -335,6 +335,13 @@ rotation.
 A planned device switch is therefore a non-event. Only a lost phone is a recovery
 event.
 
+Keeping both phones is the same path without the removal: the old phone adds the
+new phone's hardware key next to its own, and both approve. Built as ADR 0045 and
+proven on an iPhone and a Seeker on 2026-12-09. The new phone files an attested
+request, every other phone is notified, the old phone stamps
+`CREATE_API_KEYS_V2` itself, and the backend only reads Turnkey back to confirm.
+Either phone can remove the other with `DELETE_API_KEYS`; the last key stays.
+
 ### D11. Enforcement layers, in order of reach
 
 1. **On-chain, config only.** Threshold, permissions bitmask (`Initiate=1`,

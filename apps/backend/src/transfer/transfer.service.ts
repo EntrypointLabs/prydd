@@ -879,10 +879,18 @@ export class TransferService {
         'this send needs a signature from the device key',
       );
     }
+    // Once a second phone has joined, the linked set is the whole answer: it
+    // holds the first phone too, and leaves out a phone that was removed.
+    const linked = account
+      ? await this.approvalSigners.linkedDeviceKeys(account.approvalSubOrgId)
+      : [];
     const verified = verifyPresenceProof({
       messageBase64: intent.messageBase64,
       signatureHex: presenceProof,
-      enrolledKeys: enrolled.map((row) => row.hardwarePublicKey),
+      enrolledKeys:
+        linked.length > 0
+          ? linked
+          : enrolled.map((row) => row.hardwarePublicKey),
     });
     if (!verified) {
       // Worth a log line: a proof that does not verify is either an attacker or

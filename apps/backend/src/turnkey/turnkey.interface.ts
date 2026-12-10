@@ -70,6 +70,16 @@ export interface TurnkeyApi {
   }): Promise<{ threshold: number; userIds: string[] }>;
 
   /**
+   * The API keys on one user of a sub-organization. A read, so it needs no
+   * quorum: the backend confirms what a phone added or removed without being
+   * able to do either itself.
+   */
+  getUserApiKeys(params: {
+    organizationId: string;
+    userId: string;
+  }): Promise<{ apiKeyId: string; publicKey: string }[]>;
+
+  /**
    * Writes one policy onto a sub-organization. Only reachable while the
    * backend is still in the root quorum, so enrolment calls it before
    * narrowing and never afterwards.

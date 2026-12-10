@@ -155,6 +155,31 @@ export class NotificationsService {
   }
 
   /**
+   * Another phone has asked to approve for the Account. Goes to every phone,
+   * the asking one included, which ignores a notice about its own request.
+   */
+  async notifyDeviceLinkRequest(
+    userId: string,
+    request: { requestId: string; deviceName: string; expiresAt: Date },
+  ): Promise<void> {
+    await this.notifyUser(
+      userId,
+      {
+        title: `${request.deviceName} wants to use your Account`,
+        body: 'Tap to approve.',
+        data: {
+          kind: NOTICE_KIND.deviceLink,
+          reference: request.requestId,
+          url: `xend://devices/approve/${encodeURIComponent(request.requestId)}`,
+        },
+        urgency: 'time_sensitive',
+        expiresAt: request.expiresAt,
+      },
+      NOTICE_KIND.deviceLink,
+    );
+  }
+
+  /**
    * Delivery for everything a Consumer must be told regardless of preference.
    *
    * Never throws: a notification is not worth failing the thing that triggered

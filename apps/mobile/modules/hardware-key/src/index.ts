@@ -137,6 +137,14 @@ export const SIGN_PROMPT = {
     title: "Approve your new passkey",
     reason: "Confirm it is you replacing the passkey on your account",
   },
+  addPhone: {
+    title: "Approve this phone",
+    reason: "Confirm it is you letting another phone use your account",
+  },
+  removePhone: {
+    title: "Remove this phone",
+    reason: "Confirm it is you removing a phone from your account",
+  },
 } as const;
 
 export type SignPrompt = (typeof SIGN_PROMPT)[keyof typeof SIGN_PROMPT];

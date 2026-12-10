@@ -29,6 +29,7 @@ import { SettlementModule } from './settlement/settlement.module';
 import { FxModule } from './fx/fx.module';
 import { FiatModule } from './fiat/fiat.module';
 import { SupportModule } from './support/support.module';
+import { DevicesModule } from './devices/devices.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { ReferralModule } from './referral/referral.module';
 import { NamesModule } from './names/names.module';
@@ -89,6 +90,7 @@ const testDashboardEnabled = process.env.NODE_ENV !== 'production';
     FiatModule,
     SupportModule,
     FeedbackModule,
+    DevicesModule,
     ReferralModule,
     NamesModule,
     MerchantModule,

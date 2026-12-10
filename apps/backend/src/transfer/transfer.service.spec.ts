@@ -342,6 +342,7 @@ function makeService(opts: {
   events?: Pick<AccountEventsService, 'list'>;
   /** Device keys enrolled for the Consumer, compressed P-256 hex. */
   enrolledKeys?: { hardwarePublicKey: string; address: string }[];
+  linkedKeys?: string[];
   tokenMetadata?: Record<
     string,
     { name: string; symbol: string; iconUrl: string | null }
@@ -394,6 +395,7 @@ function makeService(opts: {
     }) as unknown as AccountEventsService,
     {
       listByUser: () => Promise.resolve(opts.enrolledKeys ?? []),
+      linkedDeviceKeys: () => Promise.resolve(opts.linkedKeys ?? []),
     } as unknown as ApprovalSignerStore,
     new InMemoryPreparedTxStore(),
     reconciler as unknown as ReconcilerService,
@@ -876,6 +878,8 @@ describe('TransferService.submit', () => {
       live?: ReturnType<typeof makeDeviceKey>;
       approvalSigner?: PublicKey;
       signApproval?: boolean;
+      /** Phones linked to the live signer once a second one has joined. */
+      linked?: ReturnType<typeof makeDeviceKey>[];
     }) => {
       const solana = makeSolana({});
       const { spends, submit } = makeVaultSpend({
@@ -891,6 +895,7 @@ describe('TransferService.submit', () => {
         },
         spends,
         enrolledKeys: enrolled,
+        linkedKeys: opts.linked?.map((d) => d.hardwarePublicKey),
       });
 
       const prep = await service.prepare('u_test', {
@@ -980,6 +985,34 @@ describe('TransferService.submit', () => {
         send(holding.proofFor(prep.unsignedTxBase64)),
       ).resolves.toMatchObject({ signature: 'sig-vault' });
       expect(submit).toHaveBeenCalled();
+    });
+
+    it('accepts a proof from a second phone linked to the same signer', async () => {
+      const first = makeDeviceKey();
+      const second = makeDeviceKey();
+      const { send, prep, submit } = await vaultSpend({
+        device: first,
+        linked: [first, second],
+      });
+
+      await expect(
+        send(second.proofFor(prep.unsignedTxBase64)),
+      ).resolves.toMatchObject({ signature: 'sig-vault' });
+      expect(submit).toHaveBeenCalled();
+    });
+
+    it('refuses a proof from the first phone once it has been removed', async () => {
+      const first = makeDeviceKey();
+      const second = makeDeviceKey();
+      const { send, prep, submit } = await vaultSpend({
+        device: first,
+        linked: [second],
+      });
+
+      await expect(
+        send(first.proofFor(prep.unsignedTxBase64)),
+      ).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
+      expect(submit).not.toHaveBeenCalled();
     });
 
     it('refuses a proof from a device rotated out of the signer set', async () => {

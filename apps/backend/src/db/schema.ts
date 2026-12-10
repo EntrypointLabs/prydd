@@ -921,6 +921,76 @@ export const approvalSigners = pgTable(
   ],
 );
 
+/**
+ * Every phone allowed to approve for an Account, one row per hardware key on
+ * the sub-organization behind its approval signer (ADR 0045).
+ *
+ * Empty until a second phone joins: until then the key on `approval_signers`
+ * is the only one. The first link writes both phones here, so a removal of the
+ * original phone is a row like any other.
+ */
+export const deviceKeys = pgTable(
+  'device_keys',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    subOrganizationId: text('sub_organization_id').notNull(),
+    hardwarePublicKey: text('hardware_public_key').notNull(),
+    deviceName: text('device_name').notNull(),
+    platform: text('platform').$type<'ios' | 'android'>(),
+    security: text('security'),
+    addedAt: timestamp('added_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    /** Set when a phone starts removing this one, before the Turnkey delete. */
+    removalStartedAt: timestamp('removal_started_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('device_keys_sub_org_key_idx').on(
+      table.subOrganizationId,
+      table.hardwarePublicKey,
+    ),
+    index('device_keys_user_idx').on(table.userId),
+  ],
+);
+
+/**
+ * A new phone asking to approve for an Account. Writes nothing to Turnkey: a
+ * phone that already approves adds the key itself, and the backend only reads
+ * the result back.
+ */
+export const deviceLinkRequests = pgTable(
+  'device_link_requests',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    subOrganizationId: text('sub_organization_id').notNull(),
+    hardwarePublicKey: text('hardware_public_key').notNull(),
+    deviceName: text('device_name').notNull(),
+    platform: text('platform').$type<'ios' | 'android'>().notNull(),
+    security: text('security'),
+    status: text('status')
+      .$type<'pending' | 'approved' | 'declined'>()
+      .notNull()
+      .default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (table) => [index('device_link_requests_user_idx').on(table.userId)],
+);
+
 export const transfers = pgTable(
   'transfers',
   {

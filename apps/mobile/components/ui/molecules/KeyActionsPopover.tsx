@@ -12,7 +12,8 @@ interface KeyActionsPopoverProps {
   anchor: PopoverAnchor | null;
   onClose: () => void;
   onInfo: () => void;
-  onExplorer: () => void;
+  /** Absent for keys with no address to look up, such as a phone. */
+  onExplorer?: () => void;
   /**
    * Present only for the key anchored on the contact address. That address
    * changes by rotating its key, so the row offers a change where the others
@@ -73,11 +74,13 @@ export function KeyActionsPopover({
           label="More info"
           onPress={pick(onInfo)}
         />
-        <Row
-          icon="compass-outline"
-          label="Explorer"
-          onPress={pick(onExplorer)}
-        />
+        {onExplorer && (
+          <Row
+            icon="compass-outline"
+            label="Explorer"
+            onPress={pick(onExplorer)}
+          />
+        )}
         {onChange && (
           <Row
             icon="create-outline"
