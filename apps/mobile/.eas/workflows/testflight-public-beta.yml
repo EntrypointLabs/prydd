@@ -3,14 +3,10 @@ name: TestFlight external testers
 # Runs once App Store Connect finishes receiving a build that testflight.yml
 # uploaded. Distributing by App Store Connect build ID keeps this on the free
 # EAS plan; the build_id variant of the testflight job needs a paid plan.
-
-# Paused: builds go to internal testers only. To send uploads to external
-# testers again, put this trigger back:
-#
-# on:
-#   app_store_connect:
-#     build_upload:
-#       states: ['complete']
+on:
+  app_store_connect:
+    build_upload:
+      states: ['complete']
 
 jobs:
   distribute:
