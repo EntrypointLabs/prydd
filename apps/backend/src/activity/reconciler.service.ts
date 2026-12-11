@@ -351,13 +351,14 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
   /**
    * Legs are numbered among the identical ones of a transaction, so the leg is
    * known when more rows match it than come before it. A webhook states
-   * amounts in whole tokens, so "identical" allows the rounding that costs.
+   * amounts as a double of whole tokens, so "identical" allows only the
+   * float error of that conversion: one raw unit plus one part in 10^12.
    */
   private async hasLeg(
     smartAccountId: string,
     leg: ConfirmedTransferEvent,
   ): Promise<boolean> {
-    const tolerance = leg.amountRaw / 10_000n + 1n;
+    const tolerance = leg.amountRaw / 1_000_000_000_000n + 1n;
     const [row] = await this.db.client
       .select({ matches: sql<number>`count(*)::int` })
       .from(transfers)
