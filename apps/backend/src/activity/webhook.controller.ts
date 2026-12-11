@@ -34,9 +34,9 @@ import { SettingsActivitySignal } from './settings-activity.signal';
  *   1. Verify HMAC via SolanaRpc.verifyWebhookSignature(rawBody, sig).
  *      Bad sig → 401 INVALID_WEBHOOK_SIGNATURE.
  *   2. EventParser.parseDecoded(body) → ConfirmedTransferEvent[].
- *   3. For each event: match fromAddress OR toAddress against owned
- *      `smart_accounts.wallet_address`. Skip silently if neither.
- *   4. For matches: TailerService.upsertConfirmedTransfer.
+ *   3. For each event: match fromAddress and toAddress against owned
+ *      `smart_accounts.wallet_address` and vaults. Skip silently if neither.
+ *   4. For each matching Account: TailerService.upsertConfirmedTransfer.
  *   5. Return 200 with `{ processed, skipped }`.
  *
  * Helius retries on non-2xx, so the receiver must be idempotent under
@@ -161,46 +161,49 @@ export class WebhookController {
     let skipped = 0;
     let failed = 0;
     for (const evt of events) {
-      // Prefer SEND side when the wallet is ours as sender (matches
-      // the prepare/submit path's direction assignment).
-      let ownerAddr: string | undefined;
-      if (addrToAccount.has(evt.fromAddress)) ownerAddr = evt.fromAddress;
-      else if (addrToAccount.has(evt.toAddress)) ownerAddr = evt.toAddress;
-      if (!ownerAddr) {
+      // Both ends when both are Consumers. Keyed by Account so a move between
+      // one Consumer's own wallet and vault stays a single row, as a send.
+      const owners = new Map<string, string>();
+      for (const address of [evt.fromAddress, evt.toAddress]) {
+        const id = addrToAccount.get(address);
+        if (id && !owners.has(id)) owners.set(id, address);
+      }
+      if (owners.size === 0) {
         skipped++;
         continue;
       }
-      const smartAccountId = addrToAccount.get(ownerAddr)!;
-      // One transaction can carry several legs, so the leg is part of the id.
-      const eventId = `${evt.signature}:${evt.legIndex}`;
-      if (!(await this.dedupe.claim(PROVIDER, eventId))) {
-        this.logger.warn(`tailer.webhook.replayed sig=${evt.signature}`);
-        skipped++;
-        continue;
-      }
-      try {
-        const dir = await this.tailer.upsertConfirmedTransfer(
-          evt,
-          smartAccountId,
-          ownerAddr,
-        );
-        const latency = Date.now() - evt.confirmedAt.getTime();
-        this.logger.log(
-          `tailer.webhook.latency_ms sig=${evt.signature} direction=${dir} latency_ms=${latency}`,
-        );
-        this.reconciler.recordWebhookFinalization();
-        processed++;
-      } catch (err) {
-        // Persisting an owned event failed. Do NOT swallow this: an
-        // inbound RECEIVE has no PENDING row the reconciler can recover
-        // from, so acknowledging (200) would lose it permanently. Record
-        // the failure and force a non-2xx below so Helius redelivers.
-        this.logger.error(
-          `Failed to upsert transfer sig=${evt.signature}: ${(err as Error).message}`,
-          err,
-        );
-        await this.dedupe.release(PROVIDER, eventId);
-        failed++;
+      for (const [smartAccountId, ownerAddr] of owners) {
+        // One transaction can carry several legs, so the leg is part of the id.
+        const eventId = `${evt.signature}:${evt.legIndex}:${smartAccountId}`;
+        if (!(await this.dedupe.claim(PROVIDER, eventId))) {
+          this.logger.warn(`tailer.webhook.replayed sig=${evt.signature}`);
+          skipped++;
+          continue;
+        }
+        try {
+          const dir = await this.tailer.upsertConfirmedTransfer(
+            evt,
+            smartAccountId,
+            ownerAddr,
+          );
+          const latency = Date.now() - evt.confirmedAt.getTime();
+          this.logger.log(
+            `tailer.webhook.latency_ms sig=${evt.signature} direction=${dir} latency_ms=${latency}`,
+          );
+          this.reconciler.recordWebhookFinalization();
+          processed++;
+        } catch (err) {
+          // Persisting an owned event failed. Do NOT swallow this: an
+          // inbound RECEIVE has no PENDING row the reconciler can recover
+          // from, so acknowledging (200) would lose it permanently. Record
+          // the failure and force a non-2xx below so Helius redelivers.
+          this.logger.error(
+            `Failed to upsert transfer sig=${evt.signature}: ${(err as Error).message}`,
+            err,
+          );
+          await this.dedupe.release(PROVIDER, eventId);
+          failed++;
+        }
       }
     }
 

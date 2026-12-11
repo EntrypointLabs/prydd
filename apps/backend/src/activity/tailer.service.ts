@@ -88,15 +88,10 @@ export class TailerService {
     // payments row exists for this settlement signature, the Consumer's
     // Activity row is a Payment. Convergent with finalizeSucceeded: whichever
     // runs once both rows exist writes the same linkage.
-    const correlation = (await this.db.client.execute(sql`
-      SELECT pay.id AS payment_id
-      FROM payment_attempts pa
-      JOIN payment_intents pi ON pi.id = pa.intent_id
-      JOIN payments pay ON pay.intent_id = pi.id
-      WHERE pa.tx_signature = ${evt.signature}
-      LIMIT 1
-    `)) as unknown as { rows: { payment_id: string }[] };
-    const paymentId = correlation.rows[0]?.payment_id ?? null;
+    // Only the payer's row: a Merchant settling to their own Account received
+    // money, they did not pay themselves.
+    const paymentId =
+      direction === 'SEND' ? await this.paymentFor(evt.signature) : null;
     const kind: 'transfer' | 'payment' = paymentId ? 'payment' : 'transfer';
 
     const usdValue = await this.usdValueAt(
@@ -135,7 +130,9 @@ export class TailerService {
         'CONFIRMED'::transfer_status,
         ${evt.slot.toString()}::bigint,
         ${evt.confirmedAt.toISOString()}::timestamp,
-        NOW(),
+        -- Dated when the money moved, so a deposit found late sits in its
+        -- own place in the feed rather than at the top.
+        ${evt.confirmedAt.toISOString()}::timestamp,
         ${kind}::transfer_kind,
         ${paymentId},
         ${evt.decimals}::integer,
@@ -143,7 +140,7 @@ export class TailerService {
         ${usdValue === null ? null : new Date().toISOString()}::timestamp,
         ${evt.legIndex}::integer
       )
-      ON CONFLICT (signature, mint, from_address, to_address, amount_raw, leg_index)
+      ON CONFLICT (smart_account_id, signature, mint, from_address, to_address, amount_raw, leg_index)
       DO UPDATE SET
         status = CASE
           WHEN transfers.status IN ('CONFIRMED', 'FAILED')
@@ -218,6 +215,18 @@ export class TailerService {
     }
 
     return direction;
+  }
+
+  private async paymentFor(signature: string): Promise<string | null> {
+    const correlation = (await this.db.client.execute(sql`
+      SELECT pay.id AS payment_id
+      FROM payment_attempts pa
+      JOIN payment_intents pi ON pi.id = pa.intent_id
+      JOIN payments pay ON pay.intent_id = pi.id
+      WHERE pa.tx_signature = ${signature}
+      LIMIT 1
+    `)) as unknown as { rows: { payment_id: string }[] };
+    return correlation.rows[0]?.payment_id ?? null;
   }
 
   /**

@@ -13,12 +13,14 @@ import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { FiatService } from './fiat.service';
 import { FiatVerificationService } from './verification/verification.service';
 import { BankSendRouting } from './bank-send-routing.service';
+import { BeneficiariesService } from './beneficiaries.service';
 import {
   AccountNumberParam,
   BankAccountLookupRequest,
   FiatQuoteRequest,
   FiatOrderRequest,
   FiatSimulationRequest,
+  SaveBeneficiaryRequest,
   VerificationCodeRequest,
   VerificationStartRequest,
 } from './dtos';
@@ -27,6 +29,7 @@ import type {
   FiatQuoteRequestBody,
   FiatOrderRequestBody,
   FiatSimulationRequestBody,
+  SaveBeneficiaryBody,
   VerificationCodeBody,
   VerificationStartBody,
 } from './dtos';
@@ -40,7 +43,26 @@ export class FiatController {
     private readonly banking: BankingRegistry,
     private readonly verification: FiatVerificationService,
     private readonly bankSends: BankSendRouting,
+    private readonly beneficiaries: BeneficiariesService,
   ) {}
+  @Get('beneficiaries') beneficiaryList(@Req() req: ConsumerRequest) {
+    return this.beneficiaries.list(req.user.userId);
+  }
+  @Post('beneficiaries') saveBeneficiary(
+    @Req() req: ConsumerRequest,
+    @Body(new ZodValidationPipe(SaveBeneficiaryRequest))
+    input: SaveBeneficiaryBody,
+  ) {
+    return this.beneficiaries.save(req.user.userId, input);
+  }
+  // A body rather than a path, so account numbers stay out of request logs.
+  @Post('beneficiaries/remove') removeBeneficiary(
+    @Req() req: ConsumerRequest,
+    @Body(new ZodValidationPipe(BankAccountLookupRequest))
+    input: BankAccountLookupBody,
+  ) {
+    return this.beneficiaries.remove(req.user.userId, input);
+  }
   @Get('limits') limits(@Req() req: ConsumerRequest) {
     return this.fiat.limits(req.user.userId);
   }

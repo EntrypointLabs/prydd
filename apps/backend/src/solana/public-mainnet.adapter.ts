@@ -9,6 +9,7 @@ import { Connection } from '@solana/web3.js';
 import type { WalletAddress } from '../wallet/wallet-provider.interface';
 import {
   ConfirmedTransferEvent,
+  ReplayRecent,
   SignatureStatus,
   SolanaRpc,
   TokenBalance,
@@ -117,11 +118,13 @@ export class PublicMainnetAdapter implements SolanaRpc, OnModuleInit {
   streamConfirmedTransfers(
     owner: WalletAddress,
     sinceSlot: bigint,
+    recent?: ReplayRecent,
   ): AsyncIterable<ConfirmedTransferEvent> {
     return streamConfirmedTransfersViaConnection(
       this.connection,
       owner,
       sinceSlot,
+      recent,
     );
   }
 

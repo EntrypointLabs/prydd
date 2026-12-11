@@ -547,6 +547,20 @@
       "when": 1796911200598,
       "tag": "0078_payment_attempt_presence",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796994133488,
+      "tag": "0079_transfer_per_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796995202948,
+      "tag": "0080_bank_beneficiaries",
+      "breakpoints": true
     }
   ]
 }

@@ -172,6 +172,9 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   // they wait for the passkey like any other spend.
   'GET /fiat/limits',
   'GET /fiat/bank-send-route',
+  'GET /fiat/beneficiaries',
+  'POST /fiat/beneficiaries',
+  'POST /fiat/beneficiaries/remove',
   'GET /fiat/payout-banks',
   'GET /fiat/payout-banks/candidates/:accountNumber',
   'POST /fiat/payout-banks/lookup',

@@ -644,10 +644,10 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
 
     await reconciler.replayAllWallets();
 
-    expect(streamFn).toHaveBeenCalledWith(wallet, 100n);
-    // The single replayed event triggered a payment-correlation SELECT plus
-    // UPSERTs on transfers and tailer_state (3 executes).
-    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(3);
+    expect(streamFn).toHaveBeenCalledWith(wallet, 100n, expect.anything());
+    // The single replayed event triggered UPSERTs on transfers and
+    // tailer_state.
+    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(2);
   });
 
   it('replays a vault under its owner smart account, not the squads row', async () => {
@@ -795,9 +795,9 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
 
     await reconciler.replayAllWallets();
     expect(streamFn).toHaveBeenCalledTimes(2);
-    // wallet2 replay produced an event → 3 executes (correlation SELECT +
-    // transfers UPSERT + tailer_state UPSERT).
-    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(3);
+    // wallet2 replay produced an event: 2 executes (transfers UPSERT +
+    // tailer_state UPSERT).
+    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(2);
   });
 });
 
@@ -829,7 +829,7 @@ describe('Payment replay behind an advanced bookmark', () => {
       tailer as unknown as TailerService,
     );
     await service.replayPayment('account', 'vault', 'payment');
-    expect(stream).toHaveBeenCalledWith('vault', 100n);
+    expect(stream).toHaveBeenCalledWith('vault', 100n, expect.anything());
     expect(tailer.upsertConfirmedTransfer).toHaveBeenCalledWith(
       expect.objectContaining({ signature: 'payment' }),
       'account',
@@ -1080,7 +1080,7 @@ describe('ReconcilerService.catchUpUser', () => {
 
     await reconciler.catchUpUser('user-1');
 
-    expect(streamFn).toHaveBeenCalledWith(wallet, 100n);
+    expect(streamFn).toHaveBeenCalledWith(wallet, 100n, expect.anything());
     expect(upsert).toHaveBeenCalledWith(
       expect.objectContaining({ signature: 'sig-missed' }),
       'sa1',

@@ -13,6 +13,7 @@ import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { PillButton } from "@/components/ui/kit";
 import { Illustration } from "@/components/ui/feature/Illustration";
+import { accountKey, useBeneficiaries } from "@/hooks/useBeneficiaries";
 import { useUnifiedFiat } from "@/hooks/useUnifiedFiat";
 import { apiClient, apiErrorMessage, apiErrorStatus } from "@/utils/apiClient";
 import { BankAccountNotFoundError, type Bank } from "@/utils/bank-directory";
@@ -86,6 +87,63 @@ function shortBankName(name: string) {
     .trim();
 }
 
+function AccountList({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <View className="mt-8">
+      <Typography weight="600" className="mb-2 text-[15px] text-ink">
+        {title}
+      </Typography>
+      {children}
+    </View>
+  );
+}
+
+function AccountRow({
+  bank,
+  title,
+  detail,
+  onPress,
+}: {
+  bank: Bank | undefined;
+  title: string;
+  detail: string;
+  onPress: () => void;
+}) {
+  const palette = usePalette();
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      onPress={onPress}
+      className="h-[60px] flex-row items-center gap-3"
+    >
+      <BankLogo name={bank?.name ?? title} logoKey={bank?.logoKey} />
+      <View className="flex-1">
+        <Typography
+          weight="600"
+          numberOfLines={1}
+          className="text-[15px] text-ink"
+        >
+          {title}
+        </Typography>
+        <Typography
+          weight="500"
+          numberOfLines={1}
+          className="text-[13px] tabular-nums text-foreground/55"
+        >
+          {detail}
+        </Typography>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={palette.fg(0.4)} />
+    </HapticPressable>
+  );
+}
+
 /**
  * Who the money goes to, on one page: the account number, then its bank (a
  * suggestion from the number, or a search), then the name the bank holds.
@@ -108,6 +166,7 @@ export default function BankRecipientStep({
   const isComplete = isAccountNumber(accountNumber);
 
   const { data } = useUnifiedFiat("NGN");
+  const { beneficiaries } = useBeneficiaries();
   // Payout banks are the payout partner's list, so a picked code is the one
   // the payout order carries.
   const banksQuery = useQuery({
@@ -149,6 +208,15 @@ export default function BankRecipientStep({
     return () => clearTimeout(timer);
   }, []);
 
+  // A check still running when the step is left must not move the flow.
+  useEffect(
+    () => () => {
+      checkId.current += 1;
+    },
+    []
+  );
+
+  /** The recipient the bank confirmed, unless this check failed or was dropped. */
   const lookUp = async (number: string, picked: Bank) => {
     Keyboard.dismiss();
     const id = ++checkId.current;
@@ -159,23 +227,23 @@ export default function BankRecipientStep({
         picked.code,
         number
       );
-      if (id !== checkId.current) return;
-      setCheck({
-        state: "found",
-        recipient: {
-          accountNumber: number,
-          bankCode: picked.code,
-          bankName: picked.name,
-          accountName: accountName ?? "Account holder",
-          logoKey: picked.logoKey ?? null,
-        },
-      });
+      if (id !== checkId.current) return null;
+      const confirmed = {
+        accountNumber: number,
+        bankCode: picked.code,
+        bankName: picked.name,
+        accountName: accountName ?? "Account holder",
+        logoKey: picked.logoKey ?? null,
+      };
+      setCheck({ state: "found", recipient: confirmed });
+      return confirmed;
     } catch (error) {
-      if (id !== checkId.current) return;
+      if (id !== checkId.current) return null;
       setCheck({
         state: "failed",
         message: resolveFailure(error, picked.name),
       });
+      return null;
     }
   };
 
@@ -207,10 +275,23 @@ export default function BankRecipientStep({
     void lookUp(accountNumber, picked);
   };
 
-  const openRecent = (account: RecentAccount) => {
+  const saved = beneficiaries ?? [];
+  const savedKeys = new Set(saved.map(accountKey));
+  const unsaved = recentAccounts.filter(
+    (account) => !savedKeys.has(accountKey(account))
+  );
+
+  // Already chosen once, so only an unknown bank or a failed name check keeps
+  // them on this step.
+  const openAccount = async (account: {
+    accountNumber: string;
+    bankCode: string | null;
+  }) => {
     changeNumber(account.accountNumber);
     const known = account.bankCode ? banksByCode.get(account.bankCode) : null;
-    if (known) void lookUp(account.accountNumber, known);
+    if (!known) return;
+    const confirmed = await lookUp(account.accountNumber, known);
+    if (confirmed) onNext(confirmed);
   };
 
   const suggestions = (candidatesQuery.data ?? []).slice(0, 4);
@@ -416,52 +497,47 @@ export default function BankRecipientStep({
           ) : null}
         </View>
 
-        {recentAccounts.length > 0 ? (
-          <View className="mt-8">
-            <Typography weight="600" className="mb-2 text-[15px] text-ink">
-              Recent accounts
-            </Typography>
-            {recentAccounts.map((account) => {
+        {saved.length > 0 ? (
+          <AccountList title="Saved">
+            {saved.map((account) => {
+              const known = banksByCode.get(account.bankCode);
+              const grouped = groupAccountNumber(account.accountNumber);
+              return (
+                <AccountRow
+                  key={accountKey(account)}
+                  bank={known}
+                  title={account.accountName}
+                  detail={
+                    known
+                      ? `${shortBankName(known.name)} · ${grouped}`
+                      : grouped
+                  }
+                  onPress={() => void openAccount(account)}
+                />
+              );
+            })}
+          </AccountList>
+        ) : null}
+
+        {unsaved.length > 0 ? (
+          <AccountList title="Recent accounts">
+            {unsaved.map((account) => {
               const known = account.bankCode
                 ? banksByCode.get(account.bankCode)
                 : undefined;
               const grouped = groupAccountNumber(account.accountNumber);
               const sendCount = `${account.sends} send${account.sends === 1 ? "" : "s"}`;
               return (
-                <HapticPressable
-                  key={`${account.bankCode ?? ""}:${account.accountNumber}`}
-                  accessibilityRole="button"
-                  onPress={() => openRecent(account)}
-                  className="h-[60px] flex-row items-center gap-3"
-                >
-                  <BankLogo
-                    name={known?.name ?? grouped}
-                    logoKey={known?.logoKey}
-                  />
-                  <View className="flex-1">
-                    <Typography
-                      weight="600"
-                      numberOfLines={1}
-                      className="text-[15px] text-ink"
-                    >
-                      {known?.name ?? grouped}
-                    </Typography>
-                    <Typography
-                      weight="500"
-                      className="text-[13px] tabular-nums text-foreground/55"
-                    >
-                      {known ? grouped : sendCount}
-                    </Typography>
-                  </View>
-                  <Ionicons
-                    name="chevron-forward"
-                    size={16}
-                    color={palette.fg(0.4)}
-                  />
-                </HapticPressable>
+                <AccountRow
+                  key={accountKey(account)}
+                  bank={known}
+                  title={known?.name ?? grouped}
+                  detail={known ? grouped : sendCount}
+                  onPress={() => void openAccount(account)}
+                />
               );
             })}
-          </View>
+          </AccountList>
         ) : null}
       </BottomSheetScrollView>
       <BankSheetFooter>

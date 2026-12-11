@@ -44,6 +44,14 @@ export const BankAccountLookupRequest = z
     accountNumber: z.string().regex(/^\d{10}$/),
   })
   .strict();
+export const SaveBeneficiaryRequest = z
+  .object({
+    bankCode: z.string().min(1).max(40),
+    accountNumber: z.string().regex(/^\d{10}$/),
+    accountName: z.string().trim().min(1).max(120),
+  })
+  .strict();
+export type SaveBeneficiaryBody = z.infer<typeof SaveBeneficiaryRequest>;
 export type VerificationStartBody = z.infer<typeof VerificationStartRequest>;
 export type VerificationCodeBody = z.infer<typeof VerificationCodeRequest>;
 export type BankAccountLookupBody = z.infer<typeof BankAccountLookupRequest>;
