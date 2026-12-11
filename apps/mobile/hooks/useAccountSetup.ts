@@ -77,9 +77,7 @@ export function useAccountSetup() {
       report(err);
       flow.failed(err);
       setStage("idle");
-      setError(
-        "We could not finish securing your Account. You can try again, or carry on and we will pick this up next time."
-      );
+      setError("We could not finish securing your Account. Please try again.");
       return false;
     }
   }, [account, enrol, provision, sweep, queryClient]);

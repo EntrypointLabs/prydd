@@ -13,7 +13,6 @@ interface AccountSetupModalProps {
   error: string | null;
   onStart: () => void;
   onRetry: () => void;
-  onSkip: () => void;
 }
 
 /**
@@ -25,6 +24,9 @@ interface AccountSetupModalProps {
  * its three signers; the server holds one and the phone holds two, so the
  * phone has to sign. Left unannounced, that surfaced as a fingerprint prompt
  * appearing over the dashboard of an account with no money in it.
+ *
+ * There is no way past it. Until it succeeds there is no Account, so Home
+ * would have no balance, no spending card and nothing to receive into.
  */
 export function AccountSetupModal({
   visible,
@@ -32,7 +34,6 @@ export function AccountSetupModal({
   error,
   onStart,
   onRetry,
-  onSkip,
 }: AccountSetupModalProps) {
   const palette = usePalette();
   const backgroundColor = palette.card;
@@ -108,22 +109,6 @@ export function AccountSetupModal({
                     Secure my wallet
                   </Typography>
                 )}
-              </HapticPressable>
-            )}
-
-            {/* Only offered when nothing is mid-flight. Leaving during a
-                signature would strand a half-applied settings change. */}
-            {!busy && (
-              <HapticPressable
-                onPress={onSkip}
-                className="mt-3 items-center justify-center py-3"
-              >
-                <Typography
-                  weight="500"
-                  className="text-sm text-foreground opacity-60"
-                >
-                  {error ? "Continue anyway" : "Not now"}
-                </Typography>
               </HapticPressable>
             )}
           </View>
