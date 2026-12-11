@@ -1,0 +1,15 @@
+name: Android release APK
+
+# The dApp Store takes an APK uploaded by hand in its publisher portal, so
+# this only builds; download the APK from the build page and upload it there.
+on:
+  push:
+    tags: ['android-*']
+
+jobs:
+  build_android:
+    name: Build Android
+    type: build
+    params:
+      platform: android
+      profile: production
