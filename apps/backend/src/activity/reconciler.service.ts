@@ -348,12 +348,18 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     return count;
   }
 
+  /**
+   * Legs are numbered among the identical ones of a transaction, so the leg is
+   * known when more rows match it than come before it. A webhook states
+   * amounts in whole tokens, so "identical" allows the rounding that costs.
+   */
   private async hasLeg(
     smartAccountId: string,
     leg: ConfirmedTransferEvent,
   ): Promise<boolean> {
+    const tolerance = leg.amountRaw / 10_000n + 1n;
     const [row] = await this.db.client
-      .select({ id: transfers.id })
+      .select({ matches: sql<number>`count(*)::int` })
       .from(transfers)
       .where(
         and(
@@ -362,11 +368,10 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
           eq(transfers.mint, leg.mint),
           eq(transfers.fromAddress, leg.fromAddress),
           eq(transfers.toAddress, leg.toAddress),
-          eq(transfers.legIndex, leg.legIndex),
+          sql`abs(${transfers.amountRaw}::numeric - ${leg.amountRaw.toString()}::numeric) <= ${tolerance.toString()}::numeric`,
         ),
-      )
-      .limit(1);
-    return row !== undefined;
+      );
+    return (row?.matches ?? 0) > leg.legIndex;
   }
 
   async tick(): Promise<void> {
