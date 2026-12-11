@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Image, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -26,9 +26,11 @@ export function NotificationsModal({
   // The Consumer's stored answer arrives from the server after this mounts, so
   // the toggle has to catch up to it. Local state stays because the flip
   // should feel immediate rather than waiting on a round trip.
-  useEffect(() => {
+  const [syncedFrom, setSyncedFrom] = useState(initialEnabled);
+  if (syncedFrom !== initialEnabled) {
+    setSyncedFrom(initialEnabled);
     setEnabled(initialEnabled);
-  }, [initialEnabled]);
+  }
 
   const handleChange = (value: boolean) => {
     setEnabled(value);

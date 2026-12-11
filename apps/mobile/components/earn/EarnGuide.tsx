@@ -98,9 +98,11 @@ export function EarnGuide({
   const [index, setIndex] = useState(0);
   const last = index === PAGES.length - 1;
 
-  useEffect(() => {
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) setIndex(0);
-  }, [visible]);
+  }
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next = Math.round(event.nativeEvent.contentOffset.x / width);

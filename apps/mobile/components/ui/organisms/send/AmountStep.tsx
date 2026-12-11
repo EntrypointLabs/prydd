@@ -20,6 +20,7 @@ import { formatUsdFromString } from "@/utils/balances";
 import { Ionicons } from "@expo/vector-icons";
 import { formatAmount, truncateAddress } from "@/utils/helper";
 import { useBalances } from "@/hooks/useBalances";
+import { useDebounce } from "@/hooks/useDebounce";
 import { useEarnPosition } from "@/hooks/useEarn";
 import { useBankSendRoute } from "@/hooks/useFiat";
 import HapticPressable from "../../atoms/HapticPressable";
@@ -234,11 +235,7 @@ function BankAmountStep({
   const [writingNote, setWritingNote] = useState(false);
 
   const minor = fiatAmountMinor(amount.replace(/\.$/, ""), 2);
-  const [debounced, setDebounced] = useState<string | null>(null);
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(minor), 450);
-    return () => clearTimeout(id);
-  }, [minor]);
+  const debounced = useDebounce(minor, 450);
 
   const kobo = minor ? BigInt(minor) : 0n;
   const bankRoute = useBankSendRoute();

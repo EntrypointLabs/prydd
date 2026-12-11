@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+
+import { useDebounce } from "@/hooks/useDebounce";
 
 import { apiClient } from "@/utils/apiClient";
 import type { SwapTokenCategory, SwapTokenListing } from "@/utils/swap";
@@ -16,12 +17,7 @@ export function useSwapTokens(
   search: string,
   category: SwapTokenCategory | null
 ) {
-  const [settled, setSettled] = useState(search.trim());
-
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(search.trim()), DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [search]);
+  const settled = useDebounce(search.trim(), DEBOUNCE_MS);
 
   // A search looks everywhere, so the shelf does not change its answer.
   const shelf = settled ? null : category;

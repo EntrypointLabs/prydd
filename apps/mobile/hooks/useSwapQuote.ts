@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useDebounce } from "@/hooks/useDebounce";
 
 import { apiClient } from "@/utils/apiClient";
 import { isSwapQuoteExpired, type SwapQuote } from "@/utils/swap";
@@ -35,7 +36,7 @@ export function useSwapQuote({
   amountRaw,
   enabled,
 }: Params): SwapQuoteState {
-  const debouncedAmount = useDebounced(amountRaw, DEBOUNCE_MS);
+  const debouncedAmount = useDebounce(amountRaw, DEBOUNCE_MS);
   const active = enabled && debouncedAmount !== "0" && debouncedAmount !== "";
 
   const query = useQuery({
@@ -109,15 +110,4 @@ function useTicker(active: boolean): number {
   }, [active]);
 
   return now;
-}
-
-function useDebounced<T>(value: T, delayMs: number): T {
-  const [settled, setSettled] = useState(value);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delayMs);
-    return () => clearTimeout(timer);
-  }, [value, delayMs]);
-
-  return settled;
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useNavigation, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -81,16 +81,15 @@ export default function VerifyIdentityScreen() {
   // Reopening the page while a code is out goes straight to it, once. After
   // that the Consumer moves between steps themselves, including back to the
   // intro, which must not bounce them forward again.
-  const resumeChecked = useRef(false);
-  useEffect(() => {
-    // Decide on a fresh read: a cached status from before a code was sent
-    // would use up this once-only check and strand them on the intro.
-    if (resumeChecked.current || !status.data || status.isFetching) return;
-    resumeChecked.current = true;
+  const [resumeChecked, setResumeChecked] = useState(false);
+  // Decide on a fresh read: a cached status from before a code was sent
+  // would use up this once-only check and strand them on the intro.
+  if (!resumeChecked && status.data && !status.isFetching) {
+    setResumeChecked(true);
     if (status.data.status === "code_sent" && step === "intro" && !result) {
       setStep("code");
     }
-  }, [status.data, status.isFetching, step, result]);
+  }
 
   const settle = (next: Verification) => {
     analytics.track("identity_verification_completed", {

@@ -2,7 +2,6 @@ import React, {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -84,6 +83,7 @@ function applyMode(mode: AppMode) {
 }
 
 let stored: Promise<Appearance> | undefined;
+let loaded: Appearance | undefined;
 
 /**
  * Reads the saved appearance once and puts the app in its mode. The root
@@ -96,6 +96,7 @@ export function loadAppearance(): Promise<Appearance> {
     .catch(() => DEFAULT_APPEARANCE)
     .then((appearance) => {
       applyMode(appearance.mode);
+      loaded = appearance;
       return appearance;
     });
   return stored;
@@ -114,11 +115,11 @@ export function AppearanceProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [appearance, setAppearance] = useState<Appearance>(DEFAULT_APPEARANCE);
-
-  useEffect(() => {
-    loadAppearance().then(setAppearance);
-  }, []);
+  // The root layout holds the first screen until loadAppearance has resolved,
+  // so the saved appearance is already known when this mounts.
+  const [appearance, setAppearance] = useState<Appearance>(
+    () => loaded ?? DEFAULT_APPEARANCE
+  );
 
   const save = useCallback((next: Appearance) => {
     setAppearance(next);
