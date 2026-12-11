@@ -6,6 +6,7 @@ import {
   Keyboard,
   Pressable,
   BackHandler,
+  Switch,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -23,12 +24,18 @@ import { useBalances } from "@/hooks/useBalances";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useEarnPosition } from "@/hooks/useEarn";
 import { useBankSendRoute } from "@/hooks/useFiat";
+import { accountKey, useBeneficiaries } from "@/hooks/useBeneficiaries";
 import HapticPressable from "../../atoms/HapticPressable";
 import { cn } from "@/utils/cn";
 import { usePalette } from "@/hooks/usePalette";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { displayMoney, usdcAsDollars } from "@/utils/display-money";
+import {
+  koboPerDollar,
+  koboToUsdcMinor,
+  usdcMinorToKobo,
+} from "@/utils/naira-rate";
 import { apiClient } from "@/utils/apiClient";
 import {
   fiatAmountMinor,
@@ -250,6 +257,14 @@ function BankAmountStep({
     staleTime: 60_000,
     placeholderData: (previous) => previous,
   });
+  // The rate has to be on screen before anything is typed, and the smallest
+  // payout is larger than that, so it comes off a fixed reference amount.
+  const reference = useQuery({
+    queryKey: ["fiat", "quote", routeId, "credit", RATE_REFERENCE_KOBO],
+    queryFn: () => apiClient.fiatQuote(routeId!, RATE_REFERENCE_KOBO, "credit"),
+    enabled: routeId !== null,
+    staleTime: 60_000,
+  });
 
   const left = limits.data ? nairaAllowanceKnown(limits.data, "send") : null;
   const tooSmall = kobo > 0n && kobo < MIN_PAYOUT_KOBO;
@@ -259,11 +274,17 @@ function BankAmountStep({
   const overLimit = limitState === "verify";
   const reached = limitState === "reached";
   const usdcMinor = BigInt(Math.floor(usdc * 1_000_000));
+  // The placeholder is the last amount's quote, which does not price this one.
   const priced =
-    quote.data && debounced === minor && !tooSmall ? quote.data : null;
+    quote.data && !quote.isPlaceholderData && debounced === minor && !tooSmall
+      ? quote.data
+      : null;
   const short = priced ? BigInt(priced.debit.amountMinor) > usdcMinor : false;
   const ready =
     routeId !== null && kobo >= MIN_PAYOUT_KOBO && !short && !reached;
+  const latest = priced ?? reference.data;
+  const rate = latest ? koboPerDollar(latest) : null;
+  const cashKobo = rate ? usdcMinorToKobo(usdcMinor, rate) : null;
   const naira = displayMoney("NGN", (minor ?? "0").toString());
   const cashLabel = usdcAsDollars(usdcMinor, "down");
   // Home's headline also counts investments and Earn; only cash can be paid
@@ -372,14 +393,27 @@ function BankAmountStep({
                       : `Over the ${displayMoney("NGN", limits.data.verifiedLimitMinor)} anyone can send in 24 hours, even after verifying.`,
                   tone: "error",
                 }
-              : kobo >= MIN_PAYOUT_KOBO
+              : rate
                 ? {
-                    text: priced
-                      ? `About ${usdcAsDollars(priced.debit.amountMinor, "nearest")} plus a small fee`
-                      : "Checking the rate…",
+                    text: `≈ ${usdcAsDollars(
+                      priced
+                        ? priced.debit.amountMinor
+                        : koboToUsdcMinor(kobo, rate),
+                      "nearest"
+                    )}`,
                     tone: "muted",
                   }
-                : { text: "", tone: "muted" };
+                : {
+                    text: reference.isFetching ? "Checking the rate…" : "",
+                    tone: "muted",
+                  };
+
+  const available =
+    cashKobo === null
+      ? cashLabel
+      : `≈ ${displayMoney("NGN", cashKobo.toString())}`;
+  // Only one fits the bar, so it shows whichever stops a send first.
+  const capped = left !== null && cashKobo !== null && left < cashKobo;
 
   return (
     <Pressable accessible={false} onPress={Keyboard.dismiss} className="flex-1">
@@ -457,19 +491,23 @@ function BankAmountStep({
       </View>
 
       <View className="mx-5 mb-1 flex-row items-center justify-between rounded-full bg-foreground/[0.04] py-2 pl-2 pr-4">
-        <View className="flex-row items-center gap-1.5 rounded-full bg-white py-1 pl-1.5 pr-3 dark:bg-foreground/10">
-          <Typography className="text-[15px]">🇳🇬</Typography>
-          <Typography weight="600" className="text-[14px] text-ink">
-            NGN
-          </Typography>
-        </View>
+        {rate ? (
+          <View className="rounded-full bg-white px-3 py-1 dark:bg-foreground/10">
+            <Typography
+              weight="600"
+              className="text-[14px] tabular-nums text-ink"
+            >
+              {`$1 = ${displayMoney("NGN", rate.toString())}`}
+            </Typography>
+          </View>
+        ) : null}
         <Typography
           weight="500"
-          className="text-[13px] tabular-nums text-foreground/55"
+          className="ml-auto py-1 text-[13px] tabular-nums text-foreground/55"
         >
-          {left !== null
-            ? `${displayMoney("NGN", left.toString())} left today · ${cashLabel}`
-            : `${cashLabel} available`}
+          {capped
+            ? `${displayMoney("NGN", left.toString())} left today`
+            : `${available} available`}
         </Typography>
       </View>
 
@@ -494,6 +532,7 @@ function BankAmountStep({
 const NOTE_MAX = 60;
 
 const MIN_PAYOUT_KOBO = 100_000n;
+const RATE_REFERENCE_KOBO = "1000000";
 
 /**
  * Montserrat Black naira amounts in fixed steps by length. iOS auto-fit text
@@ -545,6 +584,12 @@ function BankReview({
   const palette = usePalette();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const { beneficiaries, setSaved } = useBeneficiaries();
+  const wasSaved = Boolean(
+    beneficiaries?.some((b) => accountKey(b) === accountKey(recipient))
+  );
+  const [keepChoice, setKeepChoice] = useState<boolean | null>(null);
+  const keep = keepChoice ?? wasSaved;
   const deposit = order.instructions.depositAmount!;
   const depositMinor = BigInt(deposit.amountMinor);
   const quotedMinor = BigInt(order.quote.debit.amountMinor);
@@ -575,6 +620,15 @@ function BankReview({
       };
     }
     if (start.status === "sending") {
+      if (keep !== wasSaved)
+        setSaved(
+          {
+            bankCode: recipient.bankCode,
+            accountNumber: recipient.accountNumber,
+            accountName: recipient.accountName,
+          },
+          keep
+        ).catch((error) => console.warn("beneficiary.update_failed", error));
       onSending();
       return;
     }
@@ -643,6 +697,23 @@ function BankReview({
             value={`$1 = ${displayMoney("NGN", rateKobo.toString())}`}
           />
           <ReviewRow label="Arrives" value="Usually within minutes" />
+          <View className="flex-row items-center justify-between gap-4">
+            <Typography weight="500" className="text-[15px] text-foreground/55">
+              Save beneficiary
+            </Typography>
+            <Switch
+              // The system switch has one size, so it is scaled to the row.
+              className="-my-1 -mr-2 scale-75"
+              accessibilityLabel="Save beneficiary"
+              value={keep}
+              disabled={busy || beneficiaries === undefined}
+              onValueChange={setKeepChoice}
+              trackColor={{ true: palette.ink, false: palette.fg(0.15) }}
+              // The knob has to stand off an ink track in either theme.
+              thumbColor={palette.dark && keep ? "#000000" : "#FFFFFF"}
+              ios_backgroundColor={palette.fg(0.15)}
+            />
+          </View>
         </View>
       </View>
 

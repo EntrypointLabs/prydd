@@ -854,6 +854,13 @@ export const RevokeSessionResponseSchema = z.object({
 });
 export type RevokeSessionResponse = z.infer<typeof RevokeSessionResponseSchema>;
 
+const BeneficiarySchema = z.object({
+  bankCode: z.string(),
+  accountNumber: z.string(),
+  accountName: z.string(),
+});
+export type Beneficiary = z.infer<typeof BeneficiarySchema>;
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -1206,6 +1213,29 @@ class BackendClient {
       throw err;
     }
     return z.object({ accountName: z.string().nullable() }).parse(raw);
+  }
+  async beneficiaries(): Promise<Beneficiary[]> {
+    if (SEED_DEMO) return demoFiat.beneficiaries();
+    return z
+      .object({ beneficiaries: z.array(BeneficiarySchema) })
+      .parse(await this.request<unknown>("/fiat/beneficiaries", { auth: true }))
+      .beneficiaries;
+  }
+  async saveBeneficiary(account: Beneficiary) {
+    if (SEED_DEMO) return demoFiat.saveBeneficiary(account);
+    await this.request<unknown>("/fiat/beneficiaries", {
+      auth: true,
+      method: "POST",
+      body: JSON.stringify(account),
+    });
+  }
+  async removeBeneficiary({ bankCode, accountNumber }: Beneficiary) {
+    if (SEED_DEMO) return demoFiat.removeBeneficiary(bankCode, accountNumber);
+    await this.request<unknown>("/fiat/beneficiaries/remove", {
+      auth: true,
+      method: "POST",
+      body: JSON.stringify({ bankCode, accountNumber }),
+    });
   }
   async verification() {
     if (SEED_DEMO) return demoFiat.verification();

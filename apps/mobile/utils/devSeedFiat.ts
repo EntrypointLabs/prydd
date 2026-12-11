@@ -40,6 +40,14 @@ const KNOWN_RECIPIENTS: Record<string, string> = {
   "0246813579": "Chiamaka Eze",
 };
 
+const savedAccounts = [
+  {
+    bankCode: "058",
+    accountNumber: "0246813579",
+    accountName: "Chiamaka Eze",
+  },
+];
+
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const latency = () => new Promise((r) => setTimeout(r, 700));
 const uuid = () =>
@@ -521,6 +529,21 @@ export const demoFiat = {
   async bankSendRoute() {
     await latency();
     return "paj:usdc-ngn";
+  },
+
+  async beneficiaries() {
+    await latency();
+    return [...savedAccounts];
+  },
+  async saveBeneficiary(account: (typeof savedAccounts)[number]) {
+    await demoFiat.removeBeneficiary(account.bankCode, account.accountNumber);
+    savedAccounts.unshift(account);
+  },
+  async removeBeneficiary(bankCode: string, accountNumber: string) {
+    const at = savedAccounts.findIndex(
+      (a) => a.bankCode === bankCode && a.accountNumber === accountNumber
+    );
+    if (at >= 0) savedAccounts.splice(at, 1);
   },
 
   async payoutBanks() {
