@@ -95,10 +95,14 @@ export function EarnGuide({
   const [index, setIndex] = useState(0);
   const last = index === PAGES.length - 1;
 
+  const [backLeaving, setBackLeaving] = useState(false);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
-    if (visible) setIndex(0);
+    if (visible) {
+      setIndex(0);
+      setBackLeaving(false);
+    }
   }
 
   // The page a button press is sliding to. Until it lands, the scroll still
@@ -132,7 +136,6 @@ export function EarnGuide({
   // to uncover it or cover it again. iOS glass draws a grey box when anything
   // above it clips or fades it, so nothing animates the button itself.
   const showBack = index > 0;
-  const [backLeaving, setBackLeaving] = useState(false);
   const continueStyle = useAnimatedStyle(
     () => ({
       marginLeft: withTiming(
