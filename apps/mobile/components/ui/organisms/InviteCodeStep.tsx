@@ -12,6 +12,7 @@ import Animated, {
   ZoomIn,
 } from "react-native-reanimated";
 import * as Clipboard from "expo-clipboard";
+import { useQuery } from "@tanstack/react-query";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -19,11 +20,7 @@ import { Illustration } from "@/components/ui/feature/Illustration";
 import { AUTH_CTA, AUTH_CTA_LABEL } from "@/constants/Colors";
 import { apiClient, apiErrorMessage } from "@/utils/apiClient";
 import { cn } from "@/utils/cn";
-import {
-  clearPendingReferral,
-  markReferralAskShown,
-  pendingReferral,
-} from "@/utils/referrals";
+import { clearPendingReferral, pendingReferral } from "@/utils/referrals";
 import { withSystemPrompt } from "@/utils/systemPrompt";
 
 const CODE_CHARS = /[^A-Z0-9]/g;
@@ -35,18 +32,17 @@ const ART_SIZE = 216;
  * where it reads as a glitch. A code that arrived by link is already filled in.
  */
 export function InviteCodeStep({ onDone }: { onDone: () => void }) {
-  const [code, setCode] = useState("");
+  const [typed, setCode] = useState<string | null>(null);
+  const pending = useQuery({
+    queryKey: ["referrals", "pending"],
+    queryFn: pendingReferral,
+    gcTime: 0,
+  });
+  const code = typed ?? pending.data ?? "";
   const [error, setError] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
   const reduceMotion = useReducedMotion();
   const float = useSharedValue(0);
-
-  useEffect(() => {
-    void markReferralAskShown();
-    void pendingReferral().then((pending) => {
-      if (pending) setCode((current) => current || pending);
-    });
-  }, []);
 
   useEffect(() => {
     if (reduceMotion) return;

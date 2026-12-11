@@ -53,8 +53,12 @@ async function withOffering(decide: () => Promise<boolean>, go: () => void) {
   }
 }
 
-const askOnce = async () =>
-  !(await referralAskShown()) && (await canTakeInviteCode());
+/** Asking counts as asked, whatever the answer, so it is never offered twice. */
+async function askOnce(): Promise<boolean> {
+  if ((await referralAskShown()) || !(await canTakeInviteCode())) return false;
+  await markReferralAskShown();
+  return true;
+}
 
 /**
  * Leaves sign-up for its last step, the invite question, or for Home when
