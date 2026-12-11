@@ -10,14 +10,12 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withDelay,
   withRepeat,
-  withSpring,
   withTiming,
-  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -35,7 +33,6 @@ import { Slider } from "@expo/ui/community/slider";
 import { ProjectionChart } from "@/components/earn/EarnFlow";
 import { RollingText } from "@/components/ui/motion";
 import { formatEarnMoney, projectedValue } from "@/utils/earnProjection";
-import { POP } from "@/components/ui/motion/tokens";
 import { EARN_PRODUCTS } from "@/hooks/useEarn";
 import { usePalette } from "@/hooks/usePalette";
 import { formatMoney } from "@/utils/balances";
@@ -98,23 +95,59 @@ export function EarnGuide({
   const [index, setIndex] = useState(0);
   const last = index === PAGES.length - 1;
 
+  const [backLeaving, setBackLeaving] = useState(false);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
-    if (visible) setIndex(0);
+    if (visible) {
+      setIndex(0);
+      setBackLeaving(false);
+    }
   }
+
+  // The page a button press is sliding to. Until it lands, the scroll still
+  // reports the pages it passes, which would flick the index (and the Back
+  // button) back and forth.
+  const heading = useRef<number | null>(null);
+
+  const changeIndex = (next: number) => {
+    if (index > 0 && next === 0) setBackLeaving(true);
+    setIndex(next);
+  };
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next = Math.round(event.nativeEvent.contentOffset.x / width);
-    if (next !== index && next >= 0 && next < PAGES.length) setIndex(next);
+    if (heading.current !== null) {
+      if (next !== heading.current) return;
+      heading.current = null;
+    }
+    if (next !== index && next >= 0 && next < PAGES.length) changeIndex(next);
   };
 
   const goTo = (page: number) => {
+    heading.current = page;
     pager.current?.scrollTo({ x: page * width, animated: true });
     // Android reports no scroll events for a programmatic scroll until it
     // settles; the bar should move with the press.
-    if (Platform.OS === "android") setIndex(page);
+    if (Platform.OS === "android") changeIndex(page);
   };
+
+  // Back sits still under Continue, and Continue's left edge slides across
+  // to uncover it or cover it again. iOS glass draws a grey box when anything
+  // above it clips or fades it, so nothing animates the button itself.
+  const showBack = index > 0;
+  const continueStyle = useAnimatedStyle(
+    () => ({
+      marginLeft: withTiming(
+        showBack ? BACK_SLOT : 0,
+        { duration: 220 },
+        (finished) => {
+          if (finished && !showBack) runOnJS(setBackLeaving)(false);
+        }
+      ),
+    }),
+    [showBack]
+  );
 
   const leaveLabel = last && canDeposit ? "Not now" : "Close";
 
@@ -156,6 +189,9 @@ export function EarnGuide({
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           onScroll={onScroll}
+          onScrollBeginDrag={() => {
+            heading.current = null;
+          }}
           className="flex-1"
         >
           {PAGES.map((page, i) => (
@@ -195,33 +231,44 @@ export function EarnGuide({
           // MEASURED-LAYOUT (safe-area inset)
           style={{ paddingBottom: insets.bottom + 8 }}
         >
-          <View className="flex-row gap-2">
-            {index > 0 ? (
-              <GlassButton
-                radius={999}
-                accessibilityRole="button"
-                accessibilityLabel="Previous page"
-                onPress={() => goTo(index - 1)}
-                className="h-14 w-14 items-center justify-center rounded-full"
-                fallbackClassName="bg-foreground/5"
+          <View className="h-14">
+            {showBack || backLeaving ? (
+              <View
+                className="absolute left-0 top-0"
+                pointerEvents={showBack ? "auto" : "none"}
+                accessibilityElementsHidden={!showBack}
+                importantForAccessibility={
+                  showBack ? "auto" : "no-hide-descendants"
+                }
               >
-                <Ionicons
-                  name="chevron-back"
-                  size={22}
-                  color={palette.foreground}
-                />
-              </GlassButton>
+                <GlassButton
+                  radius={999}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous page"
+                  onPress={() => goTo(index - 1)}
+                  className="h-14 w-14 items-center justify-center rounded-full"
+                  fallbackClassName="bg-foreground/5"
+                >
+                  <Ionicons
+                    name="chevron-back"
+                    size={22}
+                    color={palette.foreground}
+                  />
+                </GlassButton>
+              </View>
             ) : null}
-            <PillButton
-              className="flex-1"
-              title={
-                last ? (canDeposit ? "Start earning" : "Got it") : "Continue"
-              }
-              onPress={() => {
-                if (last) return onClose(canDeposit);
-                goTo(index + 1);
-              }}
-            />
+            {/* REANIMATED-EXCEPTION */}
+            <Animated.View style={continueStyle}>
+              <PillButton
+                title={
+                  last ? (canDeposit ? "Start earning" : "Got it") : "Continue"
+                }
+                onPress={() => {
+                  if (last) return onClose(canDeposit);
+                  goTo(index + 1);
+                }}
+              />
+            </Animated.View>
           </View>
           {last && !canDeposit ? (
             <View className="h-11" />
@@ -290,24 +337,11 @@ function PageVisual({
   }
 }
 
-/** Arrives when `active` turns true and resets when it turns false. */
-function useArrival(active: boolean, delay = 0): SharedValue<number> {
-  const reduceMotion = useReducedMotion();
-  const progress = useSharedValue(0);
-  useEffect(() => {
-    progress.value = active
-      ? withDelay(
-          delay,
-          reduceMotion
-            ? withTiming(1, { duration: 200 })
-            : withSpring(1, POP.spring)
-        )
-      : withTiming(0, { duration: 160 });
-  }, [active, delay, progress, reduceMotion]);
-  return progress;
-}
-
-/** An illustration that springs in with its page, then idles on a slow float. */
+/**
+ * An illustration that idles on a slow float while its page is showing. It
+ * stays drawn on every page so it slides in with the swipe rather than
+ * appearing after it.
+ */
 function ArtStage({
   name,
   active,
@@ -319,8 +353,6 @@ function ArtStage({
 }) {
   const { width, height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
-  const arrival = useArrival(active);
-  const caption = useArrival(active, 140);
   const float = useSharedValue(0);
   const size = Math.min(width * 0.62, height * 0.3);
 
@@ -332,15 +364,7 @@ function ArtStage({
   }, [active, float, reduceMotion]);
 
   const artStyle = useAnimatedStyle(() => ({
-    opacity: arrival.value,
-    transform: [
-      { scale: 0.82 + 0.18 * arrival.value },
-      { translateY: (float.value - 0.5) * 10 },
-    ],
-  }));
-  const captionStyle = useAnimatedStyle(() => ({
-    opacity: caption.value,
-    transform: [{ translateY: (1 - caption.value) * 10 }],
+    transform: [{ translateY: (float.value - 0.5) * 10 }],
   }));
 
   return (
@@ -349,10 +373,7 @@ function ArtStage({
       <Animated.View style={artStyle}>
         <Illustration name={name} size={size} />
       </Animated.View>
-      {children ? (
-        // REANIMATED-EXCEPTION
-        <Animated.View style={captionStyle}>{children}</Animated.View>
-      ) : null}
+      {children}
     </View>
   );
 }
@@ -382,6 +403,9 @@ const DEMO_SCRIPT: DemoMove[] = [
   { control: "years", from: 25, to: 10, start: 6600, end: 7700 },
   { control: "amount", from: 3500, to: 0, start: 8500, end: 9500 },
 ];
+/** Back's w-14 (49pt at this app's 14px rem) plus the 7pt gap before Continue. */
+const BACK_SLOT = 56;
+
 const DEMO_LOOP_MS = 10000;
 const DEMO_REST = { amount: 1000, years: 10, touching: null } as const;
 
@@ -423,19 +447,26 @@ function DepositDemo({ active, apy }: { active: boolean; apy: number }) {
   const reduceMotion = useReducedMotion();
   const live = apy > 0;
   const rate = (live ? apy : EXAMPLE_APY) / 100;
-  const [frame, setFrame] = useState<DemoFrame>(DEMO_REST);
+  const [frame, setFrame] = useState<DemoFrame>(() =>
+    reduceMotion ? DEMO_REST : demoFrame(0)
+  );
+  // Paused, not reset, when the page is swiped away, so it never jumps while
+  // it is still sliding in or out of view.
+  const played = useRef(0);
   const [slider, setSlider] = useState(0);
   const [chart, setChart] = useState({ width: 0, height: 0, top: 0 });
 
   useEffect(() => {
-    if (!active || reduceMotion) {
+    if (reduceMotion) {
       setFrame(DEMO_REST);
       return;
     }
+    if (!active) return;
     let handle = 0;
-    const started = Date.now();
+    const started = Date.now() - played.current;
     const tick = () => {
-      const next = demoFrame((Date.now() - started) % DEMO_LOOP_MS);
+      played.current = (Date.now() - started) % DEMO_LOOP_MS;
+      const next = demoFrame(played.current);
       setFrame((current) =>
         current.amount === next.amount &&
         current.years === next.years &&
@@ -587,13 +618,15 @@ function WithdrawDemo({ active }: { active: boolean }) {
   const palette = usePalette();
   const [out, setOut] = useState(false);
 
-  // Plays once for a reader who does not tap, a beat after the page lands.
+  // Plays once for a reader who does not tap, a beat after the page lands,
+  // and stays played rather than resetting while the page slides away.
+  const played = useRef(false);
   useEffect(() => {
-    if (!active) {
-      setOut(false);
-      return;
-    }
-    const timer = setTimeout(() => setOut(true), 1100);
+    if (!active || played.current) return;
+    const timer = setTimeout(() => {
+      played.current = true;
+      setOut(true);
+    }, 1100);
     return () => clearTimeout(timer);
   }, [active]);
 
