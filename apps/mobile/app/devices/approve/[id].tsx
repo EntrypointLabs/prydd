@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ActivityIndicator, Platform, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -13,6 +13,7 @@ import {
   useDeclineLink,
   useLinkRequests,
 } from "@/hooks/usePhones";
+import { useNow } from "@/hooks/useNow";
 import { usePalette } from "@/hooks/usePalette";
 import { useToast } from "@/contexts/ToastContext";
 import { trackFlow } from "@/utils/analytics";
@@ -188,11 +189,7 @@ function RequestCard({
   createdAt: string;
   expiresAt: string;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
 
   const left = Math.max(0, Date.parse(expiresAt) - now);
   const minutes = Math.floor(left / 60_000);

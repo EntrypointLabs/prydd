@@ -1,5 +1,5 @@
 import { GlassButton } from "@/components/ui/atoms/Glass";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -23,6 +23,7 @@ import type {
 import type { AwaitingPayment } from "@/utils/apiClient";
 import { formatMoney } from "@/utils/money";
 import { cn } from "@/utils/cn";
+import { useNow } from "@/hooks/useNow";
 import { usePalette } from "@/hooks/usePalette";
 import { Pop, Rise } from "@/components/ui/motion";
 
@@ -38,11 +39,7 @@ const STEP_LABEL: Record<ApprovalStep, string> = {
 };
 
 function useCountdown(expiresAt: string) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useNow();
   const left = Math.max(0, Date.parse(expiresAt) - now);
   const minutes = Math.floor(left / 60_000);
   const seconds = Math.floor((left % 60_000) / 1000);
