@@ -27,11 +27,13 @@ export interface SignatureStatus {
  * A transfer into an existing token account does not name the account's owner,
  * so the owner's own history never shows it: the token accounts have to be
  * read too. And because a later delivery moves the slot bookmark past one that
- * was lost, anything since `since` is looked at again unless `recorded` has it.
+ * was lost, anything since `since` is looked at again. What only a token
+ * account shows is kept only for the legs `hasLeg` does not already know, so
+ * a transaction left half written is finished rather than skipped.
  */
 export interface ReplayRecent {
   since: Date;
-  recorded(signatures: string[]): Promise<ReadonlySet<string>>;
+  hasLeg(event: ConfirmedTransferEvent): Promise<boolean>;
 }
 
 /**

@@ -6,7 +6,7 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
@@ -19,6 +19,7 @@ import {
 } from '../db/schema';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import type {
+  ConfirmedTransferEvent,
   SignatureStatus,
   SolanaRpc,
 } from '../solana/solana-rpc.interface';
@@ -334,8 +335,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
       sinceSlot,
       {
         since: new Date(Date.now() - LOST_DELIVERY_LOOKBACK_MS),
-        recorded: (signatures) =>
-          this.recordedSignatures(smartAccountId, signatures),
+        hasLeg: (leg) => this.hasLeg(smartAccountId, leg),
       },
     )) {
       await this.tailer.upsertConfirmedTransfer(
@@ -348,20 +348,25 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     return count;
   }
 
-  private async recordedSignatures(
+  private async hasLeg(
     smartAccountId: string,
-    signatures: string[],
-  ): Promise<ReadonlySet<string>> {
-    const rows = await this.db.client
-      .select({ signature: transfers.signature })
+    leg: ConfirmedTransferEvent,
+  ): Promise<boolean> {
+    const [row] = await this.db.client
+      .select({ id: transfers.id })
       .from(transfers)
       .where(
         and(
           eq(transfers.smartAccountId, smartAccountId),
-          inArray(transfers.signature, signatures),
+          eq(transfers.signature, leg.signature),
+          eq(transfers.mint, leg.mint),
+          eq(transfers.fromAddress, leg.fromAddress),
+          eq(transfers.toAddress, leg.toAddress),
+          eq(transfers.legIndex, leg.legIndex),
         ),
-      );
-    return new Set(rows.flatMap((r) => (r.signature ? [r.signature] : [])));
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   async tick(): Promise<void> {

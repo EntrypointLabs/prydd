@@ -195,7 +195,7 @@ export async function* streamConfirmedTransfersViaConnection(
   sinceSlot: bigint,
   recent?: ReplayRecent,
 ): AsyncGenerator<ConfirmedTransferEvent, void, void> {
-  for (const signature of await signaturesToReplay(
+  for (const { signature, fillGapsOnly } of await signaturesToReplay(
     conn,
     new PublicKey(owner),
     sinceSlot,
@@ -214,6 +214,7 @@ export async function* streamConfirmedTransfersViaConnection(
     }
     if (!tx || tx.meta?.err) continue;
     for (const evt of extractTokenTransfers(tx, owner)) {
+      if (fillGapsOnly && recent && (await recent.hasLeg(evt))) continue;
       yield evt;
     }
   }
@@ -228,7 +229,7 @@ async function signaturesToReplay(
   owner: PublicKey,
   sinceSlot: bigint,
   recent?: ReplayRecent,
-): Promise<string[]> {
+): Promise<{ signature: string; fillGapsOnly: boolean }[]> {
   const wanted = (entry: ConfirmedSignatureInfo) =>
     BigInt(entry.slot) >= sinceSlot ||
     (recent !== undefined &&
@@ -236,36 +237,42 @@ async function signaturesToReplay(
       entry.blockTime * 1000 >= recent.since.getTime());
 
   const replay = new Map<string, number>();
-  const unlessRecorded = new Map<string, number>();
+  const tokenAccountOnly = new Map<string, number>();
   // The lower bound is inclusive of the bookmark slot itself: a second
   // confirmed transfer landing in the same slot as an already-indexed
   // one (whose webhook was lost) must still be re-examined on replay.
   // Re-emitting already-indexed same-slot signatures is harmless — the
   // UPSERT's ON CONFLICT collapses the duplicate.
   for (const entry of await signaturesFor(conn, owner, wanted)) {
-    const into = BigInt(entry.slot) >= sinceSlot ? replay : unlessRecorded;
+    const into = BigInt(entry.slot) >= sinceSlot ? replay : tokenAccountOnly;
     into.set(entry.signature, entry.slot);
   }
 
   if (recent) {
     // A webhook states amounts in whole tokens, so reading a delivery it
     // already recorded could land a second row a rounding apart. Whatever
-    // only a token account shows is read only if nothing recorded it.
+    // only a token account shows is read, but only its missing legs are kept.
     for (const account of await tokenAccountsOf(conn, owner)) {
       for (const entry of await signaturesFor(conn, account, wanted)) {
         if (entry.err || replay.has(entry.signature)) continue;
-        unlessRecorded.set(entry.signature, entry.slot);
-      }
-    }
-    if (unlessRecorded.size > 0) {
-      const recorded = await recent.recorded([...unlessRecorded.keys()]);
-      for (const [signature, slot] of unlessRecorded) {
-        if (!recorded.has(signature)) replay.set(signature, slot);
+        tokenAccountOnly.set(entry.signature, entry.slot);
       }
     }
   }
 
-  return [...replay].sort(([, a], [, b]) => a - b).map(([sig]) => sig);
+  const all = [
+    ...[...replay].map(([signature, slot]) => ({
+      signature,
+      slot,
+      fillGapsOnly: false,
+    })),
+    ...[...tokenAccountOnly]
+      .filter(([signature]) => !replay.has(signature))
+      .map(([signature, slot]) => ({ signature, slot, fillGapsOnly: true })),
+  ];
+  return all
+    .sort((a, b) => a.slot - b.slot)
+    .map(({ signature, fillGapsOnly }) => ({ signature, fillGapsOnly }));
 }
 
 /**
