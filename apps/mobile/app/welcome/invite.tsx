@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { KeyboardAvoidingView, View } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -7,7 +7,6 @@ import { WithScreenTheme } from "@/components/WithScreenTheme";
 import { AuthAtmosphere } from "@/components/ui/molecules/AuthAtmosphere";
 import { InviteCodeStep } from "@/components/ui/organisms/InviteCodeStep";
 import { AUTH_BRAND_BLUE, AUTH_CANVAS } from "@/constants/Colors";
-import { setInviteCodeOpen } from "@/utils/referrals";
 
 /**
  * The last step of sign-up, opened the moment Account setup succeeds and
@@ -16,12 +15,6 @@ import { setInviteCodeOpen } from "@/utils/referrals";
 function WelcomeInviteScreen() {
   const insets = useSafeAreaInsets();
   const done = () => router.dismissTo("/(tabs)");
-
-  // Keeps a saved invite link from opening its own code page on top of this.
-  useEffect(() => {
-    setInviteCodeOpen(true);
-    return () => setInviteCodeOpen(false);
-  }, []);
 
   return (
     <View className="flex-1" style={{ backgroundColor: AUTH_CANVAS }}>

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { usePathname } from "expo-router";
 
 import { useAccountSetupStatus } from "@/hooks/useAccountSetupStatus";
 import { useAuth } from "@/contexts/AuthContext";
@@ -11,7 +12,10 @@ const SETTLE_MS = 1200;
 export function usePendingInvite(): void {
   const { isAuthenticated } = useAuth();
   const { data: status } = useAccountSetupStatus();
-  const ready = isAuthenticated === true && status?.finished === true;
+  // Only while Home is the screen on top, so it never lands over the invite
+  // step or any other page.
+  const atHome = usePathname() === "/";
+  const ready = atHome && isAuthenticated === true && status?.finished === true;
 
   useEffect(() => {
     if (!ready) return;
