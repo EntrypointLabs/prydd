@@ -40,7 +40,9 @@ async function canTakeInviteCode(): Promise<boolean> {
   return false;
 }
 
+/** One invite decision at a time, so two checks never both open a screen. */
 async function withOffering(decide: () => Promise<boolean>, go: () => void) {
+  if (offering) return;
   offering = true;
   try {
     if (await decide()) go();
