@@ -6,6 +6,7 @@ import { HeliusAdapter } from './helius.adapter';
 import { PublicMainnetAdapter } from './public-mainnet.adapter';
 import {
   ConfirmedTransferEvent,
+  ReplayRecent,
   SignatureStatus,
   SolanaRpc,
   TokenBalance,
@@ -130,9 +131,10 @@ export class FailoverSolanaRpc implements SolanaRpc {
   async *streamConfirmedTransfers(
     owner: WalletAddress,
     sinceSlot: bigint,
+    recent?: ReplayRecent,
   ): AsyncIterable<ConfirmedTransferEvent> {
     let iterator = this.primary
-      .streamConfirmedTransfers(owner, sinceSlot)
+      .streamConfirmedTransfers(owner, sinceSlot, recent)
       [Symbol.asyncIterator]();
 
     let first: IteratorResult<ConfirmedTransferEvent>;
@@ -144,7 +146,7 @@ export class FailoverSolanaRpc implements SolanaRpc {
         err,
       );
       iterator = this.fallback
-        .streamConfirmedTransfers(owner, sinceSlot)
+        .streamConfirmedTransfers(owner, sinceSlot, recent)
         [Symbol.asyncIterator]();
       first = await iterator.next();
     }

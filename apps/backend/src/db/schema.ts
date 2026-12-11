@@ -1074,7 +1074,10 @@ export const transfers = pgTable(
     smartAccountIdx: index('transfers_smart_account_idx').on(
       table.smartAccountId,
     ),
-    signatureLegIdx: uniqueIndex('transfers_signature_leg_idx').on(
+    // Scoped to the Account: a transfer between two Consumers is one movement
+    // on chain and a row in each of their Activity feeds.
+    accountLegIdx: uniqueIndex('transfers_account_leg_idx').on(
+      table.smartAccountId,
       table.signature,
       table.mint,
       table.fromAddress,
@@ -2205,6 +2208,31 @@ export const pryddNames = pgTable(
     check(
       'prydd_names_released_at_check',
       sql`(${table.status} = 'released') = (${table.releasedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/** A Nigerian bank account a Consumer chose to keep for sending again. */
+export const bankBeneficiaries = pgTable(
+  'bank_beneficiaries',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    bankCode: text('bank_code').notNull(),
+    accountNumber: text('account_number').notNull(),
+    /** As the bank gave it when saved. It is checked again before a send. */
+    accountName: text('account_name').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('bank_beneficiaries_account_idx').on(
+      table.userId,
+      table.bankCode,
+      table.accountNumber,
     ),
   ],
 );

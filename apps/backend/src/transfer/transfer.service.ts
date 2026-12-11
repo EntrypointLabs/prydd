@@ -682,6 +682,7 @@ export class TransferService {
         // The whole leg, matching the unique index: a signature alone is not a
         // unique movement.
         target: [
+          transfers.smartAccountId,
           transfers.signature,
           transfers.mint,
           transfers.fromAddress,

@@ -6,12 +6,17 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
 import { DbService } from '../db/db.service';
-import { smartAccounts, squadsAccounts, tailerState } from '../db/schema';
+import {
+  smartAccounts,
+  squadsAccounts,
+  tailerState,
+  transfers,
+} from '../db/schema';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import type {
   SignatureStatus,
@@ -55,6 +60,8 @@ const USER_CATCH_UP_INTERVAL_MS = 5 * 60 * 1000;
  * it. The catch-up carries on, and the next fetch shows what it found.
  */
 const USER_CATCH_UP_WAIT_MS = 3_000;
+/** How far back a replay looks for a delivery lost behind the bookmark. */
+const LOST_DELIVERY_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * The safety net for the webhook hot path. Nothing here runs on a timer while
@@ -325,6 +332,11 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     for await (const evt of this.solana.streamConfirmedTransfers(
       walletAddress,
       sinceSlot,
+      {
+        since: new Date(Date.now() - LOST_DELIVERY_LOOKBACK_MS),
+        recorded: (signatures) =>
+          this.recordedSignatures(smartAccountId, signatures),
+      },
     )) {
       await this.tailer.upsertConfirmedTransfer(
         evt,
@@ -334,6 +346,22 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
       count++;
     }
     return count;
+  }
+
+  private async recordedSignatures(
+    smartAccountId: string,
+    signatures: string[],
+  ): Promise<ReadonlySet<string>> {
+    const rows = await this.db.client
+      .select({ signature: transfers.signature })
+      .from(transfers)
+      .where(
+        and(
+          eq(transfers.smartAccountId, smartAccountId),
+          inArray(transfers.signature, signatures),
+        ),
+      );
+    return new Set(rows.flatMap((r) => (r.signature ? [r.signature] : [])));
   }
 
   async tick(): Promise<void> {

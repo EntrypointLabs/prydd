@@ -1,4 +1,5 @@
 import {
+  ConfirmedSignatureInfo,
   Connection,
   ParsedInstruction,
   ParsedTransactionWithMeta,
@@ -7,6 +8,7 @@ import {
 } from '@solana/web3.js';
 import type {
   ConfirmedTransferEvent,
+  ReplayRecent,
   SignatureStatus,
   TokenBalance,
 } from './solana-rpc.interface';
@@ -191,45 +193,14 @@ export async function* streamConfirmedTransfersViaConnection(
   conn: Connection,
   owner: WalletAddress,
   sinceSlot: bigint,
+  recent?: ReplayRecent,
 ): AsyncGenerator<ConfirmedTransferEvent, void, void> {
-  const ownerPk = new PublicKey(owner);
-  const PAGE = 1000;
-  let before: string | undefined = undefined;
-  // We collect newest-first from getSignaturesForAddress, then yield
-  // oldest-first so downstream UPSERTs land in chain order (handy for
-  // tailer_state.last_indexed_slot accumulation).
-  const collected: { signature: string; slot: number }[] = [];
-
-  // Stop walking when we pass below the sinceSlot bookmark; Helius's
-  // `until` param is a signature, not a slot, so we filter manually.
-  // The lower bound is inclusive of the bookmark slot itself: a second
-  // confirmed transfer landing in the same slot as an already-indexed
-  // one (whose webhook was lost) must still be re-examined on replay.
-  // Re-emitting already-indexed same-slot signatures is harmless — the
-  // UPSERT's ON CONFLICT(signature) collapses the duplicate.
-  for (;;) {
-    const page = await conn.getSignaturesForAddress(
-      ownerPk,
-      { before, limit: PAGE },
-      'confirmed',
-    );
-    if (page.length === 0) break;
-    let hitBookmark = false;
-    for (const entry of page) {
-      if (BigInt(entry.slot) < sinceSlot) {
-        hitBookmark = true;
-        continue;
-      }
-      collected.push({ signature: entry.signature, slot: entry.slot });
-    }
-    if (hitBookmark || page.length < PAGE) break;
-    before = page[page.length - 1].signature;
-  }
-
-  // Now process oldest-first.
-  collected.reverse();
-
-  for (const { signature } of collected) {
+  for (const signature of await signaturesToReplay(
+    conn,
+    new PublicKey(owner),
+    sinceSlot,
+    recent,
+  )) {
     let tx: ParsedTransactionWithMeta | null = null;
     try {
       tx = await conn.getParsedTransaction(signature, {
@@ -246,6 +217,92 @@ export async function* streamConfirmedTransfersViaConnection(
       yield evt;
     }
   }
+}
+
+/**
+ * Oldest first, so downstream UPSERTs land in chain order (handy for
+ * tailer_state.last_indexed_slot accumulation).
+ */
+async function signaturesToReplay(
+  conn: Connection,
+  owner: PublicKey,
+  sinceSlot: bigint,
+  recent?: ReplayRecent,
+): Promise<string[]> {
+  const wanted = (entry: ConfirmedSignatureInfo) =>
+    BigInt(entry.slot) >= sinceSlot ||
+    (recent !== undefined &&
+      entry.blockTime != null &&
+      entry.blockTime * 1000 >= recent.since.getTime());
+
+  const replay = new Map<string, number>();
+  const unlessRecorded = new Map<string, number>();
+  // The lower bound is inclusive of the bookmark slot itself: a second
+  // confirmed transfer landing in the same slot as an already-indexed
+  // one (whose webhook was lost) must still be re-examined on replay.
+  // Re-emitting already-indexed same-slot signatures is harmless — the
+  // UPSERT's ON CONFLICT collapses the duplicate.
+  for (const entry of await signaturesFor(conn, owner, wanted)) {
+    const into = BigInt(entry.slot) >= sinceSlot ? replay : unlessRecorded;
+    into.set(entry.signature, entry.slot);
+  }
+
+  if (recent) {
+    // A webhook states amounts in whole tokens, so reading a delivery it
+    // already recorded could land a second row a rounding apart. Whatever
+    // only a token account shows is read only if nothing recorded it.
+    for (const account of await tokenAccountsOf(conn, owner)) {
+      for (const entry of await signaturesFor(conn, account, wanted)) {
+        if (entry.err || replay.has(entry.signature)) continue;
+        unlessRecorded.set(entry.signature, entry.slot);
+      }
+    }
+    if (unlessRecorded.size > 0) {
+      const recorded = await recent.recorded([...unlessRecorded.keys()]);
+      for (const [signature, slot] of unlessRecorded) {
+        if (!recorded.has(signature)) replay.set(signature, slot);
+      }
+    }
+  }
+
+  return [...replay].sort(([, a], [, b]) => a - b).map(([sig]) => sig);
+}
+
+/**
+ * Newest-first pages until one reaches past what is wanted. Helius's `until`
+ * param is a signature, not a slot, so we filter manually.
+ */
+async function signaturesFor(
+  conn: Connection,
+  address: PublicKey,
+  wanted: (entry: ConfirmedSignatureInfo) => boolean,
+): Promise<ConfirmedSignatureInfo[]> {
+  const PAGE = 1000;
+  let before: string | undefined = undefined;
+  const collected: ConfirmedSignatureInfo[] = [];
+  for (;;) {
+    const page: ConfirmedSignatureInfo[] = await conn.getSignaturesForAddress(
+      address,
+      { before, limit: PAGE },
+      'confirmed',
+    );
+    const kept = page.filter(wanted);
+    collected.push(...kept);
+    if (kept.length < page.length || page.length < PAGE) return collected;
+    before = page[page.length - 1].signature;
+  }
+}
+
+async function tokenAccountsOf(
+  conn: Connection,
+  owner: PublicKey,
+): Promise<PublicKey[]> {
+  const found = await Promise.all(
+    [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map((programId) =>
+      conn.getParsedTokenAccountsByOwner(owner, { programId }, 'confirmed'),
+    ),
+  );
+  return found.flatMap(({ value }) => value.map(({ pubkey }) => pubkey));
 }
 
 /**

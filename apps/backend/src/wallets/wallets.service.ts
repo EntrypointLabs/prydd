@@ -13,6 +13,7 @@ import type { TokenMetadata } from '../tokens/token-metadata.interface';
 import {
   smartAccounts,
   squadsAccounts,
+  bankBeneficiaries,
   supportRequests,
   users,
 } from '../db/schema';
@@ -269,6 +270,11 @@ export class WalletsService {
         .update(supportRequests)
         .set({ contactEmail: null })
         .where(eq(supportRequests.userId, userId));
+
+      // Other people's names and account numbers, kept only for this Consumer.
+      await this.db.client
+        .delete(bankBeneficiaries)
+        .where(eq(bankBeneficiaries.userId, userId));
     });
 
     return { deleted: true };

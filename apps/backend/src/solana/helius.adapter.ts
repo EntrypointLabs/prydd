@@ -11,6 +11,7 @@ import * as crypto from 'crypto';
 import type { WalletAddress } from '../wallet/wallet-provider.interface';
 import {
   ConfirmedTransferEvent,
+  ReplayRecent,
   SignatureStatus,
   SolanaRpc,
   TokenBalance,
@@ -153,11 +154,13 @@ export class HeliusAdapter implements SolanaRpc, OnModuleInit {
   streamConfirmedTransfers(
     owner: WalletAddress,
     sinceSlot: bigint,
+    recent?: ReplayRecent,
   ): AsyncIterable<ConfirmedTransferEvent> {
     return streamConfirmedTransfersViaConnection(
       this.connection,
       owner,
       sinceSlot,
+      recent,
     );
   }
 

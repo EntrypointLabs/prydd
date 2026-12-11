@@ -24,6 +24,17 @@ export interface SignatureStatus {
 }
 
 /**
+ * A transfer into an existing token account does not name the account's owner,
+ * so the owner's own history never shows it: the token accounts have to be
+ * read too. And because a later delivery moves the slot bookmark past one that
+ * was lost, anything since `since` is looked at again unless `recorded` has it.
+ */
+export interface ReplayRecent {
+  since: Date;
+  recorded(signatures: string[]): Promise<ReadonlySet<string>>;
+}
+
+/**
  * Decoded SPL token transfer surfaced by the tailer, produced from two
  * sources:
  *   - Helius webhook deliveries (hot path, EventParser.parseDecoded).
@@ -121,11 +132,13 @@ export interface SolanaRpc {
   /**
    * Async iterator over confirmed SPL token transfers for an owner
    * since a slot. Boot-time replay + reconciliation safety net for the
-   * webhook hot path.
+   * webhook hot path. `recent` widens it to deposits the owner's address
+   * alone does not show; see ReplayRecent.
    */
   streamConfirmedTransfers(
     owner: WalletAddress,
     sinceSlot: bigint,
+    recent?: ReplayRecent,
   ): AsyncIterable<ConfirmedTransferEvent>;
 
   /**
