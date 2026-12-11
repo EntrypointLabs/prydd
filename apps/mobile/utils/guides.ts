@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 /**
@@ -9,7 +9,13 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 export type GuideId = "earn" | "home-tour";
 
 const key = (id: GuideId) => `guide.seen.${id}`;
-const listeners = new Set<(id: GuideId) => void>();
+const known = new Map<GuideId, boolean>();
+const reading = new Set<GuideId>();
+const listeners = new Set<() => void>();
+
+function changed() {
+  listeners.forEach((listener) => listener());
+}
 
 export async function guideSeen(id: GuideId): Promise<boolean> {
   return (await AsyncStorage.getItem(key(id))) === "1";
@@ -17,7 +23,20 @@ export async function guideSeen(id: GuideId): Promise<boolean> {
 
 export async function markGuideSeen(id: GuideId): Promise<void> {
   await AsyncStorage.setItem(key(id), "1");
-  listeners.forEach((listener) => listener(id));
+  known.set(id, true);
+  changed();
+}
+
+function read(id: GuideId) {
+  if (known.has(id) || reading.has(id)) return;
+  reading.add(id);
+  void guideSeen(id)
+    .then((value) => {
+      if (!known.has(id)) known.set(id, value);
+      changed();
+    })
+    .catch(() => undefined)
+    .finally(() => reading.delete(id));
 }
 
 /**
@@ -25,22 +44,15 @@ export async function markGuideSeen(id: GuideId): Promise<void> {
  * been read, so nothing points at a guide before it is known to be unseen.
  */
 export function useGuideSeen(id: GuideId): boolean | null {
-  const [seen, setSeen] = useState<boolean | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    void guideSeen(id)
-      .then((value) => {
-        if (!cancelled) setSeen(value);
-      })
-      .catch(() => undefined);
-    const listener = (marked: GuideId) => {
-      if (marked === id) setSeen(true);
-    };
-    listeners.add(listener);
-    return () => {
-      cancelled = true;
-      listeners.delete(listener);
-    };
-  }, [id]);
-  return seen;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      listeners.add(listener);
+      read(id);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    [id]
+  );
+  return useSyncExternalStore(subscribe, () => known.get(id) ?? null);
 }

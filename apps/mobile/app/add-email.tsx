@@ -11,6 +11,7 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery } from "@tanstack/react-query";
 import { labelNextPasskey } from "@/utils/passkeyLabel";
 import { finishSignupAt } from "@/utils/offerInvite";
 
@@ -100,23 +101,17 @@ function AddEmailScreen() {
    * that key to approve the change, so without one the offer would lead to
    * a screen that cannot finish; null until asked.
    */
-  const [hasDeviceKey, setHasDeviceKey] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    if (step !== "unlock" || hasDeviceKey !== null) return;
-    let cancelled = false;
-    hardwareKey
-      .getPublicKey()
-      .then((key) => {
-        if (!cancelled) setHasDeviceKey(!!key);
-      })
-      .catch(() => {
-        if (!cancelled) setHasDeviceKey(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [step, hasDeviceKey]);
+  const deviceKey = useQuery({
+    queryKey: ["hardwareKey", "present"],
+    queryFn: () =>
+      hardwareKey
+        .getPublicKey()
+        .then((key) => !!key)
+        .catch(() => false),
+    enabled: step === "unlock",
+    staleTime: Infinity,
+  });
+  const hasDeviceKey = deviceKey.data ?? null;
 
   // Focus after navigation settle — autoFocus alone often misses the push
   // from login's "Continue with email".

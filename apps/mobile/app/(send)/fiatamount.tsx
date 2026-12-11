@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { View, KeyboardAvoidingView, Platform, ScrollView } from "react-native";
 import { ThemedScreen } from "@/components/ui/layout";
 import { usePalette } from "@/hooks/usePalette";
@@ -31,9 +32,18 @@ export default function AmountScreen() {
   const [lastName, setLastName] = useState("");
   const [accountLabel, setAccountLabel] = useState("");
   const [bankName, setBankName] = useState("");
-  const [externalAccounts, setExternalAccounts] = useState<
-    ExternalAccountMapping[]
-  >([]);
+  const { data: externalAccounts = [] } = useQuery({
+    queryKey: ["externalAccounts"],
+    queryFn: async (): Promise<ExternalAccountMapping[]> => {
+      const ext = await getExternalAccountIds();
+      ext?.accounts.forEach((account) => {
+        if (account.label === "[object Object]") {
+          deleteAccount(account.grid_user_id, account.external_account_id);
+        }
+      });
+      return ext?.accounts ?? [];
+    },
+  });
   const { total } = useBalances();
   const balance = total ?? 0;
   const { showToast } = useToast();
@@ -66,20 +76,6 @@ export default function AmountScreen() {
       render: () => renderBankDetails(),
     },
   ];
-
-  async function getExtAccount() {
-    const ext = await getExternalAccountIds();
-    ext?.accounts.forEach((account) => {
-      if (account.label === "[object Object]") {
-        deleteAccount(account.grid_user_id, account.external_account_id);
-      }
-    });
-    setExternalAccounts(ext?.accounts ?? []);
-  }
-
-  useEffect(() => {
-    getExtAccount();
-  }, []);
 
   const handleKeyPress = (key: string) => {
     if (key === "backspace") {
