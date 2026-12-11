@@ -4,6 +4,8 @@ import { offerInviteFromHome } from "@/utils/offerInvite";
 import { AccountSetupModal } from "@/components/ui/organisms/modals/AccountSetupModal";
 import { useAccountSetup } from "@/hooks/useAccountSetup";
 import { useAccountSetupStatus } from "@/hooks/useAccountSetupStatus";
+import { useAccount } from "@/hooks/useAccount";
+import { useDeviceNeedsRestore } from "@/hooks/useDeviceNeedsRestore";
 import { useAuth } from "@/contexts/AuthContext";
 
 /** Where the reminder belongs: the screen a Consumer lands on and returns to. */
@@ -12,24 +14,21 @@ const HOME = "/";
 /**
  * Finishes an Account the Consumer left half-built.
  *
- * Dismissable, but it comes back. Until setup runs there is no Account at all:
- * no vault, no three signers, and no recovery signer, which is the 0 of 3
- * state the design exists to prevent. So a session in that state is unfinished
- * sign-up rather than a usable wallet, and the shell keeps returning them to
- * it rather than letting them browse a dashboard with nothing behind it.
+ * Not dismissable. Until setup runs there is no Account at all: no vault, no
+ * three signers, and no recovery signer, so Home would show a balance that
+ * cannot load and a card with nothing to spend. A failure offers a retry.
  *
- * It stays dismissable on purpose. Setup writes to the chain and can fail for
- * reasons the Consumer cannot fix, and locking somebody out of the app over an
- * RPC hiccup is worse than the state it prevents.
- *
- * Returning on every return to Home, rather than on every screen: a prompt
- * that follows you around is one people learn to dismiss without reading,
- * which is the same outcome by a worse route.
+ * The one exception is a phone that is not one of the Account's signers, such
+ * as a replacement phone signing in to an Account whose setup was cut short.
+ * Setup needs this phone's key and would fail on every retry, so the sheet
+ * steps aside and Home's recovery banner takes over.
  */
 export function AccountSetupReminder() {
   const { data: status } = useAccountSetupStatus();
   const { email } = useAuth();
   const { stage, error, run } = useAccountSetup();
+  const { data: account } = useAccount();
+  const { data: restore } = useDeviceNeedsRestore();
   const pathname = usePathname();
 
   const atHome = pathname === HOME;
@@ -47,6 +46,7 @@ export function AccountSetupReminder() {
   };
 
   if (!atHome || !unfinished) return null;
+  if (account && (restore === undefined || restore.needsRestore)) return null;
 
   return (
     <AccountSetupModal

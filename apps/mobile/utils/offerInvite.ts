@@ -1,7 +1,15 @@
 import { router } from "expo-router";
 
 import { apiClient } from "@/utils/apiClient";
-import { referralAskShown } from "@/utils/referrals";
+import {
+  accountCreatedHere,
+  clearPendingReferral,
+  isInviteCodeOpen,
+  joinedExistingAccount,
+  markReferralAskShown,
+  pendingReferral,
+  referralAskShown,
+} from "@/utils/referrals";
 
 export const INVITE_STEP = "/welcome/invite";
 
@@ -13,18 +21,38 @@ export function isOfferingInvite(): boolean {
 }
 
 /**
- * Whether a new Account should be asked for a friend's invite code: not asked
- * before, and the server still takes one.
+ * Whether this Account can still be credited to a friend: the server takes a
+ * code, and the Account was made on this phone, so adding a phone or
+ * recovering never asks. A no is remembered, along with dropping any code a
+ * link left behind.
  */
-async function shouldOfferInvite(): Promise<boolean> {
+async function canTakeInviteCode(): Promise<boolean> {
+  const [account, createdHere, mine] = await Promise.all([
+    apiClient.getAccount(),
+    accountCreatedHere(),
+    apiClient.getMyReferrals(),
+  ]);
+  if (mine.canClaim && !joinedExistingAccount(account, createdHere)) {
+    return true;
+  }
+  await markReferralAskShown();
+  await clearPendingReferral();
+  return false;
+}
+
+async function withOffering(decide: () => Promise<boolean>, go: () => void) {
+  offering = true;
   try {
-    if (await referralAskShown()) return false;
-    return (await apiClient.getMyReferrals()).canClaim;
+    if (await decide()) go();
   } catch {
     // Still reachable from Invite friends in Settings.
-    return false;
+  } finally {
+    offering = false;
   }
 }
+
+const askOnce = async () =>
+  !(await referralAskShown()) && (await canTakeInviteCode());
 
 /**
  * Leaves sign-up for its last step, the invite question, or for Home when
@@ -32,21 +60,30 @@ async function shouldOfferInvite(): Promise<boolean> {
  * question never lands on top of it.
  */
 export async function finishSignupAt(home: () => void): Promise<void> {
-  offering = true;
-  try {
-    if (await shouldOfferInvite()) router.replace(INVITE_STEP);
-    else home();
-  } finally {
-    offering = false;
-  }
+  let asked = false;
+  await withOffering(askOnce, () => {
+    asked = true;
+    router.replace(INVITE_STEP);
+  });
+  if (!asked) home();
 }
 
 /** The same question for an Account finished later, from Home. */
 export async function offerInviteFromHome(): Promise<void> {
-  offering = true;
-  try {
-    if (await shouldOfferInvite()) router.push(INVITE_STEP);
-  } finally {
-    offering = false;
-  }
+  await withOffering(askOnce, () => router.push(INVITE_STEP));
+}
+
+/**
+ * Picks up a code an invite link saved before the Consumer was signed in,
+ * such as a link opened on a signed-out phone that then logged back in. A
+ * link is an explicit ask, so it is offered even after a skipped question.
+ */
+export async function resumePendingInvite(): Promise<void> {
+  await withOffering(
+    async () =>
+      !isInviteCodeOpen() &&
+      (await pendingReferral()) !== null &&
+      (await canTakeInviteCode()),
+    () => router.push("/invite/code")
+  );
 }
