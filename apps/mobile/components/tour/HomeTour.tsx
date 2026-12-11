@@ -146,9 +146,7 @@ export function HomeTour() {
   }, [requested, pathname, stops, swapEnabled]);
 
   // Leaving Home by any route ends the tour rather than pointing at nothing.
-  useEffect(() => {
-    if (pathname !== HOME) setStops(null);
-  }, [pathname]);
+  if (pathname !== HOME && stops) setStops(null);
 
   return (
     <View

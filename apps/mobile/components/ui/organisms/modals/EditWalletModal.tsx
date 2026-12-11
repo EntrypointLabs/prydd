@@ -46,12 +46,19 @@ export function EditWalletModal({
   const inputRef = useRef<TextInput>(null);
   const palette = usePalette();
 
+  const [openedWith, setOpenedWith] = useState({ visible, initialName });
+  if (
+    openedWith.visible !== visible ||
+    openedWith.initialName !== initialName
+  ) {
+    setOpenedWith({ visible, initialName });
+    if (visible) setName(initialName);
+  }
+
   useEffect(() => {
-    if (visible) {
-      setName(initialName);
-      const t = setTimeout(() => inputRef.current?.focus(), 80);
-      return () => clearTimeout(t);
-    }
+    if (!visible) return;
+    const t = setTimeout(() => inputRef.current?.focus(), 80);
+    return () => clearTimeout(t);
   }, [visible, initialName]);
 
   const trimmed = name.trim();

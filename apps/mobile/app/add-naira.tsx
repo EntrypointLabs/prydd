@@ -21,6 +21,7 @@ import {
   type FiatOrder,
 } from "@/utils/fiat";
 import { cn } from "@/utils/cn";
+import { useDebounce } from "@/hooks/useDebounce";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 
 const PRESETS = [5_000, 10_000, 20_000, 50_000];
@@ -72,12 +73,11 @@ export default function AddNairaScreen() {
   });
   const [stage, setStage] = useState<Stage | null>(null);
 
-  useEffect(() => {
-    // A cached list can still show a deposit as in flight after it finished,
-    // which would reopen its tracker instead of a fresh form.
-    if (stage || !ordersQuery.isFetchedAfterMount) return;
+  // A cached list can still show a deposit as in flight after it finished,
+  // which would reopen its tracker instead of a fresh form.
+  if (!stage && ordersQuery.isFetchedAfterMount) {
     setStage(resumable(ordersQuery.data?.orders ?? []) ?? { kind: "amount" });
-  }, [stage, ordersQuery.isFetchedAfterMount, ordersQuery.data]);
+  }
 
   if (!stage) return <FeatureScreen leave="close">{null}</FeatureScreen>;
   if (stage.kind === "amount")
@@ -99,20 +99,15 @@ function AmountStage({ onOrder }: { onOrder: (orderId: string) => void }) {
   const queryClient = useQueryClient();
   const amountInput = useRef<TextInput>(null);
   const [typed, setTyped] = useState("");
-  const [debounced, setDebounced] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const amount = Number(typed || "0");
+  const debounced = useDebounce(amount, 450);
   const size = amountSize(typed.length);
 
   useEffect(() => {
     trackFlow("naira_deposit", DEPOSIT_FLOW).started();
   }, []);
-
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(amount), 450);
-    return () => clearTimeout(id);
-  }, [amount]);
 
   const limits = useQuery({
     queryKey: ["fiat", "limits"],
