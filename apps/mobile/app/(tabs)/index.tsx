@@ -42,7 +42,6 @@ import {
 } from "@/components/tour/targets";
 import { useAuth } from "@/contexts/AuthContext";
 import { useGuideSeen } from "@/utils/guides";
-import { useReferralAsk } from "@/hooks/useReferralAsk";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { SendFlowModal } from "@/components/ui/organisms/send/SendFlowModal";
 import { onSendLink, takeSendLink } from "@/utils/sendLinks";
@@ -688,6 +687,5 @@ function localLabels(
 }
 
 export default function HomeScreen() {
-  useReferralAsk();
   return <HomeScreenContent />;
 }

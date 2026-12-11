@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { router, usePathname } from "expo-router";
 
+import { offerInviteFromHome } from "@/utils/offerInvite";
 import { AccountSetupModal } from "@/components/ui/organisms/modals/AccountSetupModal";
 import { useAccountSetup } from "@/hooks/useAccountSetup";
 import { useAccountSetupStatus } from "@/hooks/useAccountSetupStatus";
@@ -29,17 +29,11 @@ const HOME = "/";
 export function AccountSetupReminder() {
   const { data: status } = useAccountSetupStatus();
   const { email } = useAuth();
-  const { stage, error, run, clearError } = useAccountSetup();
-  const [dismissed, setDismissed] = useState(false);
+  const { stage, error, run } = useAccountSetup();
   const pathname = usePathname();
 
   const atHome = pathname === HOME;
   const unfinished = status?.finished === false;
-
-  // Leaving Home clears the dismissal, so coming back asks again.
-  useEffect(() => {
-    if (!atHome) setDismissed(false);
-  }, [atHome]);
 
   const finish = async () => {
     // The Account's recovery signer is anchored on the Consumer's address, so
@@ -49,10 +43,10 @@ export function AccountSetupReminder() {
       router.push("/add-email");
       return;
     }
-    await run();
+    if (await run()) await offerInviteFromHome();
   };
 
-  if (!atHome || !unfinished || dismissed) return null;
+  if (!atHome || !unfinished) return null;
 
   return (
     <AccountSetupModal
@@ -61,10 +55,6 @@ export function AccountSetupReminder() {
       error={error}
       onStart={finish}
       onRetry={finish}
-      onSkip={() => {
-        clearError();
-        setDismissed(true);
-      }}
     />
   );
 }
