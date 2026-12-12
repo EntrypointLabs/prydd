@@ -15,11 +15,8 @@ import {
 import type { PreparedTxStore } from '../prepared/prepared-tx.interface';
 import { RecoveryService } from '../recovery/recovery.service';
 import { AccountCreationError } from './account.errors';
-import {
-  ABOVE_LIMIT_POLICY_SEED,
-  PROVISIONING_CHAIN,
-  SQUADS_ACCOUNT_STORE,
-} from './account.interface';
+import { isProvisioned } from './provisioned';
+import { PROVISIONING_CHAIN, SQUADS_ACCOUNT_STORE } from './account.interface';
 import type {
   ProvisioningChain,
   SquadsAccountRow,
@@ -131,7 +128,7 @@ export class AccountChangeService {
 
     // Before provisioning finishes, the only change in flight is the one the
     // Consumer is making.
-    if (!(await this.isProvisioned(account, settings.timeLockSeconds))) {
+    if (!(await isProvisioned(this.chain, account, settings.timeLockSeconds))) {
       return [];
     }
 
@@ -371,26 +368,6 @@ export class AccountChangeService {
       `account_change.rejected userId=${userId} signature=${signature}`,
     );
     return signature;
-  }
-
-  /**
-   * Whether provisioning has finished, which is when a waiting change is
-   * worth telling the Consumer about.
-   *
-   * Provisioning raises the time lock last, after both policies exist, so the
-   * lock and the above-limit policy together say it is done. The Spending
-   * Limit policy is deliberately not asked about: a Consumer may remove their
-   * limit, and an Account without one still has changes to announce.
-   */
-  private async isProvisioned(
-    account: SquadsAccountRow,
-    timeLockSeconds: number,
-  ): Promise<boolean> {
-    if (timeLockSeconds === 0) return false;
-    return this.chain.policyExists(
-      account.settingsAddress,
-      ABOVE_LIMIT_POLICY_SEED,
-    );
   }
 }
 

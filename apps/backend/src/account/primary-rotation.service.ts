@@ -75,12 +75,13 @@ export interface PrimaryRotationPlan {
  * its Initiate grant exists for, and the emailed code buys S3's vote. The
  * old primary never participates.
  *
- * ## Why both policies ride in the change
+ * ## Why the policies ride in the change
  *
  * The primary sits on both spend paths. The spending-limit policy names it
  * alone, the above-limit policy names it beside the approval signer, and each
  * carries its own inline copy of the signer set. A rotation that touched only
- * the Settings would leave every Spend unsignable forever.
+ * the Settings would leave every Spend unsignable forever. A Consumer may have
+ * removed their Spending Limit, and then only the above-limit policy moves.
  *
  * ## What the fresh passkey is
  *
@@ -548,13 +549,16 @@ export class PrimaryRotationService {
       // policy, so the limit is restated from what the chain holds rather
       // than from what provisioning wrote, and the signer set is what says
       // the approval signer may propose at all.
-      const [settings, currentLimit] = await Promise.all([
+      const [settings, hasLimit] = await Promise.all([
         this.chain.readSettings(account.settingsAddress),
-        this.chain.readSpendingLimit(
-          account.settingsAddress,
-          spendingLimitSeed(account),
-        ),
+        this.hasSpendingLimit(account),
       ]);
+      const currentLimit = hasLimit
+        ? await this.chain.readSpendingLimit(
+            account.settingsAddress,
+            spendingLimitSeed(account),
+          )
+        : null;
       const { propose } = buildRotatePrimarySigner({
         addresses,
         oldPrimary: new PublicKey(account.primarySigner),
@@ -572,8 +576,18 @@ export class PrimaryRotationService {
     }
 
     if (step === 'execute') {
+      // The same policies the proposal rewrites, in the same order. Reading
+      // again is safe because a limit change and a rotation refuse to wait
+      // beside each other, so the limit cannot come or go in between.
       const policies = [
-        derivePolicyAddress(addresses.settings, spendingLimitSeed(account)),
+        ...((await this.hasSpendingLimit(account))
+          ? [
+              derivePolicyAddress(
+                addresses.settings,
+                spendingLimitSeed(account),
+              ),
+            ]
+          : []),
         derivePolicyAddress(addresses.settings, ABOVE_LIMIT_POLICY_SEED),
       ];
       return {
@@ -598,6 +612,13 @@ export class PrimaryRotationService {
         }),
       ],
     };
+  }
+
+  private hasSpendingLimit(account: SquadsAccountRow): Promise<boolean> {
+    return this.chain.policyExists(
+      account.settingsAddress,
+      spendingLimitSeed(account),
+    );
   }
 
   private async heldRecoveryAddresses(userId: string): Promise<string[]> {

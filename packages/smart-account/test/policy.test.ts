@@ -119,6 +119,16 @@ describe("buildRotatePrimarySigner", () => {
     expect(policies).toHaveLength(2);
   });
 
+  it("rewrites only the above-limit policy when the Account has no limit", () => {
+    const { propose, policies } = buildRotatePrimarySigner(
+      params({ currentLimit: null }),
+    );
+    expect(propose).toHaveLength(2);
+    expect(policies.map((p) => p.toBase58())).toEqual([
+      derivePolicyAddress(addresses.settings, ABOVE_LIMIT_SEED).toBase58(),
+    ]);
+  });
+
   it("refuses an approval signer without Initiate, which could not propose it", () => {
     expect(() =>
       buildRotatePrimarySigner(params({ signers: signers(VOTE_AND_EXECUTE) })),

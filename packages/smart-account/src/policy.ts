@@ -620,8 +620,12 @@ export interface RotatePrimarySignerParams {
    * this. Taking the decoded policy rather than bare terms is what stops a
    * rotation from quietly resetting a limit the Consumer has since changed:
    * the address it carries has to be the policy this rotation rewrites.
+   *
+   * Null when the Consumer has removed their limit, so there is no policy to
+   * rewrite. Required rather than optional: a limit left out by mistake would
+   * stay answerable to the retired key.
    */
-  currentLimit: SpendingLimit;
+  currentLimit: SpendingLimit | null;
   /** Identifies the above-limit policy naming primary and approval. */
   aboveLimitSeed: bigint;
   /** Proposes the change. Must hold `Initiate`, which is the approval signer. */
@@ -639,7 +643,7 @@ export interface RotatePrimarySignerParams {
 }
 
 export interface RotatePrimarySignerResult {
-  /** Both policies the change rewrites, in action order, for execute. */
+  /** The policies the change rewrites, in action order, for execute. */
   policies: PublicKey[];
   /** Propose the change. Signed by `proposer` alone. */
   propose: TransactionInstruction[];
@@ -647,14 +651,15 @@ export interface RotatePrimarySignerResult {
 
 /**
  * Moves the primary signer to a fresh passkey after the old one is gone: out
- * of the Settings signer set and out of BOTH policies, the new key into all
- * three, in one change.
+ * of the Settings signer set and out of every policy naming it, the new key in
+ * its place, in one change.
  *
  * The primary sits on both spend paths, which is what makes this the rotation
  * where a missed policy is worst. The spending-limit policy names the primary
  * alone, so leaving it behind makes every one-signature Spend unsignable; the
  * above-limit policy names primary and approval, so leaving that one strands
- * everything above the limit. Both are rewritten beside the signer swap.
+ * everything above the limit. Both are rewritten beside the signer swap. An
+ * Account without a spending limit has only the above-limit policy to move.
  *
  * The pair meeting the threshold is the approval signer on the phone and the
  * recovery signer in the vault, which is why the proposer here is the approval
@@ -698,7 +703,7 @@ export function buildRotatePrimarySigner({
     addresses.settings,
     spendingLimitSeed,
   );
-  if (!currentLimit.policy.equals(spendingLimitPolicy)) {
+  if (currentLimit && !currentLimit.policy.equals(spendingLimitPolicy)) {
     throw new SettingsChangeRefusedError(
       `the spending limit given is for policy ${currentLimit.policy.toBase58()}, not the one at seed ${spendingLimitSeed} (${spendingLimitPolicy.toBase58()})`,
     );
@@ -709,7 +714,9 @@ export function buildRotatePrimarySigner({
   );
 
   return {
-    policies: [spendingLimitPolicy, aboveLimitPolicy],
+    policies: currentLimit
+      ? [spendingLimitPolicy, aboveLimitPolicy]
+      : [aboveLimitPolicy],
     propose: proposeSettingsChange({
       addresses,
       transactionIndex,
@@ -718,11 +725,15 @@ export function buildRotatePrimarySigner({
       actions: [
         addSignerAction(newPrimary, "primary"),
         removeSignerAction(oldPrimary),
-        spendingLimitPolicyUpdateAction({
-          policy: spendingLimitPolicy,
-          terms: termsOf(currentLimit),
-          limitSigner: newPrimary,
-        }),
+        ...(currentLimit
+          ? [
+              spendingLimitPolicyUpdateAction({
+                policy: spendingLimitPolicy,
+                terms: termsOf(currentLimit),
+                limitSigner: newPrimary,
+              }),
+            ]
+          : []),
         aboveLimitPolicyUpdateAction({
           policy: aboveLimitPolicy,
           primary: newPrimary,
