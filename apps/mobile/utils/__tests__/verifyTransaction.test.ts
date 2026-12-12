@@ -11,6 +11,7 @@ import {
   buildProvisionAccount,
   buildRemoveSpendingLimit,
   buildRotateApprovalSigner,
+  buildRotatePrimarySigner,
   buildSpend,
   buildUpdateSpendingLimit,
   associatedTokenAddress,
@@ -280,6 +281,47 @@ describe("checkSettings", () => {
         addSignerPermissions: ROLE_PERMISSIONS.approval,
       })
     ).toBe("it adds a key that was not part of this change");
+  });
+
+  it.each([
+    ["with a spending limit", true],
+    ["once the spending limit was removed", false],
+  ])("accepts a passkey replacement %s", (_name, hasLimit) => {
+    const replacement = Keypair.generate().publicKey;
+    const tx = compile(
+      buildRotatePrimarySigner({
+        addresses,
+        oldPrimary: primary,
+        newPrimary: replacement,
+        approval,
+        signers: [
+          { key: primary, permissions: { mask: ROLE_PERMISSIONS.primary } },
+          { key: approval, permissions: { mask: ROLE_PERMISSIONS.approval } },
+        ],
+        spendingLimitSeed: 1n,
+        currentLimit: hasLimit
+          ? {
+              ...terms,
+              policy: spendingLimitPolicy,
+              remainingInPeriod: terms.maxPerPeriod,
+            }
+          : null,
+        aboveLimitSeed: 2n,
+        proposer: approval,
+        transactionIndex: 4n,
+      }).propose
+    );
+    expect(
+      checkSettings(tx, {
+        vault,
+        signers: { ...keys, primary: replacement.toBase58() },
+        addSigners: [replacement.toBase58()],
+        addSignerPermissions: ROLE_PERMISSIONS.primary,
+        removeSigners: [primary.toBase58()],
+        policyUpdates: 2,
+        transactionIndex: "4",
+      })
+    ).toBeNull();
   });
 
   it("refuses a payment offered as a settings change", () => {
