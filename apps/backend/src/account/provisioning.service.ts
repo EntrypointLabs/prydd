@@ -30,6 +30,7 @@ import type {
   SquadsAccountRow,
   SquadsAccountStore,
 } from './account.interface';
+import { isProvisioned } from './provisioned';
 import { buildDefaultSpendingLimit } from './spending-limit.terms';
 import { VersionedTransaction } from '@solana/web3.js';
 
@@ -83,7 +84,7 @@ export class ProvisioningService {
 
     const settings = await this.chain.readSettings(account.settingsAddress);
 
-    if (await this.isProvisioned(account, settings.timeLockSeconds)) {
+    if (await isProvisioned(this.chain, account, settings.timeLockSeconds)) {
       this.logger.log(`provisioning.complete userId=${userId}`);
       return { done: true, needsApprovalSignature: false };
     }
@@ -199,32 +200,6 @@ export class ProvisioningService {
         'signed transaction does not match the prepared provisioning step',
       );
     }
-  }
-
-  /**
-   * Whether the Account already carries everything the change installs.
-   *
-   * Read from the chain rather than from a stored column so that an Account
-   * provisioned by an older build, or half-provisioned by an interrupted run,
-   * is diagnosed correctly rather than trusted. The time lock is checked first
-   * because it is already in hand: the policies cost an RPC read each.
-   */
-  private async isProvisioned(
-    account: SquadsAccountRow,
-    timeLockSeconds: number,
-  ): Promise<boolean> {
-    if (timeLockSeconds === 0) return false;
-
-    return (
-      (await this.chain.policyExists(
-        account.settingsAddress,
-        SPENDING_LIMIT_POLICY_SEED,
-      )) &&
-      (await this.chain.policyExists(
-        account.settingsAddress,
-        ABOVE_LIMIT_POLICY_SEED,
-      ))
-    );
   }
 
   private build(

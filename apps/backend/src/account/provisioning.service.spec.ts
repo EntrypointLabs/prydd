@@ -164,7 +164,7 @@ describe('ProvisioningService.prepareNext', () => {
     expect(plan.done).toBe(false);
   });
 
-  it('keeps working while a policy is missing, even with the lock on', async () => {
+  it('keeps working while the above-limit policy is missing, even with the lock on', async () => {
     const { chain } = fakeChain({
       policies: [SPENDING_LIMIT_POLICY_SEED],
       timeLockSeconds: 86400,
@@ -185,6 +185,32 @@ describe('ProvisioningService.prepareNext', () => {
       done: true,
       needsApprovalSignature: false,
     });
+  });
+
+  it('stays done after the Consumer removes their Spending Limit', async () => {
+    const { chain, compiled } = fakeChain({
+      policies: [ABOVE_LIMIT_POLICY_SEED],
+      timeLockSeconds: 86400,
+      transactionIndex: 2n,
+      proposal: { approved: [PRIMARY, APPROVAL], settled: true },
+    });
+
+    await expect(service(chain).prepareNext(USER)).resolves.toEqual({
+      done: true,
+      needsApprovalSignature: false,
+    });
+    expect(compiled).toHaveLength(0);
+  });
+
+  it('stays done once a removed Spending Limit is set again at a new seed', async () => {
+    const { chain } = fakeChain({
+      policies: [ABOVE_LIMIT_POLICY_SEED, 3n],
+      timeLockSeconds: 86400,
+    });
+
+    const plan = await service(chain).prepareNext(USER);
+
+    expect(plan.done).toBe(true);
   });
 
   it('asks the primary to approve a proposal nobody has approved', async () => {
