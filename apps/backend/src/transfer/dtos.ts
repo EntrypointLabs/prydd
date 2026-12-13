@@ -14,6 +14,11 @@ export const PrepareRequestSchema = z.object({
   // because JS Number cannot represent the upper range of SPL amounts.
   amountRaw: z.string().regex(/^\d+$/),
   memo: z.string().max(120).optional(),
+  /**
+   * Set by builds that can verify a fee leg. Older ones are refused past the
+   * free new recipients, as they would reject a transaction carrying one.
+   */
+  acceptsFee: z.boolean().optional(),
 });
 export type PrepareRequest = z.infer<typeof PrepareRequestSchema>;
 
@@ -23,6 +28,8 @@ export const PrepareResponseSchema = z.object({
   // Mobile signs via Privy and submits back via /transfers/submit.
   unsignedTxBase64: z.string(),
   feeLamports: z.number().int().nonnegative(),
+  /** Taken out of the requested amount; the recipient gets the rest. */
+  feeRaw: z.string().optional(),
   // ISO-8601 UTC. The blockhash's lastValidBlockHeight + ~400ms/slot
   // upper bound. Mobile shows "Try again" on INTENT_EXPIRED.
   expiresAt: z.string().datetime(),
@@ -36,6 +43,18 @@ export const PrepareResponseSchema = z.object({
   needsApprovalSignature: z.boolean().optional(),
 });
 export type PrepareResponse = z.infer<typeof PrepareResponseSchema>;
+
+// ── GET /transfers/fee ──────────────────────────────────────────────
+
+export const TransferFeeQuerySchema = z.object({
+  toAddress: z.string(),
+  mint: z.string(),
+});
+export type TransferFeeQuery = z.infer<typeof TransferFeeQuerySchema>;
+
+export interface TransferFeeResponse {
+  feeRaw: string;
+}
 
 // ── POST /transfers/submit ──────────────────────────────────────────
 
@@ -107,6 +126,10 @@ export const TransferRowSchema = z.object({
    * by. Absent on an ordinary transfer.
    */
   swap: z.boolean().optional(),
+  /** True for the fee leg of a send, which pays Prydd rather than anyone. */
+  fee: z.boolean().optional(),
+  /** On the payment a fee travelled with: what that fee was. */
+  feeRaw: z.string().optional(),
   /**
    * The whole swap this movement was one side of, so a client can show it as
    * one trade. Carried on every row of the swap, because the chain does not

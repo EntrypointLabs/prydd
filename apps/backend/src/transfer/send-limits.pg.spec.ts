@@ -70,6 +70,37 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('obi')).resolves.toBeUndefined();
   });
 
+  it('lets a new recipient through once its fee is paid', async () => {
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await aMomentLater();
+    await expect(service.newRecipientFeeDue('ada', 'fresh')).resolves.toBe(
+      true,
+    );
+    await expect(service.newRecipientFeeDue('obi', 'fresh')).resolves.toBe(
+      false,
+    );
+
+    await expect(
+      service.reserve('ada', {
+        intentId: 'paid',
+        destination: 'fresh',
+        opensAccount: true,
+        feePaid: true,
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('never charges a bank deposit', async () => {
+    await pool.query(
+      `INSERT INTO fiat_orders VALUES ('o', 'ada', '{"instructions":{"depositAddress":"bank"}}')`,
+    );
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+
+    await expect(service.newRecipientFeeDue('ada', 'bank')).resolves.toBe(
+      false,
+    );
+  });
+
   it('does not let concurrent submits pass the limit', async () => {
     const results = await Promise.allSettled(
       Array.from({ length: 10 }, () => send('ada')),

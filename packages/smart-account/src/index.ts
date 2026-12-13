@@ -74,8 +74,10 @@ export {
 export {
   associatedTokenAddress,
   buildSpend,
+  NEW_RECIPIENT_FEE_RAW,
   resolveSpendRoute,
   type BuildSpendParams,
+  type SpendFee,
   type SpendingLimit,
   type SpendRequest,
   type SpendRoute,

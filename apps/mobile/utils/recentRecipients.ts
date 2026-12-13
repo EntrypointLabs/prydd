@@ -11,7 +11,7 @@ export interface RecentRecipient {
 /** The fields of a feed row this needs, so a caller can pass a lighter shape. */
 export type SendRow = Pick<
   TransferRow,
-  "direction" | "kind" | "toAddress" | "createdAt" | "swap" | "earn"
+  "direction" | "kind" | "toAddress" | "createdAt" | "swap" | "earn" | "fee"
 >;
 
 /**
@@ -36,6 +36,7 @@ export function recentRecipientsFrom(
     if (row.swap) continue;
     // An Earn deposit pays a lending vault, not a person.
     if (row.earn) continue;
+    if (row.fee) continue;
     if (excluded.has(row.toAddress)) continue;
 
     const seen = byAddress.get(row.toAddress);

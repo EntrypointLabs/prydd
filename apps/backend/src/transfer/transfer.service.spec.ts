@@ -729,6 +729,83 @@ describe('TransferService.submit', () => {
       );
     });
 
+    describe('past the free new recipients', () => {
+      const feePayer = Keypair.generate().publicKey.toBase58();
+      const build = (opts: { feeAccountMissing?: boolean } = {}) => {
+        const { spends, prepare } = makeVaultSpend();
+        Object.assign(spends, {
+          feePayer,
+          lacksTokenAccount: (_mint: string, owner: string) =>
+            Promise.resolve(
+              owner === feePayer ? Boolean(opts.feeAccountMissing) : true,
+            ),
+        });
+        const assertAllowed = jest.fn().mockResolvedValue(undefined);
+        const { service } = makeService({
+          solana: makeSolana({}),
+          squadsAccount: { settingsAddress: 'settings' },
+          spends,
+          limits: {
+            newRecipientFeeDue: () => Promise.resolve(true),
+            assertAllowed,
+          },
+        });
+        const send = (amountRaw: string, acceptsFee?: boolean) =>
+          service.prepare('u_test', {
+            toAddress: Keypair.generate().publicKey.toBase58(),
+            mint: usdcMint,
+            amountRaw,
+            acceptsFee,
+          });
+        return { prepare, assertAllowed, send };
+      };
+
+      it('takes the fee out of the amount', async () => {
+        const { prepare, assertAllowed, send } = build();
+
+        await expect(send('5000000', true)).resolves.toMatchObject({
+          feeRaw: '100000',
+        });
+        expect(prepare).toHaveBeenCalledWith(
+          expect.objectContaining({ amountRaw: '4900000', feeRaw: '100000' }),
+        );
+        expect(assertAllowed).toHaveBeenCalledWith(
+          'u_test',
+          expect.objectContaining({ feePaid: true }),
+        );
+      });
+
+      it('refuses an amount the fee would swallow', async () => {
+        const { prepare, send } = build();
+
+        await expect(send('100000', true)).rejects.toMatchObject({
+          code: 'NEW_RECIPIENT_LIMIT',
+        });
+        expect(prepare).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['the build cannot verify a fee', {}, undefined],
+        [
+          'Prydd has no account to receive it',
+          { feeAccountMissing: true },
+          true,
+        ],
+      ])('charges nothing when %s', async (_, opts, acceptsFee) => {
+        const { prepare, assertAllowed, send } = build(opts);
+
+        await send('5000000', acceptsFee);
+
+        expect(prepare).toHaveBeenCalledWith(
+          expect.objectContaining({ amountRaw: '5000000', feeRaw: undefined }),
+        );
+        expect(assertAllowed).toHaveBeenCalledWith(
+          'u_test',
+          expect.objectContaining({ feePaid: false }),
+        );
+      });
+    });
+
     it('refuses an address that is not a token', async () => {
       const { spends, mintDecimals } = makeVaultSpend();
       mintDecimals.mockRejectedValue(new Error('no such mint'));
