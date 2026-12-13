@@ -527,6 +527,7 @@ export const PrepareTransferRequestSchema = z.object({
   mint: z.string(),
   amountRaw: z.string().regex(/^\d+$/),
   memo: z.string().max(120).optional(),
+  acceptsFee: z.boolean().optional(),
 });
 export type PrepareTransferRequest = z.infer<
   typeof PrepareTransferRequestSchema
@@ -543,6 +544,8 @@ export const PrepareTransferResponseSchema = z.object({
    * rejected on chain rather than refused politely.
    */
   needsApprovalSignature: z.boolean().optional(),
+  /** Taken out of the requested amount; the recipient gets the rest. */
+  feeRaw: z.string().regex(/^\d+$/).optional(),
 });
 export type PrepareTransferResponse = z.infer<
   typeof PrepareTransferResponseSchema
@@ -703,6 +706,10 @@ export const TransferRowSchema = z.object({
   merchantName: z.string().nullable(),
   /** One side of the Consumer's own swap, so the other party is a venue. */
   swap: z.boolean().optional(),
+  /** The fee leg of a send, which pays Prydd rather than anyone. */
+  fee: z.boolean().optional(),
+  /** On the payment a fee travelled with: what that fee was. */
+  feeRaw: z.string().optional(),
   /**
    * The whole swap, on each of its rows. Dropped rather than failing the feed
    * if it ever arrives in a shape this build does not know.
@@ -2341,6 +2348,17 @@ class BackendClient {
       auth: true,
     });
     return PrepareTransferResponseSchema.parse(raw);
+  }
+
+  /** GET /transfers/fee: what a send to this recipient would be charged. */
+  async transferFee(toAddress: string, mint: string): Promise<bigint> {
+    if (SEED_DEMO) return 0n;
+    const query = new URLSearchParams({ toAddress, mint });
+    const raw = await this.request<unknown>(`/transfers/fee?${query}`, {
+      method: "GET",
+      auth: true,
+    });
+    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
   }
 
   /** POST /transfers/submit — backend forwards the signed transaction to

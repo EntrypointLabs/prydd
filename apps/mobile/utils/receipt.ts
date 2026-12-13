@@ -224,8 +224,21 @@ export function receiptContent(
     "Value",
     !isDollars && entry.usdValue ? formatUsdFromString(entry.usdValue) : null
   );
-  // Prydd pays the network cost of a transfer and takes nothing on top.
-  const fee = row("Fee", "Free");
+  // Free unless a new-recipient fee travelled with the send.
+  const fee = row(
+    "Fee",
+    entry.feeRaw ? formatDollarsMinor(entry.feeRaw, entry.decimals) : "Free"
+  );
+
+  if (entry.fee) {
+    return {
+      ...base,
+      headline: "New recipient fee",
+      amount,
+      type: "Fee",
+      details: [...date, ...row("From", mine), ...row("To", "Prydd")],
+    };
+  }
 
   if (entry.kind === "payment") {
     const merchant = entry.merchantName ?? shorten(entry.counterparty);

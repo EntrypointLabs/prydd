@@ -124,6 +124,13 @@ function CryptoAmountStep({
     token.amountRaw;
   const heldRaw = BigInt(sendableRaw);
   const price = isDollars ? 1 : token.usdPrice;
+  // Charged once the free new recipients are used, and only in dollars.
+  const feeRaw =
+    useQuery({
+      queryKey: ["transfer-fee", recipient, token.mint],
+      queryFn: () => apiClient.transferFee(recipient, token.mint),
+      staleTime: 0,
+    }).data ?? 0n;
   const worthOf =
     price === null
       ? undefined
@@ -166,14 +173,24 @@ function CryptoAmountStep({
       statusOf={(amount) => {
         const raw = BigInt(toRawAmount(amount, token.decimals));
         if (raw === 0n) return "idle";
-        return raw <= heldRaw ? "ready" : "error";
+        if (raw > heldRaw) return "error";
+        return raw > feeRaw ? "ready" : "idle";
+      }}
+      noteFor={(amount) => {
+        if (feeRaw === 0n) return null;
+        const fee = dollars(feeRaw, token.decimals);
+        const typed = BigInt(toRawAmount(amount, token.decimals));
+        if (typed === 0n) return `${fee} new recipient fee.`;
+        return typed > feeRaw
+          ? `${fee} new recipient fee. They get ${dollars(typed - feeRaw, token.decimals)}.`
+          : `Send more than the ${fee} new recipient fee.`;
       }}
       onBack={onBack}
       onContinue={(amount) =>
         sendCrypto(
           recipient,
           amount,
-          { mint: token.mint, decimals: token.decimals },
+          { mint: token.mint, decimals: token.decimals, feeRaw },
           {
             flow: trackFlow("send", {
               rail: "wallet",
@@ -189,6 +206,12 @@ function CryptoAmountStep({
       onSending={onClose}
     />
   );
+}
+
+function dollars(amountRaw: bigint, decimals: number): string {
+  return formatUsdFromString(
+    String(Number(amountRaw) / 10 ** decimals)
+  ).toString();
 }
 
 /** A balance as the pill shows it: dollars to the cent, other tokens cut short. */

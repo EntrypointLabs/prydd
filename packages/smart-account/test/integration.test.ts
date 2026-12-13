@@ -556,6 +556,57 @@ describe.skipIf(!HAVE_FIXTURES)("against deployed bytecode", () => {
     expect(h.svm.getBalance(h.addresses.vault)).toBe(vaultLamportsBefore);
   });
 
+  it("pays a recipient and the fee payer in one above-limit spend", () => {
+    const mint = Keypair.generate().publicKey;
+    const destination = Keypair.generate().publicKey;
+    const feeOwner = Keypair.generate().publicKey;
+    const vaultTokens = associatedTokenAddress(
+      h.addresses.vault,
+      mint,
+      TOKEN_PROGRAM,
+    );
+    const destinationTokens = associatedTokenAddress(
+      destination,
+      mint,
+      TOKEN_PROGRAM,
+    );
+    const feeTokens = associatedTokenAddress(feeOwner, mint, TOKEN_PROGRAM);
+
+    writeMint(h.svm, mint, TOKEN_DECIMALS);
+    writeTokenAccount(h.svm, vaultTokens, {
+      mint,
+      owner: h.addresses.vault,
+      amount: 20_000_000n,
+    });
+    writeTokenAccount(h.svm, destinationTokens, {
+      mint,
+      owner: destination,
+      amount: 0n,
+    });
+    writeTokenAccount(h.svm, feeTokens, { mint, owner: feeOwner, amount: 0n });
+
+    const instruction = buildSpend({
+      addresses: h.addresses,
+      request: { mint, amount: 900_000n, destination },
+      fee: { destination: feeOwner, amount: 100_000n },
+      route: {
+        kind: "two-signature",
+        reason: "in-app",
+        policy: h.abovePolicy,
+      },
+      signers: [h.primary.publicKey, h.approval.publicKey],
+      decimals: TOKEN_DECIMALS,
+      tokenProgram: TOKEN_PROGRAM,
+    });
+
+    expect(
+      failed(send(h.svm, h.primary, [instruction], [h.primary, h.approval])),
+    ).toBe(false);
+    expect(tokenBalance(h.svm, vaultTokens)).toBe(19_000_000n);
+    expect(tokenBalance(h.svm, destinationTokens)).toBe(900_000n);
+    expect(tokenBalance(h.svm, feeTokens)).toBe(100_000n);
+  });
+
   it("still needs both signatures to move a token", () => {
     // The mint changes what the payload carries, not who may authorise it.
     const mint = Keypair.generate().publicKey;

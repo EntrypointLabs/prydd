@@ -65,6 +65,7 @@ const ENTRY_ALLOWED: readonly string[] = [
  */
 const CLOSED_TO_ENTRY: readonly string[] = [
   // Spending, at any amount.
+  'GET /transfers/fee',
   'POST /transfers/prepare',
   'POST /transfers/submit',
   'GET /swaps/tokens',

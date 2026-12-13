@@ -4,6 +4,7 @@ import {
   derivePolicyAddress,
   deriveProposalAddress,
   describeTransaction,
+  NEW_RECIPIENT_FEE_RAW,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   type PolicyTerms,
@@ -40,6 +41,8 @@ export interface ExpectedSpend {
   mint: string;
   /** In the mint's smallest units, as the amount the Consumer confirmed. */
   amountRaw: string;
+  /** Shown to the Consumer and paid on top of `amountRaw`. */
+  feeRaw?: string;
 }
 
 /**
@@ -116,11 +119,13 @@ interface Budget {
 function describe(
   base64: string,
   vault: string,
-  lookupTables?: readonly AddressLookupTableAccount[]
+  lookupTables?: readonly AddressLookupTableAccount[],
+  maxFee?: bigint
 ): TransactionDescription {
   return describeTransaction(base64, {
     addresses: { vault: new PublicKey(vault) },
     lookupTables,
+    maxFee,
   });
 }
 
@@ -154,7 +159,12 @@ export function checkSpend(
 ): string | null {
   let description: TransactionDescription;
   try {
-    description = describe(base64, expected.vault);
+    description = describe(
+      base64,
+      expected.vault,
+      undefined,
+      expected.feeRaw ? NEW_RECIPIENT_FEE_RAW : undefined
+    );
   } catch (err) {
     return `it could not be read (${(err as Error).message})`;
   }
@@ -176,6 +186,9 @@ export function checkSpend(
   }
   if (description.amount !== BigInt(expected.amountRaw)) {
     return "it sends a different amount";
+  }
+  if ((description.fee ?? 0n) !== BigInt(expected.feeRaw ?? 0)) {
+    return "it charges a different fee";
   }
   return null;
 }

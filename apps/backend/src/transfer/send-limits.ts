@@ -73,6 +73,8 @@ const SEND_WINDOWS = [
 interface Send {
   destination: string;
   opensAccount: boolean;
+  /** The sender covers the rent, so it does not count as ours to lose. */
+  feePaid?: boolean;
 }
 
 type Executor = Pick<DbService['client'], 'select'>;
@@ -109,10 +111,20 @@ export class SendLimitsService {
       await tx.insert(sponsoredSends).values({
         intentId: send.intentId,
         userId,
-        opensAccount: send.opensAccount,
+        opensAccount: send.opensAccount && !send.feePaid,
         bankDeposit,
       });
     });
+  }
+
+  /** Whether the free new recipients are used up for this destination. */
+  async newRecipientFeeDue(
+    userId: string,
+    destination: string,
+  ): Promise<boolean> {
+    const { client } = this.db;
+    if (await this.isBankDeposit(client, userId, destination)) return false;
+    return this.newRecipientsSpent(client, userId, false);
   }
 
   /**
@@ -147,52 +159,18 @@ export class SendLimitsService {
   ): Promise<boolean> {
     await this.assertNotBlocked(db, userId);
 
-    // Compared on the database's clock, which also wrote created_at.
-    const within = (ms: number) =>
-      sql`${sponsoredSends.createdAt} >= localtimestamp - make_interval(secs => ${ms / 1000}::double precision)`;
-    const since = within(DAY_MS);
     const own = eq(sponsoredSends.userId, userId);
-    const mine = and(since, own);
-    const sent = async (where: ReturnType<typeof and>) => {
-      const [row] = await db
-        .select({ n: count() })
-        .from(sponsoredSends)
-        .where(where);
-      return row.n;
-    };
-
     for (const window of SEND_WINDOWS) {
-      if ((await sent(and(within(window.ms), own))) >= window.max) {
+      if (
+        (await this.sent(db, and(this.within(window.ms), own))) >= window.max
+      ) {
         this.refuse(userId, window.code, window.message);
       }
     }
 
-    const [order] = await db
-      .select({ id: fiatOrders.id })
-      .from(fiatOrders)
-      .where(
-        and(
-          eq(fiatOrders.userId, userId),
-          sql`${fiatOrders.payload}->'instructions'->>'depositAddress' = ${send.destination}`,
-        ),
-      )
-      .limit(1);
-    const bankDeposit = order !== undefined;
-    if (!send.opensAccount) return bankDeposit;
-
-    const opened = eq(sponsoredSends.opensAccount, true);
-    const limit = bankDeposit
-      ? SEND_LIMITS.newBankDepositsPerDay
-      : SEND_LIMITS.newRecipientsPerDay;
-    const reached =
-      (await sent(
-        and(mine, opened, eq(sponsoredSends.bankDeposit, bankDeposit)),
-      )) >= limit ||
-      (!bankDeposit &&
-        (await sent(
-          and(since, opened, eq(sponsoredSends.bankDeposit, false)),
-        )) >= SEND_LIMITS.allNewRecipientsPerDay);
-    if (reached) {
+    const bankDeposit = await this.isBankDeposit(db, userId, send.destination);
+    if (!send.opensAccount || send.feePaid) return bankDeposit;
+    if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
       this.refuse(
         userId,
         'NEW_RECIPIENT_LIMIT',
@@ -200,6 +178,68 @@ export class SendLimitsService {
       );
     }
     return bankDeposit;
+  }
+
+  // Compared on the database's clock, which also wrote created_at.
+  private within(ms: number) {
+    return sql`${sponsoredSends.createdAt} >= localtimestamp - make_interval(secs => ${ms / 1000}::double precision)`;
+  }
+
+  private async sent(
+    db: Executor,
+    where: ReturnType<typeof and>,
+  ): Promise<number> {
+    const [row] = await db
+      .select({ n: count() })
+      .from(sponsoredSends)
+      .where(where);
+    return row.n;
+  }
+
+  private async isBankDeposit(
+    db: Executor,
+    userId: string,
+    destination: string,
+  ): Promise<boolean> {
+    const [order] = await db
+      .select({ id: fiatOrders.id })
+      .from(fiatOrders)
+      .where(
+        and(
+          eq(fiatOrders.userId, userId),
+          sql`${fiatOrders.payload}->'instructions'->>'depositAddress' = ${destination}`,
+        ),
+      )
+      .limit(1);
+    return order !== undefined;
+  }
+
+  private async newRecipientsSpent(
+    db: Executor,
+    userId: string,
+    bankDeposit: boolean,
+  ): Promise<boolean> {
+    const since = this.within(DAY_MS);
+    const opened = eq(sponsoredSends.opensAccount, true);
+    const limit = bankDeposit
+      ? SEND_LIMITS.newBankDepositsPerDay
+      : SEND_LIMITS.newRecipientsPerDay;
+    const mine = await this.sent(
+      db,
+      and(
+        since,
+        eq(sponsoredSends.userId, userId),
+        opened,
+        eq(sponsoredSends.bankDeposit, bankDeposit),
+      ),
+    );
+    if (mine >= limit) return true;
+    if (bankDeposit) return false;
+    const everyones = await this.sent(
+      db,
+      and(since, opened, eq(sponsoredSends.bankDeposit, false)),
+    );
+    return everyones >= SEND_LIMITS.allNewRecipientsPerDay;
   }
 
   private refuse(

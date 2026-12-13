@@ -55,6 +55,8 @@ export interface PrepareSpendParams {
    * where only the primary key is on hand.
    */
   bothKeys?: boolean;
+  /** Paid to the fee payer out of the same vault, on top of `amountRaw`. */
+  feeRaw?: string;
 }
 
 /**
@@ -148,6 +150,14 @@ export class SpendService {
       signers,
       decimals: params.decimals,
       tokenProgram,
+      ...(params.feeRaw
+        ? {
+            fee: {
+              destination: new PublicKey(this.chain.feePayer),
+              amount: BigInt(params.feeRaw),
+            },
+          }
+        : {}),
     });
 
     // A recipient who has never held this token has no account to receive it
@@ -191,6 +201,22 @@ export class SpendService {
       needsApprovalSignature: route.kind === 'two-signature',
       opensAccount: openDestination !== null,
     };
+  }
+
+  /** The wallet that pays for Spends, and is paid their fees. */
+  get feePayer(): string {
+    return this.chain.feePayer;
+  }
+
+  /** Whether paying this wallet means opening its token account. */
+  async lacksTokenAccount(mint: string, owner: string): Promise<boolean> {
+    const tokenProgram = await this.chain.tokenProgramFor(mint);
+    const open = await this.chain.createDestinationTokenAccount({
+      mint,
+      destination: owner,
+      tokenProgram,
+    });
+    return open !== null;
   }
 
   /** The route the spending limit picks, checked against the program. */

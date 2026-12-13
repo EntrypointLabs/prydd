@@ -729,6 +729,83 @@ describe('TransferService.submit', () => {
       );
     });
 
+    describe('past the free new recipients', () => {
+      const feePayer = Keypair.generate().publicKey.toBase58();
+      const build = (opts: { feeAccountMissing?: boolean } = {}) => {
+        const { spends, prepare } = makeVaultSpend();
+        Object.assign(spends, {
+          feePayer,
+          lacksTokenAccount: (_mint: string, owner: string) =>
+            Promise.resolve(
+              owner === feePayer ? Boolean(opts.feeAccountMissing) : true,
+            ),
+        });
+        const assertAllowed = jest.fn().mockResolvedValue(undefined);
+        const { service } = makeService({
+          solana: makeSolana({}),
+          squadsAccount: { settingsAddress: 'settings' },
+          spends,
+          limits: {
+            newRecipientFeeDue: () => Promise.resolve(true),
+            assertAllowed,
+          },
+        });
+        const send = (amountRaw: string, acceptsFee?: boolean) =>
+          service.prepare('u_test', {
+            toAddress: Keypair.generate().publicKey.toBase58(),
+            mint: usdcMint,
+            amountRaw,
+            acceptsFee,
+          });
+        return { prepare, assertAllowed, send };
+      };
+
+      it('takes the fee out of the amount', async () => {
+        const { prepare, assertAllowed, send } = build();
+
+        await expect(send('5000000', true)).resolves.toMatchObject({
+          feeRaw: '100000',
+        });
+        expect(prepare).toHaveBeenCalledWith(
+          expect.objectContaining({ amountRaw: '4900000', feeRaw: '100000' }),
+        );
+        expect(assertAllowed).toHaveBeenCalledWith(
+          'u_test',
+          expect.objectContaining({ feePaid: true }),
+        );
+      });
+
+      it('refuses an amount the fee would swallow', async () => {
+        const { prepare, send } = build();
+
+        await expect(send('100000', true)).rejects.toMatchObject({
+          code: 'NEW_RECIPIENT_LIMIT',
+        });
+        expect(prepare).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['the build cannot verify a fee', {}, undefined],
+        [
+          'Prydd has no account to receive it',
+          { feeAccountMissing: true },
+          true,
+        ],
+      ])('charges nothing when %s', async (_, opts, acceptsFee) => {
+        const { prepare, assertAllowed, send } = build(opts);
+
+        await send('5000000', acceptsFee);
+
+        expect(prepare).toHaveBeenCalledWith(
+          expect.objectContaining({ amountRaw: '5000000', feeRaw: undefined }),
+        );
+        expect(assertAllowed).toHaveBeenCalledWith(
+          'u_test',
+          expect.objectContaining({ feePaid: false }),
+        );
+      });
+    });
+
     it('refuses an address that is not a token', async () => {
       const { spends, mintDecimals } = makeVaultSpend();
       mintDecimals.mockRejectedValue(new Error('no such mint'));
@@ -1355,6 +1432,46 @@ describe('TransferService.list', () => {
     // Page is in reverse-chrono order
     expect(page1.transfers[0].id).toBe('t_2');
     expect(page1.transfers[1].id).toBe('t_1');
+  });
+
+  it('names a payment’s fee when the two fall on different pages', async () => {
+    const account = makeAccount();
+    const feePayer = Keypair.generate().publicKey.toBase58();
+    const leg = (id: string, toAddress: string, amountRaw: string) => ({
+      id,
+      smartAccountId: account.id,
+      signature: 'sig_paid',
+      direction: 'SEND',
+      mint: usdcMint,
+      amountRaw,
+      fromAddress: account.walletAddress,
+      toAddress,
+      status: 'CONFIRMED',
+      createdAt: new Date(2026, 0, 1),
+      confirmedAt: null,
+      kind: 'transfer',
+      decimals: 6,
+      usdValue: null,
+    });
+    const store = {
+      smartAccounts: [account],
+      transfers: [
+        leg('t_2', Keypair.generate().publicKey.toBase58(), '4900000'),
+        leg('t_1', feePayer, '100000'),
+      ],
+    } as unknown as FakeStore;
+    const { service } = makeService({
+      solana: makeSolana({}),
+      account,
+      store,
+      spends: { feePayer } as unknown as SpendService,
+    });
+
+    const out = await service.list('u_test', { limit: 1 });
+
+    expect(out.transfers).toEqual([
+      expect.objectContaining({ id: 't_2', feeRaw: '100000' }),
+    ]);
   });
 
   it('catches up missed deposits on the first page only', async () => {
