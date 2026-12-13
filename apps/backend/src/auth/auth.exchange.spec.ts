@@ -344,6 +344,7 @@ function pendingUser(id: string, email: string): UsersRow {
     updatedAt: new Date('2026-01-01'),
     deletedAt: null,
     recoveryReleaseFrozenAt: null,
+    sendsBlockedAt: null,
   };
 }
 
@@ -396,6 +397,7 @@ describe('AuthService.exchange', () => {
           updatedAt: new Date('2026-01-01'),
           deletedAt: null,
           recoveryReleaseFrozenAt: null,
+          sendsBlockedAt: null,
         },
       ],
       smartAccounts: [
@@ -447,6 +449,7 @@ describe('AuthService.exchange', () => {
           updatedAt: new Date('2026-01-01'),
           deletedAt: null,
           recoveryReleaseFrozenAt: null,
+          sendsBlockedAt: null,
         },
       ],
       smartAccounts: [
@@ -516,6 +519,7 @@ describe('AuthService.exchange', () => {
           updatedAt: new Date('2026-01-01'),
           deletedAt: null,
           recoveryReleaseFrozenAt: null,
+          sendsBlockedAt: null,
         },
       ],
       smartAccounts: [
@@ -653,6 +657,7 @@ describe('AuthService.exchange', () => {
           updatedAt: new Date('2026-01-01'),
           deletedAt: null,
           recoveryReleaseFrozenAt: null,
+          sendsBlockedAt: null,
         },
       ],
       smartAccounts: [
@@ -892,6 +897,7 @@ describe('AuthService.exchange', () => {
           updatedAt: new Date('2026-01-01'),
           deletedAt: null,
           recoveryReleaseFrozenAt: null,
+          sendsBlockedAt: null,
         },
       ],
       smartAccounts: [

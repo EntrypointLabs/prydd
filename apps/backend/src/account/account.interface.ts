@@ -165,6 +165,8 @@ export interface UnsignedSpend {
   route: 'spending-limit' | 'two-signature';
   /** True when S2 must also sign, i.e. no spending limit admits the Spend. */
   needsApprovalSignature: boolean;
+  /** True when the fee payer also pays rent for a new token account. */
+  opensAccount: boolean;
 }
 
 export const PROVISIONING_CHAIN = Symbol('PROVISIONING_CHAIN');

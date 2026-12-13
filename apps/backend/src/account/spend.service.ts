@@ -189,6 +189,7 @@ export class SpendService {
       route: route.kind,
       /** Mobile needs this to know whether to ask Turnkey for a signature. */
       needsApprovalSignature: route.kind === 'two-signature',
+      opensAccount: openDestination !== null,
     };
   }
 

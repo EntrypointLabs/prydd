@@ -142,6 +142,7 @@ function makeService(opts: {
         updatedAt: new Date('2026-01-01'),
         deletedAt: null,
         recoveryReleaseFrozenAt: null,
+        sendsBlockedAt: null,
       },
     ],
     supportRequests: [

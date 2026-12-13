@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TransferController } from './transfer.controller';
 import { TransferService } from './transfer.service';
+import { SendLimitsService } from './send-limits';
 import { AccountModule } from '../account/account.module';
 import { SolanaModule } from '../solana/solana.module';
 import { TokensModule } from '../tokens/tokens.module';
@@ -36,7 +37,7 @@ import { PricesModule } from '../prices/prices.module';
     PricesModule,
   ],
   controllers: [TransferController],
-  providers: [TransferService],
+  providers: [TransferService, SendLimitsService],
   exports: [TransferService],
 })
 export class TransferModule {}

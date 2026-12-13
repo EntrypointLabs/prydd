@@ -384,6 +384,8 @@ export const users = pgTable('users', {
    * nothing, since their passkey plus their phone is threshold without us.
    */
   recoveryReleaseFrozenAt: timestamp('recovery_release_frozen_at'),
+  /** Set by hand to stop an Account that is abusing sponsored sends. */
+  sendsBlockedAt: timestamp('sends_blocked_at'),
   /**
    * Whether they want to be told when money arrives.
    *
@@ -2234,5 +2236,23 @@ export const bankBeneficiaries = pgTable(
       table.bankCode,
       table.accountNumber,
     ),
+  ],
+);
+
+/** One row per vault send whose fee, and any new token account, Prydd paid for. */
+export const sponsoredSends = pgTable(
+  'sponsored_sends',
+  {
+    intentId: text('intent_id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    opensAccount: boolean('opens_account').notNull(),
+    bankDeposit: boolean('bank_deposit').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('sponsored_sends_user_idx').on(t.userId, t.createdAt),
+    index('sponsored_sends_created_idx').on(t.createdAt),
   ],
 );
