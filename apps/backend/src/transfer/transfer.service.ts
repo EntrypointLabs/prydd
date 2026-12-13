@@ -878,6 +878,39 @@ export class TransferService {
   }
 
   /**
+   * The fee paid in each of these transactions, by signature. Read apart from
+   * the page, which can end between a payment and its fee.
+   */
+  private async feesAmong(
+    accountId: string,
+    signatures: string[],
+  ): Promise<Map<string, string>> {
+    if (signatures.length === 0) return new Map();
+    const rows = await this.db.client
+      .select({
+        signature: transfers.signature,
+        direction: transfers.direction,
+        toAddress: transfers.toAddress,
+        amountRaw: transfers.amountRaw,
+      })
+      .from(transfers)
+      .where(
+        and(
+          eq(transfers.smartAccountId, accountId),
+          eq(transfers.toAddress, this.spends.feePayer),
+          inArray(transfers.signature, signatures),
+        ),
+      );
+    return new Map(
+      rows.flatMap((row) =>
+        row.signature && this.isFeeLeg(row)
+          ? [[row.signature, row.amountRaw] as const]
+          : [],
+      ),
+    );
+  }
+
+  /**
    * Which of these signatures were the Consumer's own Earn deposits or
    * withdrawals. On chain they are a USDC leg and a receipt-token leg, and
    * neither says it was lending.
@@ -1180,14 +1213,13 @@ export class TransferService {
       const earn = signature ? earned.get(signature) : undefined;
       return earn ? { earn } : {};
     };
-    const fees = new Map(
-      page
-        .filter((r) => this.isFeeLeg(r))
-        .map((r) => [r.signature, r.amountRaw]),
+    const fees = await this.feesAmong(
+      account.id,
+      page.flatMap((r) => (r.signature ? [r.signature] : [])),
     );
     const feeFor = (row: (typeof page)[number]) => {
       if (this.isFeeLeg(row)) return { fee: true };
-      const feeRaw = fees.get(row.signature);
+      const feeRaw = row.signature ? fees.get(row.signature) : undefined;
       return feeRaw ? { feeRaw } : {};
     };
     const ramps = await this.ramps.forUser(userId, page);

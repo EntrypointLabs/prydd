@@ -1434,6 +1434,46 @@ describe('TransferService.list', () => {
     expect(page1.transfers[1].id).toBe('t_1');
   });
 
+  it('names a payment’s fee when the two fall on different pages', async () => {
+    const account = makeAccount();
+    const feePayer = Keypair.generate().publicKey.toBase58();
+    const leg = (id: string, toAddress: string, amountRaw: string) => ({
+      id,
+      smartAccountId: account.id,
+      signature: 'sig_paid',
+      direction: 'SEND',
+      mint: usdcMint,
+      amountRaw,
+      fromAddress: account.walletAddress,
+      toAddress,
+      status: 'CONFIRMED',
+      createdAt: new Date(2026, 0, 1),
+      confirmedAt: null,
+      kind: 'transfer',
+      decimals: 6,
+      usdValue: null,
+    });
+    const store = {
+      smartAccounts: [account],
+      transfers: [
+        leg('t_2', Keypair.generate().publicKey.toBase58(), '4900000'),
+        leg('t_1', feePayer, '100000'),
+      ],
+    } as unknown as FakeStore;
+    const { service } = makeService({
+      solana: makeSolana({}),
+      account,
+      store,
+      spends: { feePayer } as unknown as SpendService,
+    });
+
+    const out = await service.list('u_test', { limit: 1 });
+
+    expect(out.transfers).toEqual([
+      expect.objectContaining({ id: 't_2', feeRaw: '100000' }),
+    ]);
+  });
+
   it('catches up missed deposits on the first page only', async () => {
     const { service, reconciler } = makeService({ solana: makeSolana({}) });
 
