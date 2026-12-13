@@ -53,9 +53,15 @@ describePg('SendLimitsService (Postgres)', () => {
     intentId = `intent-${++n}`,
   ) => service.reserve(userId, { intentId, destination, opensAccount });
   const code = (value: string) => ({ code: value });
+  /** Moves what was sent out of the per-minute window. */
+  const aMomentLater = () =>
+    pool.query(
+      `UPDATE sponsored_sends SET created_at = created_at - interval '2 minutes'`,
+    );
 
   it('stops new recipients at the limit but not known ones', async () => {
     for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await aMomentLater();
 
     await expect(send('ada')).rejects.toMatchObject(
       code('NEW_RECIPIENT_LIMIT'),
@@ -74,11 +80,13 @@ describePg('SendLimitsService (Postgres)', () => {
     );
   });
 
-  it('refuses a second submit of an intent in flight', async () => {
-    await send('ada', true, 'fresh', 'same');
+  it('counts a retried intent once', async () => {
+    for (let i = 0; i < 10; i++) await send('ada', true, 'fresh', 'same');
+    await aMomentLater();
 
-    await expect(send('ada', true, 'fresh', 'same')).rejects.toMatchObject(
-      code('SEND_IN_PROGRESS'),
+    for (let i = 1; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await expect(send('ada')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
     );
   });
 
@@ -95,20 +103,34 @@ describePg('SendLimitsService (Postgres)', () => {
       `INSERT INTO fiat_orders VALUES ('o', 'ada', '{"instructions":{"depositAddress":"bank"}}')`,
     );
     for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await aMomentLater();
 
     await expect(send('ada', true, 'bank')).resolves.toBeUndefined();
     await expect(send('obi', true, 'bank')).resolves.toBeUndefined();
   });
 
-  it('caps every send, to anyone', async () => {
-    for (let i = 0; i < SEND_LIMITS.sendsPerDay; i++) await send('ada', false);
-
-    await expect(send('ada', false)).rejects.toMatchObject(
-      code('DAILY_SEND_LIMIT'),
+  const sentAgo = (minutes: number, times: number) =>
+    pool.query(
+      `INSERT INTO sponsored_sends
+       SELECT 'old-' || n, 'ada', false, false,
+              localtimestamp - make_interval(mins => $1::int)
+       FROM generate_series(1, $2) n`,
+      [minutes, times],
     );
+
+  it.each([
+    [0, SEND_LIMITS.sendsPerMinute, 'SEND_RATE_LIMIT'],
+    [30, SEND_LIMITS.sendsPerHour, 'SEND_RATE_LIMIT'],
+    [120, SEND_LIMITS.sendsPerDay, 'DAILY_SEND_LIMIT'],
+  ])('caps sends made %i minutes ago', async (minutes, times, refusal) => {
+    await sentAgo(minutes, times);
+
+    await expect(send('ada', false)).rejects.toMatchObject(code(refusal));
+    await expect(send('obi', false)).resolves.toBeUndefined();
   });
 
-  it('refuses a blocked Account', async () => {
+  it('refuses a blocked Account anything new, but lets a retry recover', async () => {
+    await send('ada', false, 'fresh', 'earlier');
     await pool.query(
       `UPDATE users SET sends_blocked_at = now() WHERE id = 'ada'`,
     );
@@ -116,5 +138,8 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('ada', false)).rejects.toMatchObject(
       code('SENDS_BLOCKED'),
     );
+    await expect(
+      send('ada', false, 'fresh', 'earlier'),
+    ).resolves.toBeUndefined();
   });
 });

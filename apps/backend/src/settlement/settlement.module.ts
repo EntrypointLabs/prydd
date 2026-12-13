@@ -1,3 +1,4 @@
+import { SendLimitsModule } from '../transfer/send-limits';
 import { Module } from '@nestjs/common';
 import { SolanaModule } from '../solana/solana.module';
 import { PaymentModule } from '../payment/payment.module';
@@ -51,6 +52,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     SettlementAuthorityModule,
     SpendModule,
     CapabilityModule,
+    SendLimitsModule,
   ],
   controllers: [
     ...(blockradarWebhookEnabled ? [BlockradarWebhookController] : []),

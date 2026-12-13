@@ -32,7 +32,6 @@ import {
   UnsupportedMintError,
   BelowRentMinimumError,
   InsufficientSolError,
-  SendRefusedError,
 } from './transfer.errors';
 
 interface AuthenticatedRequest extends Request {
@@ -49,8 +48,6 @@ interface AuthenticatedRequest extends Request {
  *   IntentExpiredError    -> 410 INTENT_EXPIRED
  *   PresenceProofRequired -> 428 PRESENCE_REQUIRED
  *   PresenceProofInvalid  -> 403 PRESENCE_INVALID
- *   SendRefusedError      -> 403 SENDS_BLOCKED, 409 SEND_IN_PROGRESS,
- *                            429 NEW_RECIPIENT_LIMIT / DAILY_SEND_LIMIT
  *   RpcUnavailableError   -> 502 RPC_UNAVAILABLE
  *
  * Service-thrown HttpException (e.g. NotFoundException from missing
@@ -118,15 +115,6 @@ export class TransferController {
         { code: err.code, message: err.message },
         HttpStatus.BAD_REQUEST,
       );
-    }
-    if (err instanceof SendRefusedError) {
-      const status = {
-        SENDS_BLOCKED: HttpStatus.FORBIDDEN,
-        NEW_RECIPIENT_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
-        DAILY_SEND_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
-        SEND_IN_PROGRESS: HttpStatus.CONFLICT,
-      }[err.code];
-      throw new HttpException({ code: err.code, message: err.message }, status);
     }
     if (err instanceof UnsupportedMintError) {
       throw new HttpException(

@@ -1,3 +1,4 @@
+import { SendLimitsModule } from '../transfer/send-limits';
 import { TurnkeyModule } from '../turnkey/turnkey.module';
 import { EARN_RECORDS, DrizzleEarnRecords } from './earn-records';
 import { DbModule } from '../db/db.module';
@@ -13,6 +14,7 @@ import { EarnService } from './earn.service';
 import { EarnSnapshotJob } from './earn-snapshot.job';
 @Module({
   imports: [
+    SendLimitsModule,
     SpendModule,
     SolanaModule,
     SettlementAuthorityModule,

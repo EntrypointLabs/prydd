@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TransferController } from './transfer.controller';
 import { TransferService } from './transfer.service';
-import { SendLimitsService } from './send-limits';
+import { SendLimitsModule } from './send-limits';
 import { AccountModule } from '../account/account.module';
 import { SolanaModule } from '../solana/solana.module';
 import { TokensModule } from '../tokens/tokens.module';
@@ -35,9 +35,10 @@ import { PricesModule } from '../prices/prices.module';
     FeePayerWatchModule,
     // Values a send in dollars at the moment it is submitted.
     PricesModule,
+    SendLimitsModule,
   ],
   controllers: [TransferController],
-  providers: [TransferService, SendLimitsService],
+  providers: [TransferService],
   exports: [TransferService],
 })
 export class TransferModule {}

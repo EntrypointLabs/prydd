@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import { sendRefusal } from "@/utils/sendRefusal";
 import {
   addPendingSwap,
   removePendingSwap,
@@ -235,7 +236,10 @@ export function useExecuteSwap() {
       } catch (error) {
         Sentry.captureException(error, { tags: { surface: "swap" } });
         flow.failed(error);
-        return { status: "failed", message: SOMETHING_WRONG };
+        return {
+          status: "failed",
+          message: sendRefusal(error) ?? SOMETHING_WRONG,
+        };
       } finally {
         setIsExecuting(false);
       }

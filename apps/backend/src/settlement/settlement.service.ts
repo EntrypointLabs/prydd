@@ -1,3 +1,5 @@
+import { SendLimitsService } from '../transfer/send-limits';
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { createPublicKey, verify } from 'node:crypto';
 import { VersionedTransaction } from '@solana/web3.js';
@@ -80,6 +82,7 @@ export class SettlementService implements OnModuleInit {
     private readonly provisioning: SettlementProvisioningService,
     private readonly spends: SpendService,
     private readonly confirmation: SettlementConfirmationService,
+    private readonly limits: SendLimitsService,
   ) {}
 
   onModuleInit(): void {
@@ -335,6 +338,13 @@ export class SettlementService implements OnModuleInit {
     if (endpoint.provider !== 'direct_usdc') {
       throw new FiatSettlementDisabledError();
     }
+    await this.limits.reserve(intent.consumerId, {
+      intentId: createHash('sha256')
+        .update(submittedMessageBase64)
+        .digest('hex'),
+      destination: '',
+      opensAccount: false,
+    });
     const signature = await this.spends.submit(consumerSignedTxBase64);
 
     // Record the signature and move the attempt live, then transition the

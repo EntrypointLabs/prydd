@@ -1,3 +1,4 @@
+import { SendLimitsService } from '../transfer/send-limits';
 import 'reflect-metadata';
 import { type INestApplication } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
@@ -30,6 +31,7 @@ describe('EarnController history', () => {
       controllers: [EarnController],
       providers: [
         { provide: EarnService, useValue: earn },
+        { provide: SendLimitsService, useValue: {} },
         ...consumerSessionProviders(),
       ],
     }).compile();

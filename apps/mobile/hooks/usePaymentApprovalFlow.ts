@@ -12,6 +12,7 @@ import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { signPresenceProof } from "@/modules/hardware-key/src/presence";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { useAuth } from "@/contexts/AuthContext";
+import { sendRefusal } from "@/utils/sendRefusal";
 import {
   apiClient,
   apiErrorStatus,
@@ -203,6 +204,11 @@ export function usePaymentApprovalFlow() {
         // Both unreachable: keep the bytes so a retry is safe.
       }
       flow.failed(err);
+      const refusal = sendRefusal(err);
+      if (refusal) {
+        setPhase(problem("paused", "Not paid yet", refusal, true));
+        return;
+      }
       setPhase(
         problem(
           "paused",

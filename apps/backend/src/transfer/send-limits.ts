@@ -1,8 +1,33 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { and, count, eq, gte, sql } from 'drizzle-orm';
+import {
+  CanActivate,
+  ExecutionContext,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  Module,
+} from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { and, count, eq, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
-import { SendRefusedError } from './transfer.errors';
+
+const REFUSAL_STATUS = {
+  SENDS_BLOCKED: HttpStatus.FORBIDDEN,
+  SEND_RATE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+  DAILY_SEND_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+  NEW_RECIPIENT_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+} as const;
+
+/** A transaction Prydd will not pay the network costs for. */
+export class SendRefusedError extends HttpException {
+  constructor(
+    readonly code: keyof typeof REFUSAL_STATUS,
+    message: string,
+  ) {
+    super({ code, message }, REFUSAL_STATUS[code]);
+  }
+}
 
 /**
  * Prydd pays the fee on a vault send, and the rent when the recipient has no
@@ -15,12 +40,35 @@ import { SendRefusedError } from './transfer.errors';
 export const SEND_LIMITS = {
   newRecipientsPerDay: 3,
   newBankDepositsPerDay: 20,
+  sendsPerMinute: 3,
+  sendsPerHour: 15,
   sendsPerDay: 50,
   /** Across everyone, so more Accounts cannot multiply the loss. */
   allNewRecipientsPerDay: 100,
 } as const;
 
-const DAY_MS = 24 * 60 * 60_000;
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+const SEND_WINDOWS = [
+  {
+    ms: DAY_MS,
+    max: SEND_LIMITS.sendsPerDay,
+    code: 'DAILY_SEND_LIMIT',
+    message: 'You have reached today’s limit. Try again tomorrow.',
+  },
+  {
+    ms: 60 * MINUTE_MS,
+    max: SEND_LIMITS.sendsPerHour,
+    code: 'SEND_RATE_LIMIT',
+    message: 'Too many transactions. Try again in an hour.',
+  },
+  {
+    ms: MINUTE_MS,
+    max: SEND_LIMITS.sendsPerMinute,
+    code: 'SEND_RATE_LIMIT',
+    message: 'Too many transactions. Try again in a minute.',
+  },
+] as const;
 
 interface Send {
   destination: string;
@@ -39,7 +87,11 @@ export class SendLimitsService {
     await this.check(this.db.client, userId, send);
   }
 
-  /** Counts the send against the limits, atomically with checking them. */
+  /**
+   * Counts the send against the limits, atomically with checking them. The same
+   * intent again is a retry of one signed transaction: not a second send, and
+   * refusing it would hide the outcome of the first from the phone.
+   */
   async reserve(
     userId: string,
     send: Send & { intentId: string },
@@ -48,33 +100,43 @@ export class SendLimitsService {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
       );
+      const [seen] = await tx
+        .select({ userId: sponsoredSends.userId })
+        .from(sponsoredSends)
+        .where(eq(sponsoredSends.intentId, send.intentId));
+      if (seen?.userId === userId) return;
       const bankDeposit = await this.check(tx, userId, send);
-      const [row] = await tx
-        .insert(sponsoredSends)
-        .values({
-          intentId: send.intentId,
-          userId,
-          opensAccount: send.opensAccount,
-          bankDeposit,
-        })
-        .onConflictDoNothing()
-        .returning();
-      // A second submit of one intent must not share the first's reservation:
-      // its failure would release a send that the first one broadcast.
-      if (!row) {
-        throw new SendRefusedError(
-          'SEND_IN_PROGRESS',
-          'This send is already being submitted.',
-        );
-      }
+      await tx.insert(sponsoredSends).values({
+        intentId: send.intentId,
+        userId,
+        opensAccount: send.opensAccount,
+        bankDeposit,
+      });
     });
   }
 
-  /** For a send that was never broadcast. */
+  /**
+   * Only for a failure that proves nothing reached the chain. A timeout does
+   * not: the RPC may have taken the transaction and lost the reply.
+   */
   async release(intentId: string): Promise<void> {
     await this.db.client
       .delete(sponsoredSends)
       .where(eq(sponsoredSends.intentId, intentId));
+  }
+
+  private async assertNotBlocked(db: Executor, userId: string): Promise<void> {
+    const [user] = await db
+      .select({ blockedAt: users.sendsBlockedAt })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (user?.blockedAt) {
+      this.refuse(
+        userId,
+        'SENDS_BLOCKED',
+        'Sending is turned off for your account. Contact support.',
+      );
+    }
   }
 
   /** Throws if refused; otherwise says whether this pays a bank deposit. */
@@ -83,16 +145,14 @@ export class SendLimitsService {
     userId: string,
     send: Send,
   ): Promise<boolean> {
-    const [user] = await db
-      .select({ blockedAt: users.sendsBlockedAt })
-      .from(users)
-      .where(eq(users.id, userId));
-    if (user?.blockedAt) {
-      this.refuse(userId, 'SENDS_BLOCKED', 'Sending is turned off.');
-    }
+    await this.assertNotBlocked(db, userId);
 
-    const since = gte(sponsoredSends.createdAt, new Date(Date.now() - DAY_MS));
-    const mine = and(since, eq(sponsoredSends.userId, userId));
+    // Compared on the database's clock, which also wrote created_at.
+    const within = (ms: number) =>
+      sql`${sponsoredSends.createdAt} >= localtimestamp - make_interval(secs => ${ms / 1000}::double precision)`;
+    const since = within(DAY_MS);
+    const own = eq(sponsoredSends.userId, userId);
+    const mine = and(since, own);
     const sent = async (where: ReturnType<typeof and>) => {
       const [row] = await db
         .select({ n: count() })
@@ -101,8 +161,10 @@ export class SendLimitsService {
       return row.n;
     };
 
-    if ((await sent(mine)) >= SEND_LIMITS.sendsPerDay) {
-      this.refuse(userId, 'DAILY_SEND_LIMIT', 'Daily send limit reached.');
+    for (const window of SEND_WINDOWS) {
+      if ((await sent(and(within(window.ms), own))) >= window.max) {
+        this.refuse(userId, window.code, window.message);
+      }
     }
 
     const [order] = await db
@@ -134,7 +196,7 @@ export class SendLimitsService {
       this.refuse(
         userId,
         'NEW_RECIPIENT_LIMIT',
-        'Daily limit for new recipients reached.',
+        'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
       );
     }
     return bankDeposit;
@@ -149,3 +211,29 @@ export class SendLimitsService {
     throw new SendRefusedError(code, message);
   }
 }
+
+/** For the submit routes whose service does not reserve the send itself. */
+@Injectable()
+export class SponsoredSendGuard implements CanActivate {
+  constructor(private readonly limits: SendLimitsService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const req = context.switchToHttp().getRequest<{
+      user: { userId: string };
+      body?: { signedTxBase64?: unknown };
+    }>();
+    const signed = String(req.body?.signedTxBase64);
+    await this.limits.reserve(req.user.userId, {
+      intentId: createHash('sha256').update(signed).digest('hex'),
+      destination: '',
+      opensAccount: false,
+    });
+    return true;
+  }
+}
+
+@Module({
+  providers: [SendLimitsService, SponsoredSendGuard],
+  exports: [SendLimitsService, SponsoredSendGuard],
+})
+export class SendLimitsModule {}

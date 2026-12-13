@@ -1,3 +1,4 @@
+import { SponsoredSendGuard } from '../transfer/send-limits';
 import {
   Body,
   Controller,
@@ -116,6 +117,7 @@ export class SwapController {
   }
 
   @Post('submit')
+  @UseGuards(SponsoredSendGuard)
   async submit(
     @Req() req: AuthenticatedRequest,
     @Body(new ZodValidationPipe(SwapSubmitRequestSchema))

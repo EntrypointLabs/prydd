@@ -1,3 +1,4 @@
+import { SponsoredSendGuard } from '../transfer/send-limits';
 import {
   Body,
   Controller,
@@ -76,7 +77,9 @@ export class EarnController {
   ) {
     return this.earn.prepare(req.user.userId, dto.quoteId);
   }
-  @Post('submit') submit(
+  @Post('submit')
+  @UseGuards(SponsoredSendGuard)
+  submit(
     @Req() req: AuthenticatedRequest,
     @Body(new ZodValidationPipe(submitSchema)) dto: { signedTxBase64: string },
   ) {

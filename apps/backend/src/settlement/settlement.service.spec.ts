@@ -1,3 +1,4 @@
+import type { SendLimitsService } from '../transfer/send-limits';
 import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
@@ -217,6 +218,7 @@ function makeService(deps: {
     deps.provisioning,
     deps.spends,
     deps.confirmation ?? makeConfirmation(),
+    { reserve: () => Promise.resolve() } as unknown as SendLimitsService,
   );
   service.onModuleInit();
   return service;
