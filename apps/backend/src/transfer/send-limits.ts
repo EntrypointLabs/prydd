@@ -89,7 +89,8 @@ export class SendLimitsService {
 
   /**
    * Counts the send against the limits, atomically with checking them. The same
-   * intent again is a retry of one signed transaction, so it is not a second.
+   * intent again is a retry of one signed transaction: not a second send, and
+   * refusing it would hide the outcome of the first from the phone.
    */
   async reserve(
     userId: string,
@@ -99,7 +100,6 @@ export class SendLimitsService {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
       );
-      await this.assertNotBlocked(tx, userId);
       const [seen] = await tx
         .select({ userId: sponsoredSends.userId })
         .from(sponsoredSends)

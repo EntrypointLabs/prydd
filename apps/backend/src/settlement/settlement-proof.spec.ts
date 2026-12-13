@@ -1,3 +1,4 @@
+import type { SendLimitsService } from '../transfer/send-limits';
 import {
   Keypair,
   SystemProgram,
@@ -47,6 +48,7 @@ function harness() {
     {} as SettlementProvisioningService,
     {} as SpendService,
     {} as SettlementConfirmationService,
+    {} as SendLimitsService,
   );
   return { service, tx, consumer, query };
 }

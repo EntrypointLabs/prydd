@@ -129,7 +129,7 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('obi', false)).resolves.toBeUndefined();
   });
 
-  it('refuses a blocked Account, retries included', async () => {
+  it('refuses a blocked Account anything new, but lets a retry recover', async () => {
     await send('ada', false, 'fresh', 'earlier');
     await pool.query(
       `UPDATE users SET sends_blocked_at = now() WHERE id = 'ada'`,
@@ -138,8 +138,8 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('ada', false)).rejects.toMatchObject(
       code('SENDS_BLOCKED'),
     );
-    await expect(send('ada', false, 'fresh', 'earlier')).rejects.toMatchObject(
-      code('SENDS_BLOCKED'),
-    );
+    await expect(
+      send('ada', false, 'fresh', 'earlier'),
+    ).resolves.toBeUndefined();
   });
 });
