@@ -26,7 +26,10 @@ import { AttestationService } from './attestation.service';
 import {
   ANDROID_PACKAGE_NAME,
   KeyAttestationVerifier,
+  RELEASE_SIGNING_CERT,
   assertApplication,
+  assertFingerprintBound,
+  assertSignedBy,
   parseKeyDescription,
 } from './key-attestation.verifier';
 
@@ -75,7 +78,24 @@ function authDataWith(aaguid: string): Uint8Array {
  * A KeyDescription the way an Android device emits one, with the application
  * id carried in the software-enforced list under its explicit tag.
  */
-function keyDescription(packageNames: string[] | null): ArrayBuffer {
+function keyDescription(
+  packageNames: string[] | null,
+  auth: { noAuthRequired?: boolean; type?: number; timeout?: number } = {},
+): ArrayBuffer {
+  const tagged = (tagNumber: number, value: asn1js.AsnType) =>
+    new asn1js.Constructed({
+      idBlock: { tagClass: 3, tagNumber },
+      value: [value as asn1js.BaseBlock],
+    });
+  const teeEnforced = [
+    ...(auth.noAuthRequired ? [tagged(503, new asn1js.Null())] : []),
+    ...(auth.type === undefined
+      ? []
+      : [tagged(504, new asn1js.Integer({ value: auth.type }))]),
+    ...(auth.timeout === undefined
+      ? []
+      : [tagged(505, new asn1js.Integer({ value: auth.timeout }))]),
+  ];
   const applicationId = packageNames
     ? new asn1js.Sequence({
         value: [
@@ -92,7 +112,13 @@ function keyDescription(packageNames: string[] | null): ArrayBuffer {
                 }),
             ),
           }),
-          new asn1js.Set({ value: [] }),
+          new asn1js.Set({
+            value: [
+              new asn1js.OctetString({
+                valueHex: Buffer.from(RELEASE_SIGNING_CERT, 'hex'),
+              }),
+            ],
+          }),
         ],
       })
     : null;
@@ -117,7 +143,7 @@ function keyDescription(packageNames: string[] | null): ArrayBuffer {
       new asn1js.OctetString({ valueHex: Buffer.from(NONCE, 'utf8') }),
       new asn1js.OctetString({ valueHex: Buffer.alloc(0) }),
       softwareEnforced,
-      new asn1js.Sequence({ value: [] }),
+      new asn1js.Sequence({ value: teeEnforced }),
     ],
   }).toBER();
 }
@@ -248,10 +274,45 @@ describe('parseKeyDescription', () => {
   });
 });
 
+describe('a key we will enrol', () => {
+  const read = (auth: Parameters<typeof keyDescription>[1]) =>
+    parseKeyDescription(keyDescription([ANDROID_PACKAGE_NAME], auth));
+
+  it('comes from a build we signed', () => {
+    const { signingCerts } = read({});
+
+    expect(() =>
+      assertSignedBy(signingCerts, [RELEASE_SIGNING_CERT]),
+    ).not.toThrow();
+    expect(() => assertSignedBy(signingCerts, ['ab'.repeat(32)])).toThrow(
+      /did not sign/,
+    );
+  });
+
+  it.each([{ type: 2 }, { type: 2, timeout: 5 }])(
+    'asks for a biometric: %o',
+    (auth) => {
+      expect(() => assertFingerprintBound(read(auth))).not.toThrow();
+    },
+  );
+
+  it.each([
+    {},
+    { noAuthRequired: true },
+    { type: 2, noAuthRequired: true },
+    { type: 1 },
+    { type: 3 },
+    { type: 0xffffffff },
+    { type: 2, timeout: 3600 },
+  ])('is refused when it can sign without one: %o', (auth) => {
+    expect(() => assertFingerprintBound(read(auth))).toThrow(/biometric/);
+  });
+});
+
 describe('KeyAttestationVerifier', () => {
   it('rejects input that is not a JSON chain', async () => {
     await expect(
-      new KeyAttestationVerifier().verify(
+      new KeyAttestationVerifier(config()).verify(
         Buffer.from('nonsense').toString('base64'),
         NONCE,
       ),
@@ -260,7 +321,7 @@ describe('KeyAttestationVerifier', () => {
 
   it('rejects an empty chain', async () => {
     await expect(
-      new KeyAttestationVerifier().verify(
+      new KeyAttestationVerifier(config()).verify(
         Buffer.from('[]').toString('base64'),
         NONCE,
       ),
@@ -277,7 +338,7 @@ describe('KeyAttestationVerifier', () => {
     // chain check has to be what stops it: an unrooted chain is untrusted
     // regardless of what its extensions claim.
     await expect(
-      new KeyAttestationVerifier().verify(blob, NONCE),
+      new KeyAttestationVerifier(config()).verify(blob, NONCE),
     ).rejects.toThrow(/does not terminate at a Google attestation root/);
   });
 });
