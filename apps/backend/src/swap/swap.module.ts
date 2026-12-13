@@ -1,3 +1,4 @@
+import { SendLimitsModule } from '../transfer/send-limits';
 import { Module } from '@nestjs/common';
 
 import { SpendModule } from '../account/spend.module';
@@ -14,7 +15,7 @@ import { FiatOrderPayees, SWAP_PAYEES } from './swap-payees';
 import { FIAT_STORE, PgFiatStore } from '../fiat/fiat.repository';
 
 @Module({
-  imports: [SpendModule, SettlementAuthorityModule],
+  imports: [SendLimitsModule, SpendModule, SettlementAuthorityModule],
   controllers: [SwapController],
   providers: [
     SwapService,

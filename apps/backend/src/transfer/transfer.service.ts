@@ -636,7 +636,6 @@ export class TransferService {
         ? await this.spends.submit(req.signedTxBase64)
         : await this.solana.sendRawTransaction(req.signedTxBase64);
     } catch (err) {
-      if (intent.vaultSpend) await this.limits.release(intent.intentId);
       // The response carries a code and nothing else, deliberately: a Consumer
       // has no use for an RPC's wording and it may name our infrastructure. But
       // the reason has to survive somewhere, or a refused send reads as nothing
@@ -647,6 +646,8 @@ export class TransferService {
       );
       const feePayerShort = isFeePayerShortfall(err);
       if (feePayerShort) {
+        // Refused in preflight, so the allowance was not used.
+        if (intent.vaultSpend) await this.limits.release(intent.intentId);
         this.logger.error(
           `transfer.submit.fee_payer_short intent_id=${req.intentId}`,
         );

@@ -1,3 +1,4 @@
+import { SendLimitsModule } from '../transfer/send-limits';
 import { Module } from '@nestjs/common';
 import { CapabilityModule } from '../capability/capability.module';
 import { SettlementModule } from '../settlement/settlement.module';
@@ -14,7 +15,13 @@ import { PaymentModule } from './payment.module';
  */
 @Module({
   // TransferModule checks the device key's presence proof, as for a send.
-  imports: [PaymentModule, CapabilityModule, SettlementModule, TransferModule],
+  imports: [
+    SendLimitsModule,
+    PaymentModule,
+    CapabilityModule,
+    SettlementModule,
+    TransferModule,
+  ],
   controllers: [PendingPaymentController],
 })
 export class PendingPaymentModule {}

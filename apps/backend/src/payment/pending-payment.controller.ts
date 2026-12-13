@@ -1,3 +1,4 @@
+import { SponsoredSendGuard } from '../transfer/send-limits';
 import {
   Body,
   Controller,
@@ -208,7 +209,7 @@ export class PendingPaymentController {
   }
 
   @Post(':reference/submit')
-  @UseGuards(PayWithPryddEnabledGuard)
+  @UseGuards(PayWithPryddEnabledGuard, SponsoredSendGuard)
   async submit(
     @Req() req: AuthenticatedRequest,
     @Param('reference') reference: string,

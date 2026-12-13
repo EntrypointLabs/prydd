@@ -9,6 +9,7 @@ import { Buffer } from "buffer";
 import { toByteArray, fromByteArray } from "base64-js";
 import { VersionedTransaction } from "@solana/web3.js";
 import { useAccount, ACCOUNT_QUERY_KEY } from "@/hooks/useAccount";
+import { sendRefusal } from "@/utils/sendRefusal";
 import { settleTransferInFeed } from "@/utils/transferFeed";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { signPresenceProof } from "@/modules/hardware-key/src/presence";
@@ -316,6 +317,9 @@ export function useSendExecutor() {
             } else if (err?.data?.code === "UNSUPPORTED_MINT") {
               flow.failed(err.data.code);
               return { status: "failed", reason: TOKEN_CANNOT_BE_SENT };
+            } else if (sendRefusal(err)) {
+              flow.failed(err.data.code);
+              return { status: "failed", reason: sendRefusal(err)! };
             } else {
               throw err;
             }
@@ -432,6 +436,12 @@ export function useSendExecutor() {
           }
           if (code === "RPC_UNAVAILABLE") {
             toastFailed(NETWORK_BUSY, err);
+            return;
+          }
+          const refusal = sendRefusal(err);
+          if (refusal) {
+            pendingCrypto = null;
+            toastFailed(refusal, err);
             return;
           }
           // Ambiguous failure after retry: keep the signed intent so the next
