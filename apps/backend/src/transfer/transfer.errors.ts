@@ -96,3 +96,18 @@ export class PresenceProofInvalidError extends Error {
     this.name = 'PresenceProofInvalidError';
   }
 }
+
+/** A send Prydd will not pay the network costs for. */
+export class SendRefusedError extends Error {
+  constructor(
+    readonly code:
+      | 'SENDS_BLOCKED'
+      | 'NEW_RECIPIENT_LIMIT'
+      | 'DAILY_SEND_LIMIT'
+      | 'SEND_IN_PROGRESS',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SendRefusedError';
+  }
+}

@@ -65,6 +65,7 @@ import {
   InsufficientSolError,
 } from './transfer.errors';
 import { verifyPresenceProof } from './presence-proof';
+import { SendLimitsService } from './send-limits';
 import {
   APPROVAL_SIGNER_STORE,
   type ApprovalSignerStore,
@@ -120,6 +121,7 @@ interface IntentRecord {
    * the device a signature short and has to be completed before broadcast.
    */
   vaultSpend: boolean;
+  opensAccount?: boolean;
   /**
    * True when the route needs S2 on the transaction. Recorded at prepare so
    * submit can tell which proof of presence to insist on without trusting the
@@ -176,6 +178,7 @@ export class TransferService {
     private readonly reconciler: ReconcilerService,
     private readonly ramps: RampActivityService,
     @Inject(TOKEN_PRICE_PROVIDER) private readonly prices: TokenPriceProvider,
+    private readonly limits: SendLimitsService,
     @Optional() private readonly feePayer?: FeePayerWatchService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {
@@ -479,6 +482,13 @@ export class TransferService {
       bothKeys: true,
     });
 
+    // Refused here so the Consumer hears it before Face ID. submit() is what
+    // enforces it.
+    await this.limits.assertAllowed(userId, {
+      destination: req.toAddress,
+      opensAccount: spend.opensAccount,
+    });
+
     const intentId = createId();
     const now = Date.now();
     const expiresAt =
@@ -497,6 +507,7 @@ export class TransferService {
       messageBase64: spend.messageBase64,
       decimals,
       vaultSpend: true,
+      opensAccount: spend.opensAccount,
       needsApprovalSignature: spend.needsApprovalSignature,
       createdAt: now,
       expiresAt,
@@ -604,6 +615,13 @@ export class TransferService {
     //     the Consumer's own balance into their own vault.
     if (intent.vaultSpend) {
       await this.requirePresence(userId, intent, signedTx, req.presenceProof);
+      await this.limits.reserve(userId, {
+        intentId: intent.intentId,
+        destination: intent.toAddress,
+        // Intents prepared before this field existed are counted as the
+        // costly kind.
+        opensAccount: intent.opensAccount ?? true,
+      });
     }
 
     // 4. Broadcast. RPC failure -> RPC_UNAVAILABLE (502) with NO DB write, so
@@ -618,6 +636,7 @@ export class TransferService {
         ? await this.spends.submit(req.signedTxBase64)
         : await this.solana.sendRawTransaction(req.signedTxBase64);
     } catch (err) {
+      if (intent.vaultSpend) await this.limits.release(intent.intentId);
       // The response carries a code and nothing else, deliberately: a Consumer
       // has no use for an RPC's wording and it may name our infrastructure. But
       // the reason has to survive somewhere, or a refused send reads as nothing

@@ -20,6 +20,7 @@ import type { ApprovalSignerStore } from '../turnkey/approval-signer.store';
 import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { presencePreimage } from './presence-proof';
+import type { SendLimitsService } from './send-limits';
 import {
   InvalidRecipientError,
   IntentExpiredError,
@@ -351,6 +352,7 @@ function makeService(opts: {
   prices?: Record<string, { usdPrice: number; decimals: number }>;
   /** Ramp details of bank payout orders, by order id. */
   payouts?: Record<string, unknown>;
+  limits?: Partial<SendLimitsService>;
 }) {
   const account = opts.account ?? makeAccount();
   const store: FakeStore = opts.store ?? {
@@ -421,6 +423,11 @@ function makeService(opts: {
           ),
         ),
     } as TokenPriceProvider,
+    (opts.limits ?? {
+      assertAllowed: () => Promise.resolve(),
+      reserve: () => Promise.resolve(),
+      release: () => Promise.resolve(),
+    }) as unknown as SendLimitsService,
   );
   return { service, store, account, reconciler };
 }
