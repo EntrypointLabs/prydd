@@ -26,9 +26,9 @@ const primary = Keypair.generate();
 const MERCHANT = Keypair.generate().publicKey.toBase58();
 const BLOCKHASH = '11111111111111111111111111111111';
 
-function config(): ConfigService {
+function config(enabled = true): ConfigService {
   const values: Record<string, unknown> = {
-    CHECKOUT_SWAP_ENABLED: true,
+    CHECKOUT_SWAP_ENABLED: enabled,
     CHECKOUT_GUARD_SECRET_KEY: b58(guardKey),
     CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY: b58(ownerKey),
     EXPO_PUBLIC_USDC_MINT_ADDRESS: USDC,
@@ -103,9 +103,15 @@ function fakeDb() {
   return { db: db as unknown as DbService, state };
 }
 
-function setup(opts: { statuses?: (string | null)[]; height?: number } = {}) {
+function setup(
+  opts: {
+    statuses?: (string | null)[];
+    height?: number;
+    enabled?: boolean;
+  } = {},
+) {
   const { db, state } = fakeDb();
-  const cfg = config();
+  const cfg = config(opts.enabled);
   const statuses = [...(opts.statuses ?? ['confirmed'])];
   const solana = {
     getRecentBlockhash: jest
@@ -178,6 +184,22 @@ describe('CheckoutSwapSettlement.submit', () => {
     expect(sent.signatures[guardIndex].some((b) => b !== 0)).toBe(true);
   });
 
+  it('broadcasts nothing new while switched off, but still names the guard', async () => {
+    const { settlement, auth } = setup({ enabled: false });
+    const { tx, pinned } = pinnedSwap();
+    tx.sign([primary]);
+    expect(settlement.guardAddress).toBe(guardKey.publicKey.toBase58());
+    await expect(
+      Promise.resolve().then(() =>
+        settlement.submit(
+          Buffer.from(tx.serialize()).toString('base64'),
+          pinned,
+        ),
+      ),
+    ).rejects.toThrow('switched off');
+    expect(auth.signAndSend).not.toHaveBeenCalled();
+  });
+
   it('refuses a transaction the shopper did not sign', async () => {
     const { settlement, auth } = setup();
     const { tx, pinned } = pinnedSwap();
@@ -222,6 +244,12 @@ describe('CheckoutSwapSettlement.forward', () => {
     expect(keys.some((k) => k.equals(ownerKey.publicKey))).toBe(true);
     expect(keys.some((k) => k.toBase58() === MERCHANT)).toBe(true);
     expect(sent.signatures.every((s) => s.some((b) => b !== 0))).toBe(true);
+  });
+
+  it('still pays out a Payment already in the pool once new ones are switched off', async () => {
+    const { settlement, solana } = setup({ enabled: false });
+    await settlement.forward('pi_1', '12000000', MERCHANT);
+    expect(solana.sendRawTransaction).toHaveBeenCalledTimes(1);
   });
 
   it('gives two same-sized forwards to one merchant different signatures', async () => {

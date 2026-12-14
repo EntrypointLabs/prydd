@@ -13,7 +13,6 @@ import {
 import { eq } from 'drizzle-orm';
 import { TOKEN_PROGRAM_ID, associatedTokenAddress } from '@prydd/smart-account';
 
-import { checkoutSwapEnabled } from '../account/checkout-swap.config';
 import { DbService } from '../db/db.service';
 import { checkoutSwapForwards } from '../db/schema';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
@@ -69,15 +68,14 @@ export class CheckoutSwapSettlement implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    if (!checkoutSwapEnabled(this.config)) return;
+    // Keyed on the secret, not on the feature switch: switching off new swaps
+    // must not strand a Payment already in the pool short of its Merchant.
+    const secret = this.config.get<string>(
+      'CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY',
+    );
+    if (!secret) return;
     this.owner = Keypair.fromSecretKey(
-      Uint8Array.from(
-        getBase58Encoder().encode(
-          this.config.getOrThrow<string>(
-            'CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY',
-          ),
-        ),
-      ),
+      Uint8Array.from(getBase58Encoder().encode(secret)),
     );
     this.rpc = new Connection(
       this.config.getOrThrow<string>('HELIUS_RPC_URL'),
@@ -311,7 +309,7 @@ export class CheckoutSwapSettlement implements OnModuleInit {
   private async landedStatus(
     signature: string,
   ): Promise<{ confirmationStatus: string | null; err: unknown } | null> {
-    if (!this.rpc) throw new Error('paying from held tokens is switched off');
+    if (!this.rpc) throw new Error('the settlement pool key is not configured');
     const { value } = await this.rpc.getSignatureStatuses([signature], {
       searchTransactionHistory: true,
     });
@@ -325,12 +323,13 @@ export class CheckoutSwapSettlement implements OnModuleInit {
   }
 
   private async blockHeight(): Promise<number> {
-    if (!this.rpc) throw new Error('paying from held tokens is switched off');
+    if (!this.rpc) throw new Error('the settlement pool key is not configured');
     return this.rpc.getBlockHeight('confirmed');
   }
 
   private ownerKeypair(): Keypair {
-    if (!this.owner) throw new Error('paying from held tokens is switched off');
+    if (!this.owner)
+      throw new Error('the settlement pool key is not configured');
     return this.owner;
   }
 }

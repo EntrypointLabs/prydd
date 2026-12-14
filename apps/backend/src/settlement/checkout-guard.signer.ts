@@ -17,27 +17,29 @@ import { SettlementMessageMismatchError } from './settlement.errors';
 @Injectable()
 export class CheckoutGuardSigner {
   private readonly keypair: Keypair | null;
+  private readonly enabled: boolean;
 
   constructor(config: ConfigService) {
-    this.keypair = checkoutSwapEnabled(config)
+    this.enabled = checkoutSwapEnabled(config);
+    const secret = config.get<string>('CHECKOUT_GUARD_SECRET_KEY');
+    this.keypair = secret
       ? Keypair.fromSecretKey(
-          Uint8Array.from(
-            getBase58Encoder().encode(
-              config.getOrThrow<string>('CHECKOUT_GUARD_SECRET_KEY'),
-            ),
-          ),
+          Uint8Array.from(getBase58Encoder().encode(secret)),
         )
       : null;
   }
 
-  /** Null while paying from held tokens is switched off. */
+  /**
+   * Known whenever the key is configured, even with paying from held tokens
+   * switched off: proofs of Payments already made still name it.
+   */
   get address(): string | null {
     return this.keypair?.publicKey.toBase58() ?? null;
   }
 
   signPinned(wireTxBase64: string, pinnedMessageBase64: string): string {
-    if (!this.keypair) {
-      throw new Error('the checkout guard is not configured');
+    if (!this.keypair || !this.enabled) {
+      throw new Error('paying from held tokens is switched off');
     }
     const tx = VersionedTransaction.deserialize(
       Buffer.from(wireTxBase64, 'base64'),
