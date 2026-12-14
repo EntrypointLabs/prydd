@@ -14,7 +14,11 @@ export class UnknownConsumerError extends Error {
 
 export class InsufficientBalanceError extends Error {
   readonly code = 'INSUFFICIENT_BALANCE';
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The Consumer holds other assets but has not turned on paying with them. */
+    readonly otherAssetsOff = false,
+  ) {
     super(message);
     this.name = 'InsufficientBalanceError';
   }

@@ -112,6 +112,8 @@ export const AuthorizeResponseSchema = z.union([
     sessionToken: z.string().optional(),
     /** Present while paying from held tokens is switched on. */
     route: z.enum(['spending-limit', 'checkout-swap']).optional(),
+    /** The Consumer holds other assets but has not turned on paying with them. */
+    otherAssetsOff: z.literal(true).optional(),
     payWith: z
       .object({
         mint: z.string(),

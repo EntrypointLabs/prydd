@@ -117,7 +117,7 @@ describe('PayWithService.options', () => {
       prices: { [BONK]: liquid(0.00002) },
       infos: { [BONK]: info() },
     });
-    const options = await service.options('c1', '12000000');
+    const { options } = await service.options('c1', '12000000');
 
     expect(options.map((o) => o.mint)).toEqual([USDC, BONK]);
     expect(options[0]).toMatchObject({
@@ -157,7 +157,7 @@ describe('PayWithService.options', () => {
       prices: { [SCAM]: liquid(1) },
       infos: { [SCAM]: info({ symbol: 'scam', name: 'Scam', honeypot: true }) },
     });
-    const options = await service.options('c1', '12000000');
+    const { options } = await service.options('c1', '12000000');
 
     expect(options.map((o) => [o.mint, o.verdict, o.reason])).toEqual([
       [USDC, 'not_enough', 'Not enough to cover this'],
@@ -178,7 +178,7 @@ describe('PayWithService.options', () => {
       policyExists: false,
       prices: { [BONK]: liquid(0.00002) },
     });
-    const options = await service.options('c1', '12000000');
+    const { options } = await service.options('c1', '12000000');
     expect(options.map((o) => o.mint)).toEqual([USDC]);
     expect(coingecko.tokenPrices).not.toHaveBeenCalled();
   });
@@ -192,7 +192,7 @@ describe('PayWithService.options', () => {
       spendingLimitPolicySeed: 3n,
       prices: { [BONK]: liquid(0.00002) },
     });
-    const options = await service.options('c1', '12000000');
+    const { options } = await service.options('c1', '12000000');
     expect(options.map((o) => o.mint)).toEqual([USDC]);
   });
 
@@ -206,9 +206,61 @@ describe('PayWithService.options', () => {
         prices: { [BONK]: liquid(0.00002) },
         ...over,
       });
-      const options = await service.options('c1', '12000000');
+      const { options } = await service.options('c1', '12000000');
       expect(options.map((o) => o.mint)).toEqual([USDC]);
     }
+  });
+
+  it.each([
+    ['other assets and no policy', { policyExists: false }, true],
+    ['the policy already', {}, false],
+    ['the feature off', { policyExists: false, enabled: false }, false],
+    ['another cluster', { policyExists: false, cluster: 'devnet' }, false],
+    [
+      'a Spending Limit where the policy would go',
+      { policyExists: false, spendingLimitPolicySeed: 3n },
+      false,
+    ],
+    [
+      'nothing but Dollars, SOL and Earn',
+      {
+        policyExists: false,
+        balances: [
+          usdc(50_000_000n),
+          {
+            mint: WRAPPED_SOL_MINT.toBase58(),
+            amountRaw: 10n ** 9n,
+            decimals: 9,
+          },
+          {
+            mint: Object.values(EARN_PROVIDERS)[0].receipt,
+            amountRaw: 10n ** 6n,
+            decimals: 6,
+          },
+          { mint: BONK, amountRaw: 0n, decimals: 5 },
+        ],
+      },
+      false,
+    ],
+  ])('with %s, otherAssetsOff is right', async (_name, over, expected) => {
+    const { service } = setup({
+      balances: [
+        usdc(50_000_000n),
+        { mint: BONK, amountRaw: 10n ** 15n, decimals: 5 },
+      ],
+      ...over,
+    });
+    const { otherAssetsOff } = await service.options('c1', '12000000');
+    expect(otherAssetsOff).toBe(expected);
+  });
+
+  it('does not claim other assets are off when the policy cannot be read', async () => {
+    const { service, chain } = setup({
+      balances: [{ mint: BONK, amountRaw: 10n ** 15n, decimals: 5 }],
+    });
+    (chain.exists as jest.Mock).mockRejectedValue(new Error('rpc down'));
+    const { otherAssetsOff } = await service.options('c1', '12000000');
+    expect(otherAssetsOff).toBe(false);
   });
 });
 
@@ -219,36 +271,50 @@ describe('PayWithService.decide', () => {
       prices: { [BONK]: liquid(0.00002) },
       infos: { [BONK]: info() },
     });
-    return { service, options: await service.options('c1', '12000000') };
+    return { service, payable: await service.options('c1', '12000000') };
   }
   const bonk = { mint: BONK, amountRaw: 10n ** 15n, decimals: 5 };
 
   it('pays from the only payable asset without asking', async () => {
-    const { service, options } = await optionsFor([usdc(1n), bonk]);
-    expect(service.decide(options, undefined)).toMatchObject({
+    const { service, payable } = await optionsFor([usdc(1n), bonk]);
+    expect(service.decide(payable, undefined)).toMatchObject({
       kind: 'pay',
       option: { mint: BONK },
     });
   });
 
   it('asks when more than one asset can pay', async () => {
-    const { service, options } = await optionsFor([usdc(50_000_000n), bonk]);
-    const decision = service.decide(options, undefined);
+    const { service, payable } = await optionsFor([usdc(50_000_000n), bonk]);
+    const decision = service.decide(payable, undefined);
     expect(decision.kind).toBe('choice');
   });
 
   it('honours a payable pick and refuses one that cannot pay', async () => {
-    const { service, options } = await optionsFor([usdc(1n), bonk]);
-    expect(service.decide(options, BONK)).toMatchObject({ kind: 'pay' });
-    expect(() => service.decide(options, USDC)).toThrow(
+    const { service, payable } = await optionsFor([usdc(1n), bonk]);
+    expect(service.decide(payable, BONK)).toMatchObject({ kind: 'pay' });
+    expect(() => service.decide(payable, USDC)).toThrow(
       PayWithUnavailableError,
     );
   });
 
   it('is INSUFFICIENT_BALANCE when nothing can pay', async () => {
-    const { service, options } = await optionsFor([usdc(1n)]);
-    expect(() => service.decide(options, undefined)).toThrow(
+    const { service, payable } = await optionsFor([usdc(1n)]);
+    expect(() => service.decide(payable, undefined)).toThrow(
       InsufficientBalanceError,
     );
+  });
+
+  it('says on the refusal that other assets are held but not turned on', () => {
+    const { service } = setup({ balances: [] });
+    for (const otherAssetsOff of [true, false]) {
+      let refusal: unknown;
+      try {
+        service.decide({ options: [], otherAssetsOff }, undefined);
+      } catch (err) {
+        refusal = err;
+      }
+      expect(refusal).toBeInstanceOf(InsufficientBalanceError);
+      expect(refusal).toMatchObject({ otherAssetsOff });
+    }
   });
 });

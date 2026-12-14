@@ -1,6 +1,7 @@
 import type { CheckoutStatus } from '@prydd/checkout-protocol';
 import { StatusSheet } from './StatusSheet';
 import { DoneCheck } from './glyphs';
+import { OtherAssetsNote } from './OtherAssetsNote';
 
 interface ResultProps {
   status: CheckoutStatus;
@@ -11,6 +12,8 @@ interface ResultProps {
   /** The status is the intent's own backend outcome, not a dismissed attempt. A
    * terminal `canceled` was voided by the merchant and cannot be paid again. */
   terminal?: boolean;
+  /** Holds other assets but has not turned on paying with them. */
+  otherAssetsOff?: boolean;
 }
 
 function NeutralDot() {
@@ -81,6 +84,7 @@ export function Result({
   pending = false,
   severed = false,
   terminal = false,
+  otherAssetsOff = false,
 }: ResultProps) {
   const isSuccess = status === 'succeeded' && !pending;
   const base = copyFor(status, pending, terminal);
@@ -93,6 +97,7 @@ export function Result({
         <h1 className="state-title">{base.title}</h1>
         <p className="state-detail">{detail}</p>
       </div>
+      {isSuccess && otherAssetsOff && <OtherAssetsNote />}
     </StatusSheet>
   );
 }

@@ -1,15 +1,20 @@
 import { StatusSheet } from './StatusSheet';
 import { CancelButton } from './PayButton';
+import { OtherAssetsNote } from './OtherAssetsNote';
 
 interface InsufficientBalanceProps {
   onCancel: () => void;
+  otherAssetsOff?: boolean;
 }
 
 /**
  * Shown when Balance is not enough to complete the Payment. Points the Consumer
  * to the Prydd app. No top-up and no KYC live inside the popup.
  */
-export function InsufficientBalance({ onCancel }: InsufficientBalanceProps) {
+export function InsufficientBalance({
+  onCancel,
+  otherAssetsOff = false,
+}: InsufficientBalanceProps) {
   return (
     <StatusSheet>
       <div className="payment-result" role="status">
@@ -19,6 +24,7 @@ export function InsufficientBalance({ onCancel }: InsufficientBalanceProps) {
           not been charged.
         </p>
       </div>
+      {otherAssetsOff && <OtherAssetsNote />}
       <div className="payment-actions">
         <a href="https://prydd.co" className="cta">
           Open Prydd

@@ -49,6 +49,12 @@ const EARN_RECEIPT_MINTS = new Set<string>([
   ...Object.values(JUPITER_EARN_ASSETS).map((a) => a.receipt),
 ]);
 
+export interface PayWithOptions {
+  options: RankedOption[];
+  /** The Consumer holds other assets but has not turned on paying with them. */
+  otherAssetsOff: boolean;
+}
+
 export type PayWithDecision =
   | { kind: 'pay'; option: RankedOption }
   | { kind: 'choice'; options: RankedOption[] };
@@ -85,18 +91,18 @@ export class PayWithService {
   async options(
     consumerId: string,
     usdcSettlementRaw: string,
-  ): Promise<RankedOption[]> {
+  ): Promise<PayWithOptions> {
     const account = await this.store.findByUserId(consumerId);
-    if (!account) return [];
+    if (!account) return { options: [], otherAssetsOff: false };
     const addresses = deriveAccountAddresses(account.settingsSeed);
     const usdcMint = this.usdcMint;
     const owed = BigInt(usdcSettlementRaw);
 
-    const [balances, canSwap] = await Promise.all([
+    const [balances, swapPolicy] = await Promise.all([
       this.solana.getTokenBalances(addresses.vault.toBase58()),
       mayHoldCheckoutSwapPolicy(account)
-        ? this.canSwap(addresses.settings)
-        : false,
+        ? this.swapPolicy(addresses.settings)
+        : 'unavailable',
     ]);
 
     const options: RankedOption[] = [];
@@ -122,21 +128,22 @@ export class PayWithService {
       });
     }
 
-    if (canSwap) {
+    const otherAssets = balances.filter(
+      (b) =>
+        b.amountRaw > 0n &&
+        b.mint !== usdcMint &&
+        b.mint !== WRAPPED_SOL_MINT.toBase58() &&
+        !EARN_RECEIPT_MINTS.has(b.mint),
+    );
+    if (swapPolicy === 'on') {
       options.push(
-        ...(await this.tokenOptions(
-          balances.filter(
-            (b) =>
-              b.amountRaw > 0n &&
-              b.mint !== usdcMint &&
-              b.mint !== WRAPPED_SOL_MINT.toBase58() &&
-              !EARN_RECEIPT_MINTS.has(b.mint),
-          ),
-          usd(owed, USDC_DECIMALS),
-        )),
+        ...(await this.tokenOptions(otherAssets, usd(owed, USDC_DECIMALS))),
       );
     }
-    return rankOptions(options, usdcMint);
+    return {
+      options: rankOptions(options, usdcMint),
+      otherAssetsOff: swapPolicy === 'off' && otherAssets.length > 0,
+    };
   }
 
   /**
@@ -146,7 +153,7 @@ export class PayWithService {
    * request, and the order's terms are still checked here.
    */
   decide(
-    options: RankedOption[],
+    { options, otherAssetsOff }: PayWithOptions,
     payWith: string | undefined,
   ): PayWithDecision {
     const payable = options.filter((o) => o.verdict === 'payable');
@@ -162,6 +169,7 @@ export class PayWithService {
     if (payable.length === 0) {
       throw new InsufficientBalanceError(
         'nothing in this Account can pay this order',
+        otherAssetsOff,
       );
     }
     if (payable.length === 1) return { kind: 'pay', option: payable[0] };
@@ -227,20 +235,26 @@ export class PayWithService {
   /**
    * Tokens can pay only through the checkout-swap policy, on mainnet where
    * the venues and prices are, and only on an Account provisioned with it.
+   * 'off' is an Account that could have it and does not; 'unavailable' is one
+   * nobody can say that about right now.
    */
-  private async canSwap(settings: PublicKey): Promise<boolean> {
-    if (!this.enabled) return false;
-    if (this.config.get<string>('SOLANA_CLUSTER') !== 'mainnet') return false;
+  private async swapPolicy(
+    settings: PublicKey,
+  ): Promise<'on' | 'off' | 'unavailable'> {
+    if (!this.enabled) return 'unavailable';
+    if (this.config.get<string>('SOLANA_CLUSTER') !== 'mainnet') {
+      return 'unavailable';
+    }
     try {
       const [exists] = await this.chain.exists([
         derivePolicyAddress(settings, CHECKOUT_SWAP_POLICY_SEED),
       ]);
-      return exists;
+      return exists ? 'on' : 'off';
     } catch (err) {
       this.logger.warn(
         `checkout_swap.policy_read_failed reason=${(err as Error).message}`,
       );
-      return false;
+      return 'unavailable';
     }
   }
 }
