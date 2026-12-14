@@ -238,6 +238,7 @@ export class SettlementConfirmationService implements OnModuleInit {
         .where(
           and(
             eq(transfers.signature, signature),
+            eq(transfers.direction, 'SEND'),
             eq(transfers.kind, 'transfer'),
           ),
         );

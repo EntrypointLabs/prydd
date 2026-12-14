@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { ActionModal } from "../ActionModal";
 import { Typography } from "../../atoms/Typography";
 import HapticPressable from "../../atoms/HapticPressable";
+import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { RampMark } from "@/components/ui/atoms/RampMark";
 import { usePalette, type ThemedPalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
@@ -277,6 +278,7 @@ export function RampTransactionDetail({
             )}
           </Row>
         </View>
+        <ShareReceiptButton item={item} />
       </View>
     </ActionModal>
   );

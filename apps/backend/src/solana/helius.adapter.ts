@@ -11,6 +11,7 @@ import * as crypto from 'crypto';
 import type { WalletAddress } from '../wallet/wallet-provider.interface';
 import {
   ConfirmedTransferEvent,
+  ReplayRecent,
   SignatureStatus,
   SolanaRpc,
   TokenBalance,
@@ -24,6 +25,8 @@ import {
   getTokenAccountOwnerViaConnection,
   getSolBalanceViaConnection,
   getTokenBalancesViaConnection,
+  resendConnectionFor,
+  resendRawTransactionViaConnection,
   sendRawTransactionViaConnection,
   streamConfirmedTransfersViaConnection,
 } from './web3-connection';
@@ -64,6 +67,7 @@ interface HeliusWebhookRecord {
 export class HeliusAdapter implements SolanaRpc, OnModuleInit {
   private readonly logger = new Logger(HeliusAdapter.name);
   private connection!: Connection;
+  private resendConnection!: Connection;
   private apiKey!: string;
   private webhookSecret: string | undefined;
   private webhookId: string | undefined;
@@ -84,6 +88,7 @@ export class HeliusAdapter implements SolanaRpc, OnModuleInit {
     // the convention `https://devnet.helius-rpc.com/?api-key=...`. We
     // do not log the URL because it carries the key.
     this.connection = new Connection(url, 'confirmed');
+    this.resendConnection = resendConnectionFor(url);
     this.apiKey = this.config.getOrThrow<string>('HELIUS_API_KEY');
     this.webhookSecret = this.config.get<string>('HELIUS_WEBHOOK_SECRET');
     this.webhookId = this.config.get<string>('HELIUS_WEBHOOK_ID') || undefined;
@@ -107,6 +112,17 @@ export class HeliusAdapter implements SolanaRpc, OnModuleInit {
 
   sendRawTransaction(signedTxBase64: string): Promise<string> {
     return sendRawTransactionViaConnection(this.connection, signedTxBase64);
+  }
+
+  resendRawTransaction(signedTxBase64: string): Promise<string> {
+    return resendRawTransactionViaConnection(
+      this.resendConnection,
+      signedTxBase64,
+    );
+  }
+
+  peekSignatureStatuses(signatures: string[]): Promise<SignatureStatus[]> {
+    return getSignatureStatusesViaConnection(this.resendConnection, signatures);
   }
 
   getSignatureStatuses(signatures: string[]): Promise<SignatureStatus[]> {
@@ -138,11 +154,13 @@ export class HeliusAdapter implements SolanaRpc, OnModuleInit {
   streamConfirmedTransfers(
     owner: WalletAddress,
     sinceSlot: bigint,
+    recent?: ReplayRecent,
   ): AsyncIterable<ConfirmedTransferEvent> {
     return streamConfirmedTransfersViaConnection(
       this.connection,
       owner,
       sinceSlot,
+      recent,
     );
   }
 

@@ -5,7 +5,12 @@ import type { DbService } from '../db/db.service';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
 import type { TokenMetadataProvider } from '../tokens/token-metadata.interface';
 import type { SolanaRpc, TokenBalance } from '../solana/solana-rpc.interface';
-import { smartAccounts, supportRequests, users } from '../db/schema';
+import {
+  bankBeneficiaries,
+  smartAccounts,
+  supportRequests,
+  users,
+} from '../db/schema';
 import type { NamesService } from '../names/names.service';
 import { NameChainError } from '../names/names.errors';
 
@@ -26,6 +31,8 @@ interface FakeStore {
   smartAccounts: SmartAccountsRow[];
   users: UsersRow[];
   supportRequests: SupportRequestsRow[];
+  /** Set once the Consumer's saved bank accounts are deleted. */
+  beneficiariesDeleted?: boolean;
   /** Writes made with no transaction open around them. */
   writesOutsideTransaction: number;
   /** Set to fail the write that takes the reply address off support requests. */
@@ -47,6 +54,13 @@ function makeFakeDb(store: FakeStore): DbService {
             ),
         }),
       }),
+    }),
+    delete: (tbl: unknown) => ({
+      where: () => {
+        wrote();
+        if (tbl === bankBeneficiaries) store.beneficiariesDeleted = true;
+        return Promise.resolve();
+      },
     }),
     update: (tbl: unknown) => ({
       set: (values: Record<string, unknown>) => ({
@@ -128,6 +142,7 @@ function makeService(opts: {
         updatedAt: new Date('2026-01-01'),
         deletedAt: null,
         recoveryReleaseFrozenAt: null,
+        sendsBlockedAt: null,
       },
     ],
     supportRequests: [
@@ -256,6 +271,7 @@ describe('WalletsService.deleteMe', () => {
         contactEmail: null,
       }),
     ]);
+    expect(store.beneficiariesDeleted).toBe(true);
   });
 
   it('leaves the reply address while a balance remains', async () => {

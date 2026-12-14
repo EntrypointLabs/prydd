@@ -33,6 +33,7 @@ function userRow(over: Partial<UsersRow> = {}): UsersRow {
     updatedAt: new Date('2026-01-01'),
     deletedAt: null,
     recoveryReleaseFrozenAt: null,
+    sendsBlockedAt: null,
     ...over,
   };
 }

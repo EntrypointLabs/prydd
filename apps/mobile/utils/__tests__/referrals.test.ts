@@ -1,4 +1,12 @@
-import { displayLink, referralCodeFromUrl } from "@/utils/referrals";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+import {
+  accountCreatedHere,
+  displayLink,
+  joinedExistingAccount,
+  markAccountCreatedHere,
+  referralCodeFromUrl,
+} from "@/utils/referrals";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
@@ -37,5 +45,41 @@ describe("displayLink", () => {
     expect(displayLink("https://prydd.co/r/ABC1234")).toBe(
       "prydd.co/r/ABC1234"
     );
+  });
+});
+
+describe("joinedExistingAccount", () => {
+  const account = { address: "Vault111" };
+
+  it("asks the phone that created the Account", () => {
+    expect(joinedExistingAccount(account, "Vault111")).toBe(false);
+  });
+
+  it("asks a new sign-up that has no Account yet", () => {
+    expect(joinedExistingAccount(null, null)).toBe(false);
+  });
+
+  it("skips a phone added to an Account it did not create", () => {
+    expect(joinedExistingAccount(account, null)).toBe(true);
+  });
+
+  it("skips a recovery onto a phone that created a different Account", () => {
+    expect(joinedExistingAccount(account, "Vault222")).toBe(true);
+  });
+});
+
+describe("markAccountCreatedHere", () => {
+  it("remembers the address it created", async () => {
+    const store = new Map<string, string>();
+    jest
+      .mocked(AsyncStorage.setItem)
+      .mockImplementation(async (k, v) => void store.set(k, v));
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockImplementation(async (k) => store.get(k) ?? null);
+
+    expect(await accountCreatedHere()).toBeNull();
+    await markAccountCreatedHere("Vault111");
+    expect(await accountCreatedHere()).toBe("Vault111");
   });
 });

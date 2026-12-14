@@ -1440,7 +1440,7 @@ describe('Pay with any token', () => {
     expect(settlement.pinSettlement).toHaveBeenCalledWith(
       'pi_1',
       expect.objectContaining({ messageBase64: 'SWAP_MESSAGE' }),
-      { payWithMint: BONK, payWithAmountRaw: '5150000000' },
+      { swap: { payWithMint: BONK, payWithAmountRaw: '5150000000' } },
     );
     expect(settlement.buildSettlement).not.toHaveBeenCalled();
   });

@@ -1,12 +1,14 @@
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ScreenLayout } from "@/components/ui/layout";
+import { MESSAGE_SCREEN_INSET } from "@/components/ui/molecules/MessageField";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { QRScannerModal } from "@/components/ui/organisms/send/QRScannerModal";
@@ -25,6 +27,7 @@ import { trackFlow } from "@/utils/analytics";
  */
 export default function AddRecoveryWalletScreen() {
   const palette = usePalette();
+  const insets = useSafeAreaInsets();
   const scannerRef = useRef<BottomSheetModal>(null);
   const [address, setAddress] = useState("");
 
@@ -41,7 +44,8 @@ export default function AddRecoveryWalletScreen() {
     <ScreenLayout>
       <KeyboardAvoidingView
         className="flex-1 px-3"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
+        keyboardVerticalOffset={insets.top + MESSAGE_SCREEN_INSET}
       >
         <GlassButton
           radius={999}

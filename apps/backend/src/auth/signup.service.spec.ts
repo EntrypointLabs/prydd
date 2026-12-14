@@ -98,6 +98,7 @@ function makeStore() {
         email: null,
         notificationsEnabled: true,
         recoveryReleaseFrozenAt: null,
+        sendsBlockedAt: null,
         createdAt: new Date(),
         updatedAt: new Date(),
         deletedAt: null,

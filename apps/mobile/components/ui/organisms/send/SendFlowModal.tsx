@@ -6,7 +6,7 @@ import React, {
   useState,
   useRef,
 } from "react";
-import { View, Dimensions, Keyboard } from "react-native";
+import { View, Dimensions, Keyboard, BackHandler } from "react-native";
 import {
   BottomSheetModal,
   BottomSheetView,
@@ -70,7 +70,9 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
       () => initialMint ?? getUsdcMint()
     );
 
-    const [, setStep] = useState<Step>("Recipient");
+    const [step, setStep] = useState<Step>("Recipient");
+    const [sheetOpen, setSheetOpen] = useState(false);
+    const [pickerOpen, setPickerOpen] = useState(false);
     const [recipient, setRecipient] = useState<string>("");
     const [recipientLabel, setRecipientLabel] = useState<string | undefined>();
     const [bankRecipient, setBankRecipient] = useState<BankRecipient | null>(
@@ -102,6 +104,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
 
     const handleSheetChanges = useCallback(
       (index: number) => {
+        setSheetOpen(index >= 0);
         if (index === -1 && onClose) {
           onClose();
           resetTimer.current = setTimeout(() => {
@@ -140,10 +143,24 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
       showAmount();
     };
 
-    const handleBack = () => {
+    const handleBack = useCallback(() => {
       setStep("Recipient");
       translateX.value = withSpring(0, springConfig);
-    };
+    }, [translateX]);
+
+    // Android back on the amount step returns to the recipient, like the
+    // step's own back button, instead of closing the whole flow.
+    useEffect(() => {
+      if (!sheetOpen || step !== "Amount" || pickerOpen) return;
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => {
+          handleBack();
+          return true;
+        }
+      );
+      return () => subscription.remove();
+    }, [sheetOpen, step, pickerOpen, handleBack]);
 
     const handleClose = () => {
       // @ts-ignore
@@ -223,7 +240,10 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
                       recipient={recipient}
                       recipientLabel={recipientLabel}
                       mint={sendMint}
-                      onChooseToken={() => tokenPickerRef.current?.present()}
+                      onChooseToken={() => {
+                        setPickerOpen(true);
+                        tokenPickerRef.current?.present();
+                      }}
                       onBack={handleBack}
                       onClose={handleClose}
                     />
@@ -246,6 +266,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
             onPick={(token) => setSendMint(token.mint)}
             stackBehavior="push"
             containerStyle={SHEET_LAYER.covering}
+            onDismiss={() => setPickerOpen(false)}
           />
         )}
       </SheetStackProvider>

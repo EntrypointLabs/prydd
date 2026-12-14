@@ -138,6 +138,19 @@ export const ABOVE_LIMIT_POLICY_SEED = 2n;
 export const CHECKOUT_SWAP_POLICY_SEED = 3n;
 
 /**
+ * Whether the policy at the checkout-swap seed can be the checkout-swap one.
+ *
+ * An Account made without that policy gets the same seed for a Spending Limit
+ * it removed and set again, and that must never be read as, or rewritten
+ * into, permission to pay from held tokens.
+ */
+export function mayHoldCheckoutSwapPolicy(
+  account: Pick<SquadsAccountRow, 'spendingLimitPolicySeed'>,
+): boolean {
+  return spendingLimitSeed(account) !== CHECKOUT_SWAP_POLICY_SEED;
+}
+
+/**
  * Where this Account's Spending Limit actually lives.
  *
  * The program assigns policy seeds in order from a counter on the Settings and
@@ -172,6 +185,8 @@ export interface UnsignedSpend {
   route: 'spending-limit' | 'two-signature';
   /** True when S2 must also sign, i.e. no spending limit admits the Spend. */
   needsApprovalSignature: boolean;
+  /** True when the fee payer also pays rent for a new token account. */
+  opensAccount: boolean;
 }
 
 export const PROVISIONING_CHAIN = Symbol('PROVISIONING_CHAIN');

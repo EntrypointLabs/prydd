@@ -11,6 +11,7 @@ import {
 
 import {
   CHECKOUT_SWAP_POLICY_SEED,
+  mayHoldCheckoutSwapPolicy,
   SQUADS_ACCOUNT_STORE,
   type SquadsAccountStore,
 } from '../account/account.interface';
@@ -93,7 +94,9 @@ export class PayWithService {
 
     const [balances, canSwap] = await Promise.all([
       this.solana.getTokenBalances(addresses.vault.toBase58()),
-      this.canSwap(addresses.settings),
+      mayHoldCheckoutSwapPolicy(account)
+        ? this.canSwap(addresses.settings)
+        : false,
     ]);
 
     const options: RankedOption[] = [];

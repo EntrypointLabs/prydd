@@ -20,6 +20,7 @@ import type { ApprovalSignerStore } from '../turnkey/approval-signer.store';
 import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { presencePreimage } from './presence-proof';
+import type { SendLimitsService } from './send-limits';
 import {
   InvalidRecipientError,
   IntentExpiredError,
@@ -342,6 +343,7 @@ function makeService(opts: {
   events?: Pick<AccountEventsService, 'list'>;
   /** Device keys enrolled for the Consumer, compressed P-256 hex. */
   enrolledKeys?: { hardwarePublicKey: string; address: string }[];
+  linkedKeys?: string[];
   tokenMetadata?: Record<
     string,
     { name: string; symbol: string; iconUrl: string | null }
@@ -350,6 +352,7 @@ function makeService(opts: {
   prices?: Record<string, { usdPrice: number; decimals: number }>;
   /** Ramp details of bank payout orders, by order id. */
   payouts?: Record<string, unknown>;
+  limits?: Partial<SendLimitsService>;
 }) {
   const account = opts.account ?? makeAccount();
   const store: FakeStore = opts.store ?? {
@@ -394,6 +397,7 @@ function makeService(opts: {
     }) as unknown as AccountEventsService,
     {
       listByUser: () => Promise.resolve(opts.enrolledKeys ?? []),
+      linkedDeviceKeys: () => Promise.resolve(opts.linkedKeys ?? []),
     } as unknown as ApprovalSignerStore,
     new InMemoryPreparedTxStore(),
     reconciler as unknown as ReconcilerService,
@@ -419,6 +423,11 @@ function makeService(opts: {
           ),
         ),
     } as TokenPriceProvider,
+    (opts.limits ?? {
+      assertAllowed: () => Promise.resolve(),
+      reserve: () => Promise.resolve(),
+      release: () => Promise.resolve(),
+    }) as unknown as SendLimitsService,
   );
   return { service, store, account, reconciler };
 }
@@ -720,6 +729,83 @@ describe('TransferService.submit', () => {
       );
     });
 
+    describe('past the free new recipients', () => {
+      const feePayer = Keypair.generate().publicKey.toBase58();
+      const build = (opts: { feeAccountMissing?: boolean } = {}) => {
+        const { spends, prepare } = makeVaultSpend();
+        Object.assign(spends, {
+          feePayer,
+          lacksTokenAccount: (_mint: string, owner: string) =>
+            Promise.resolve(
+              owner === feePayer ? Boolean(opts.feeAccountMissing) : true,
+            ),
+        });
+        const assertAllowed = jest.fn().mockResolvedValue(undefined);
+        const { service } = makeService({
+          solana: makeSolana({}),
+          squadsAccount: { settingsAddress: 'settings' },
+          spends,
+          limits: {
+            newRecipientFeeDue: () => Promise.resolve(true),
+            assertAllowed,
+          },
+        });
+        const send = (amountRaw: string, acceptsFee?: boolean) =>
+          service.prepare('u_test', {
+            toAddress: Keypair.generate().publicKey.toBase58(),
+            mint: usdcMint,
+            amountRaw,
+            acceptsFee,
+          });
+        return { prepare, assertAllowed, send };
+      };
+
+      it('takes the fee out of the amount', async () => {
+        const { prepare, assertAllowed, send } = build();
+
+        await expect(send('5000000', true)).resolves.toMatchObject({
+          feeRaw: '100000',
+        });
+        expect(prepare).toHaveBeenCalledWith(
+          expect.objectContaining({ amountRaw: '4900000', feeRaw: '100000' }),
+        );
+        expect(assertAllowed).toHaveBeenCalledWith(
+          'u_test',
+          expect.objectContaining({ feePaid: true }),
+        );
+      });
+
+      it('refuses an amount the fee would swallow', async () => {
+        const { prepare, send } = build();
+
+        await expect(send('100000', true)).rejects.toMatchObject({
+          code: 'NEW_RECIPIENT_LIMIT',
+        });
+        expect(prepare).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['the build cannot verify a fee', {}, undefined],
+        [
+          'Prydd has no account to receive it',
+          { feeAccountMissing: true },
+          true,
+        ],
+      ])('charges nothing when %s', async (_, opts, acceptsFee) => {
+        const { prepare, assertAllowed, send } = build(opts);
+
+        await send('5000000', acceptsFee);
+
+        expect(prepare).toHaveBeenCalledWith(
+          expect.objectContaining({ amountRaw: '5000000', feeRaw: undefined }),
+        );
+        expect(assertAllowed).toHaveBeenCalledWith(
+          'u_test',
+          expect.objectContaining({ feePaid: false }),
+        );
+      });
+    });
+
     it('refuses an address that is not a token', async () => {
       const { spends, mintDecimals } = makeVaultSpend();
       mintDecimals.mockRejectedValue(new Error('no such mint'));
@@ -876,6 +962,8 @@ describe('TransferService.submit', () => {
       live?: ReturnType<typeof makeDeviceKey>;
       approvalSigner?: PublicKey;
       signApproval?: boolean;
+      /** Phones linked to the live signer once a second one has joined. */
+      linked?: ReturnType<typeof makeDeviceKey>[];
     }) => {
       const solana = makeSolana({});
       const { spends, submit } = makeVaultSpend({
@@ -891,6 +979,7 @@ describe('TransferService.submit', () => {
         },
         spends,
         enrolledKeys: enrolled,
+        linkedKeys: opts.linked?.map((d) => d.hardwarePublicKey),
       });
 
       const prep = await service.prepare('u_test', {
@@ -917,6 +1006,7 @@ describe('TransferService.submit', () => {
       return {
         prep,
         submit,
+        service,
         signedTxBase64: Buffer.from(tx.serialize()).toString('base64'),
         send: (presenceProof?: string) =>
           service.submit('u_test', {
@@ -982,6 +1072,34 @@ describe('TransferService.submit', () => {
       expect(submit).toHaveBeenCalled();
     });
 
+    it('accepts a proof from a second phone linked to the same signer', async () => {
+      const first = makeDeviceKey();
+      const second = makeDeviceKey();
+      const { send, prep, submit } = await vaultSpend({
+        device: first,
+        linked: [first, second],
+      });
+
+      await expect(
+        send(second.proofFor(prep.unsignedTxBase64)),
+      ).resolves.toMatchObject({ signature: 'sig-vault' });
+      expect(submit).toHaveBeenCalled();
+    });
+
+    it('refuses a proof from the first phone once it has been removed', async () => {
+      const first = makeDeviceKey();
+      const second = makeDeviceKey();
+      const { send, prep, submit } = await vaultSpend({
+        device: first,
+        linked: [second],
+      });
+
+      await expect(
+        send(first.proofFor(prep.unsignedTxBase64)),
+      ).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
+      expect(submit).not.toHaveBeenCalled();
+    });
+
     it('refuses a proof from a device rotated out of the signer set', async () => {
       const retired = makeDeviceKey();
       const holding = makeDeviceKey();
@@ -1036,6 +1154,86 @@ describe('TransferService.submit', () => {
       // told it was sent.
       await expect(send()).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
       expect(submit).not.toHaveBeenCalled();
+    });
+
+    describe('for a Payment approved in the app', () => {
+      it('refuses a Spend the approval signer did not sign and no proof came with', async () => {
+        const { service, signedTxBase64 } = await vaultSpend({
+          device: makeDeviceKey(),
+        });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            undefined,
+          ),
+        ).rejects.toMatchObject({ code: 'PRESENCE_REQUIRED' });
+      });
+
+      it('accepts a proof over the same message from a linked phone', async () => {
+        const first = makeDeviceKey();
+        const second = makeDeviceKey();
+        const { service, prep, signedTxBase64 } = await vaultSpend({
+          device: first,
+          linked: [first, second],
+        });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            second.proofFor(prep.unsignedTxBase64),
+          ),
+        ).resolves.toBeUndefined();
+      });
+
+      it('refuses a proof over a different message', async () => {
+        const device = makeDeviceKey();
+        const other = await vaultSpend({ device });
+        const { service, signedTxBase64 } = await vaultSpend({ device });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            device.proofFor(other.prep.unsignedTxBase64),
+          ),
+        ).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
+      });
+
+      it('asks no proof when the approval signer already signed', async () => {
+        const device = makeDeviceKey();
+        const { service, signedTxBase64 } = await vaultSpend({
+          device,
+          approvalSigner: new PublicKey(device.address),
+        });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            signedTxBase64,
+            undefined,
+          ),
+        ).resolves.toBeUndefined();
+      });
+
+      it('refuses bytes that are not a transaction', async () => {
+        const { service } = await vaultSpend({ device: makeDeviceKey() });
+
+        await expect(
+          service.requirePaymentPresence(
+            'u_test',
+            'pi_1',
+            'bm90LWEtdHg=',
+            'ab',
+          ),
+        ).rejects.toMatchObject({ code: 'PRESENCE_INVALID' });
+      });
     });
   });
 
@@ -1234,6 +1432,46 @@ describe('TransferService.list', () => {
     // Page is in reverse-chrono order
     expect(page1.transfers[0].id).toBe('t_2');
     expect(page1.transfers[1].id).toBe('t_1');
+  });
+
+  it('names a payment’s fee when the two fall on different pages', async () => {
+    const account = makeAccount();
+    const feePayer = Keypair.generate().publicKey.toBase58();
+    const leg = (id: string, toAddress: string, amountRaw: string) => ({
+      id,
+      smartAccountId: account.id,
+      signature: 'sig_paid',
+      direction: 'SEND',
+      mint: usdcMint,
+      amountRaw,
+      fromAddress: account.walletAddress,
+      toAddress,
+      status: 'CONFIRMED',
+      createdAt: new Date(2026, 0, 1),
+      confirmedAt: null,
+      kind: 'transfer',
+      decimals: 6,
+      usdValue: null,
+    });
+    const store = {
+      smartAccounts: [account],
+      transfers: [
+        leg('t_2', Keypair.generate().publicKey.toBase58(), '4900000'),
+        leg('t_1', feePayer, '100000'),
+      ],
+    } as unknown as FakeStore;
+    const { service } = makeService({
+      solana: makeSolana({}),
+      account,
+      store,
+      spends: { feePayer } as unknown as SpendService,
+    });
+
+    const out = await service.list('u_test', { limit: 1 });
+
+    expect(out.transfers).toEqual([
+      expect.objectContaining({ id: 't_2', feeRaw: '100000' }),
+    ]);
   });
 
   it('catches up missed deposits on the first page only', async () => {

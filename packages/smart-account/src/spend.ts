@@ -157,7 +157,22 @@ export function resolveSpendRoute(
   return twoSignature(closestReason);
 }
 
+/**
+ * Charged, out of the amount sent, to reach a new recipient once the free ones
+ * are used. It has to cover the token account rent Prydd pays, so that opening
+ * accounts and closing them for the rent is never worth it.
+ */
+export const NEW_RECIPIENT_FEE_RAW = 100_000n;
+
+export interface SpendFee {
+  /** The wallet paid, into its associated token account, which must exist. */
+  destination: PublicKey;
+  amount: bigint;
+}
+
 export interface BuildSpendParams {
+  /** A second transfer of the same token. Two-signature token route only. */
+  fee?: SpendFee;
   addresses: AccountAddresses;
   request: SpendRequest;
   route: SpendRoute;
@@ -199,7 +214,12 @@ export function buildSpend({
   decimals,
   tokenProgram,
   allowedPrograms = ABOVE_LIMIT_PROGRAM_ALLOWLIST,
+  fee,
 }: BuildSpendParams): TransactionInstruction {
+  if (fee && (route.kind === "spending-limit" || !tokenProgram)) {
+    throw new Error("a fee can only travel with a two-signature token spend");
+  }
+
   if (route.kind === "spending-limit") {
     if (signers.length !== 1) {
       throw new Error(
@@ -242,6 +262,21 @@ export function buildSpend({
     decimals,
     tokenProgram,
   });
+  const transfers = fee
+    ? [
+        transfer,
+        aboveLimitTransfer({
+          addresses,
+          request: {
+            mint: request.mint,
+            amount: fee.amount,
+            destination: fee.destination,
+          },
+          decimals,
+          tokenProgram,
+        }),
+      ]
+    : [transfer];
   // Compiled with no members, so the account indices start at the message
   // accounts. The program strips the first `numSigners` remaining accounts
   // before reading the message, so indices that counted the signers point past
@@ -249,7 +284,7 @@ export function buildSpend({
   const compiled = utils.instructionsToSynchronousTransactionDetails({
     vaultPda: addresses.vault,
     members: [],
-    transaction_instructions: [transfer],
+    transaction_instructions: transfers,
   });
   const signerAccounts = signers.map((pubkey) => ({
     pubkey,
@@ -271,7 +306,7 @@ export function buildSpend({
       fields: [
         {
           instructionConstraintIndices: constraintIndices(
-            [transfer],
+            transfers,
             allowedPrograms,
           ),
           transactionPayload: {

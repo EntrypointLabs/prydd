@@ -98,6 +98,10 @@ export interface ActivityEntry {
    */
   usdValue?: string | null;
   memo: string | null;
+  /** This row is a send's new-recipient fee. */
+  fee?: boolean;
+  /** The new-recipient fee that travelled with this payment. */
+  feeRaw?: string | null;
   /** The naira order behind this transfer, when it was a deposit or bank send. */
   ramp?: RampDetails | null;
   createdAt: string;
@@ -203,6 +207,8 @@ export function mapTransferRowToActivityEntry(
     counterparty,
     signature: row.signature,
     memo: row.memo,
+    fee: row.fee === true,
+    feeRaw: row.feeRaw ?? null,
     ramp: row.ramp ?? null,
     createdAt: row.createdAt,
     confirmedAt: row.confirmedAt,

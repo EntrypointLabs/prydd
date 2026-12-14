@@ -49,6 +49,7 @@ import {
   SettingsChangeRefusedError,
   type AccountAddresses,
   type SignerSet,
+  type SpendingLimit,
 } from "../src/index.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
@@ -553,6 +554,57 @@ describe.skipIf(!HAVE_FIXTURES)("against deployed bytecode", () => {
     expect(tokenBalance(h.svm, vaultTokens)).toBe(19_000_000n);
     expect(tokenBalance(h.svm, destinationTokens)).toBe(1_000_000n);
     expect(h.svm.getBalance(h.addresses.vault)).toBe(vaultLamportsBefore);
+  });
+
+  it("pays a recipient and the fee payer in one above-limit spend", () => {
+    const mint = Keypair.generate().publicKey;
+    const destination = Keypair.generate().publicKey;
+    const feeOwner = Keypair.generate().publicKey;
+    const vaultTokens = associatedTokenAddress(
+      h.addresses.vault,
+      mint,
+      TOKEN_PROGRAM,
+    );
+    const destinationTokens = associatedTokenAddress(
+      destination,
+      mint,
+      TOKEN_PROGRAM,
+    );
+    const feeTokens = associatedTokenAddress(feeOwner, mint, TOKEN_PROGRAM);
+
+    writeMint(h.svm, mint, TOKEN_DECIMALS);
+    writeTokenAccount(h.svm, vaultTokens, {
+      mint,
+      owner: h.addresses.vault,
+      amount: 20_000_000n,
+    });
+    writeTokenAccount(h.svm, destinationTokens, {
+      mint,
+      owner: destination,
+      amount: 0n,
+    });
+    writeTokenAccount(h.svm, feeTokens, { mint, owner: feeOwner, amount: 0n });
+
+    const instruction = buildSpend({
+      addresses: h.addresses,
+      request: { mint, amount: 900_000n, destination },
+      fee: { destination: feeOwner, amount: 100_000n },
+      route: {
+        kind: "two-signature",
+        reason: "in-app",
+        policy: h.abovePolicy,
+      },
+      signers: [h.primary.publicKey, h.approval.publicKey],
+      decimals: TOKEN_DECIMALS,
+      tokenProgram: TOKEN_PROGRAM,
+    });
+
+    expect(
+      failed(send(h.svm, h.primary, [instruction], [h.primary, h.approval])),
+    ).toBe(false);
+    expect(tokenBalance(h.svm, vaultTokens)).toBe(19_000_000n);
+    expect(tokenBalance(h.svm, destinationTokens)).toBe(900_000n);
+    expect(tokenBalance(h.svm, feeTokens)).toBe(100_000n);
   });
 
   it("still needs both signatures to move a token", () => {
@@ -1741,13 +1793,84 @@ describe.skipIf(!HAVE_FIXTURES)("above-limit program allowlist", () => {
 });
 
 /** The spending limit as the chain holds it, the way a rotation must read it. */
-function liveLimit(h: Harness) {
-  const account = h.svm.getAccount(h.policy);
+function liveLimit(h: Harness, policy = h.policy) {
+  const account = h.svm.getAccount(policy);
   if (!account) throw new Error("no spending-limit policy on the Account");
-  return decodeSpendingLimit(h.policy, {
+  return decodeSpendingLimit(policy, {
     ...account,
     data: Buffer.from(account.data),
   });
+}
+
+function signerSet(h: Harness) {
+  return settingsOf(h).signers as {
+    key: PublicKey;
+    permissions: { mask: number };
+  }[];
+}
+
+function proposeAndApprove(
+  h: Harness,
+  propose: TransactionInstruction[],
+  transactionIndex: bigint,
+) {
+  expect(failed(send(h.svm, h.primary, propose, [h.primary]))).toBe(false);
+  for (const signer of [h.primary, h.approval]) {
+    expect(
+      failed(
+        send(
+          h.svm,
+          signer,
+          [
+            buildApproveSettingsChange({
+              addresses: h.addresses,
+              transactionIndex,
+              signer: signer.publicKey,
+            }),
+          ],
+          [signer],
+        ),
+      ),
+    ).toBe(false);
+  }
+}
+
+function execute(h: Harness, transactionIndex: bigint, policies: PublicKey[]) {
+  h.svm.expireBlockhash();
+  return send(
+    h.svm,
+    h.primary,
+    [
+      buildExecuteSettingsChange({
+        addresses: h.addresses,
+        transactionIndex,
+        signer: h.primary.publicKey,
+        policies,
+      }),
+    ],
+    [h.primary],
+  );
+}
+
+function warpPastTheLock(h: Harness) {
+  const clock = h.svm.getClock();
+  clock.unixTimestamp = clock.unixTimestamp + BigInt(SETTINGS_TIME_LOCK + 10);
+  h.svm.setClock(clock);
+}
+
+function removeTheLimit(h: Harness) {
+  const index = nextIndex(h);
+  const { propose, policies } = buildRemoveSpendingLimit({
+    addresses: h.addresses,
+    spendingLimitSeed: LIMIT_POLICY_SEED,
+    currentLimit: liveLimit(h),
+    signers: signerSet(h),
+    proposer: h.primary.publicKey,
+    transactionIndex: index,
+  });
+  proposeAndApprove(h, propose, index);
+  warpPastTheLock(h);
+  return execute(h, index, policies);
 }
 
 describe.skipIf(!HAVE_FIXTURES)("primary signer rotation", () => {
@@ -1761,18 +1884,19 @@ describe.skipIf(!HAVE_FIXTURES)("primary signer rotation", () => {
     h: Harness,
     newPrimary: Keypair,
     transactionIndex: bigint,
+    limit: { seed: bigint; current: SpendingLimit | null } = {
+      seed: LIMIT_POLICY_SEED,
+      current: liveLimit(h),
+    },
   ) {
     const { propose, policies } = buildRotatePrimarySigner({
       addresses: h.addresses,
       oldPrimary: h.primary.publicKey,
       newPrimary: newPrimary.publicKey,
       approval: h.approval.publicKey,
-      signers: settingsOf(h).signers as {
-        key: PublicKey;
-        permissions: { mask: number };
-      }[],
-      spendingLimitSeed: LIMIT_POLICY_SEED,
-      currentLimit: liveLimit(h),
+      signers: signerSet(h),
+      spendingLimitSeed: limit.seed,
+      currentLimit: limit.current,
       aboveLimitSeed: ABOVE_LIMIT_POLICY_SEED,
       proposer: h.approval.publicKey,
       transactionIndex,
@@ -1897,6 +2021,106 @@ describe.skipIf(!HAVE_FIXTURES)("primary signer rotation", () => {
     expect(
       failed(send(h.svm, h.primary, [stale], [h.primary, h.approval])),
     ).toBe(true);
+  });
+
+  it("moves an Account whose spending limit was removed to the new primary", () => {
+    const h = provisioned();
+    expect(failed(removeTheLimit(h))).toBe(false);
+    const newPrimary = Keypair.generate();
+    h.svm.airdrop(newPrimary.publicKey, BigInt(5 * LAMPORTS_PER_SOL));
+
+    expect(
+      failed(
+        rotatePrimary(h, newPrimary, nextIndex(h), {
+          seed: LIMIT_POLICY_SEED,
+          current: null,
+        }),
+      ),
+    ).toBe(false);
+
+    const keys = signerSet(h).map((s) => s.key.toBase58());
+    expect(keys).toContain(newPrimary.publicKey.toBase58());
+    expect(keys).not.toContain(h.primary.publicKey.toBase58());
+
+    const amount = BigInt(LAMPORTS_PER_SOL);
+    const destination = Keypair.generate().publicKey;
+    const fresh = spend(
+      h,
+      [newPrimary.publicKey, h.approval.publicKey],
+      destination,
+      amount,
+    );
+    expect(
+      failed(send(h.svm, newPrimary, [fresh], [newPrimary, h.approval])),
+    ).toBe(false);
+    expect(h.svm.getBalance(destination)).toBe(amount);
+
+    const stale = spend(
+      h,
+      [h.primary.publicKey, h.approval.publicKey],
+      Keypair.generate().publicKey,
+      amount,
+    );
+    expect(
+      failed(send(h.svm, h.primary, [stale], [h.primary, h.approval])),
+    ).toBe(true);
+  });
+
+  it("carries a limit that was removed and set again over to the new primary", () => {
+    const h = provisioned();
+    expect(failed(removeTheLimit(h))).toBe(false);
+    const seed = 3n;
+    const index = nextIndex(h);
+    const { propose, policy } = buildCreateSpendingLimitPolicy({
+      addresses: h.addresses,
+      policySeed: seed,
+      terms: {
+        mint: SOL,
+        maxPerUse: BigInt(2 * LAMPORTS_PER_SOL),
+        maxPerPeriod: BigInt(2 * LAMPORTS_PER_SOL),
+        period: "Daily",
+        destinations: [],
+      },
+      limitSigner: h.primary.publicKey,
+      proposer: h.primary.publicKey,
+      transactionIndex: index,
+    });
+    proposeAndApprove(h, propose, index);
+    warpPastTheLock(h);
+    expect(failed(execute(h, index, [policy]))).toBe(false);
+
+    const newPrimary = Keypair.generate();
+    h.svm.airdrop(newPrimary.publicKey, BigInt(5 * LAMPORTS_PER_SOL));
+    expect(
+      failed(
+        rotatePrimary(h, newPrimary, nextIndex(h), {
+          seed,
+          current: liveLimit(h, policy),
+        }),
+      ),
+    ).toBe(false);
+
+    const spendOnOneCheck = (signer: Keypair) =>
+      send(
+        h.svm,
+        signer,
+        [
+          buildSpend({
+            addresses: h.addresses,
+            request: {
+              mint: SOL,
+              amount: BigInt(LAMPORTS_PER_SOL),
+              destination: Keypair.generate().publicKey,
+            },
+            route: { kind: "spending-limit", policy },
+            signers: [signer.publicKey],
+            decimals: 9,
+          }),
+        ],
+        [signer],
+      );
+    expect(failed(spendOnOneCheck(newPrimary))).toBe(false);
+    expect(failed(spendOnOneCheck(h.primary))).toBe(true);
   });
 
   it("leaves the recovery signer in place and able to vote on the next change", () => {
@@ -2324,66 +2548,6 @@ describe.skipIf(!HAVE_FIXTURES)("spending limit changes", () => {
     destinations: [],
   };
 
-  function signerSet(h: Harness) {
-    return settingsOf(h).signers as {
-      key: PublicKey;
-      permissions: { mask: number };
-    }[];
-  }
-
-  function proposeAndApprove(
-    h: Harness,
-    propose: TransactionInstruction[],
-    transactionIndex: bigint,
-  ) {
-    expect(failed(send(h.svm, h.primary, propose, [h.primary]))).toBe(false);
-    for (const signer of [h.primary, h.approval]) {
-      expect(
-        failed(
-          send(
-            h.svm,
-            signer,
-            [
-              buildApproveSettingsChange({
-                addresses: h.addresses,
-                transactionIndex,
-                signer: signer.publicKey,
-              }),
-            ],
-            [signer],
-          ),
-        ),
-      ).toBe(false);
-    }
-  }
-
-  function execute(
-    h: Harness,
-    transactionIndex: bigint,
-    policies: PublicKey[],
-  ) {
-    h.svm.expireBlockhash();
-    return send(
-      h.svm,
-      h.primary,
-      [
-        buildExecuteSettingsChange({
-          addresses: h.addresses,
-          transactionIndex,
-          signer: h.primary.publicKey,
-          policies,
-        }),
-      ],
-      [h.primary],
-    );
-  }
-
-  function warpPastTheLock(h: Harness) {
-    const clock = h.svm.getClock();
-    clock.unixTimestamp = clock.unixTimestamp + BigInt(SETTINGS_TIME_LOCK + 10);
-    h.svm.setClock(clock);
-  }
-
   function limitSpend(h: Harness, amount: bigint, destination: PublicKey) {
     return buildSpend({
       addresses: h.addresses,
@@ -2402,21 +2566,6 @@ describe.skipIf(!HAVE_FIXTURES)("spending limit changes", () => {
       currentLimit: liveLimit(h),
       terms: RAISED,
       limitSigner: h.primary.publicKey,
-      signers: signerSet(h),
-      proposer: h.primary.publicKey,
-      transactionIndex: index,
-    });
-    proposeAndApprove(h, propose, index);
-    warpPastTheLock(h);
-    return execute(h, index, policies);
-  }
-
-  function removeTheLimit(h: Harness) {
-    const index = nextIndex(h);
-    const { propose, policies } = buildRemoveSpendingLimit({
-      addresses: h.addresses,
-      spendingLimitSeed: LIMIT_POLICY_SEED,
-      currentLimit: liveLimit(h),
       signers: signerSet(h),
       proposer: h.primary.publicKey,
       transactionIndex: index,

@@ -1,3 +1,5 @@
+import { SendLimitsService } from '../transfer/send-limits';
+import { createHash } from 'node:crypto';
 import {
   Inject,
   Injectable,
@@ -19,6 +21,7 @@ import { paymentAttempts } from '../db/schema';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import { PaymentIntentService } from '../payment/payment-intent.service';
 import { IntentExpiredError } from '../payment/payment.errors';
+import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 import { SpendService } from '../account/spend.service';
 import { SettlementProvisioningService } from './settlement-provisioning.service';
 import { SettlementConfirmationService } from './settlement-confirmation.service';
@@ -86,6 +89,7 @@ export class SettlementService implements OnModuleInit {
     private readonly provisioning: SettlementProvisioningService,
     private readonly spends: SpendService,
     private readonly confirmation: SettlementConfirmationService,
+    private readonly limits: SendLimitsService,
     @Optional() private readonly checkoutSwap?: CheckoutSwapSettlement,
   ) {}
 
@@ -170,7 +174,10 @@ export class SettlementService implements OnModuleInit {
   async pinSettlement(
     intentId: string,
     built: Pick<BuiltSettlement, 'messageBase64' | 'blockhash'>,
-    swap?: { payWithMint: string; payWithAmountRaw: string },
+    options: {
+      requiresPresence?: boolean;
+      swap?: { payWithMint: string; payWithAmountRaw: string };
+    } = {},
   ): Promise<{ attemptId: string }> {
     const attempt = await this.loadLiveAttempt(intentId, ['authorized']);
     if (!attempt) {
@@ -184,13 +191,8 @@ export class SettlementService implements OnModuleInit {
       .set({
         messageBase64: built.messageBase64,
         blockhash: built.blockhash,
-        ...(swap
-          ? {
-              route: 'checkout-swap',
-              payWithMint: swap.payWithMint,
-              payWithAmountRaw: swap.payWithAmountRaw,
-            }
-          : {}),
+        requiresPresence: options.requiresPresence ?? false,
+        ...(options.swap ? { route: 'checkout-swap', ...options.swap } : {}),
         updatedAt: new Date(),
       })
       .where(
@@ -261,21 +263,31 @@ export class SettlementService implements OnModuleInit {
     }
   }
 
+  /**
+   * `presenceChecked` is the caller saying it has verified the phone's device
+   * key for these bytes; an attempt the app pinned is refused without it.
+   */
   async submitSettlement(
     intentId: string,
     consumerSignedTxBase64: string,
+    options: { presenceChecked?: boolean } = {},
   ): Promise<{ attemptId: string; signature: string; status: 'settling' }> {
     // Cross-process serialization, before reading the attempt or signing.
     // A concurrent retry observes the first caller's recorded signature and
     // reconciles it instead of racing another authority-sign/broadcast call.
     return this.db.withAdvisoryLock(`payment-submit:${intentId}`, () =>
-      this.submitSettlementLocked(intentId, consumerSignedTxBase64),
+      this.submitSettlementLocked(
+        intentId,
+        consumerSignedTxBase64,
+        options.presenceChecked ?? false,
+      ),
     );
   }
 
   private async submitSettlementLocked(
     intentId: string,
     consumerSignedTxBase64: string,
+    presenceChecked: boolean,
   ): Promise<{ attemptId: string; signature: string; status: 'settling' }> {
     const intent = await this.intents.findById(intentId);
     this.assertExecutionCluster(intent.executionCluster);
@@ -331,6 +343,16 @@ export class SettlementService implements OnModuleInit {
       throw new IntentNotSettleableError(`intent ${intentId} has no consumer`);
     }
 
+    // The checkout's settle route takes any Consumer signature over the pinned
+    // message. One the app pinned was signed by a Privy session that asks for
+    // nothing, so only the app's route, after checking the device key, may
+    // send it.
+    if (attempt.requiresPresence && !presenceChecked) {
+      throw new PresenceProofRequiredError(
+        'this payment needs a signature from the device key',
+      );
+    }
+
     // The fee payer's signature, added last. What the Consumer signed is a
     // Spend one signature short, and the byte check above is what makes it safe
     // for the authority to complete: it only ever signs the message this
@@ -343,20 +365,26 @@ export class SettlementService implements OnModuleInit {
     if (endpoint.provider !== 'direct_usdc') {
       throw new FiatSettlementDisabledError();
     }
-    let signature: string;
-    if (attempt.route === 'checkout-swap') {
-      if (!this.checkoutSwap || !attempt.messageBase64) {
-        throw new IntentNotSettleableError(
-          `intent ${intentId} pays from a held token, which is switched off`,
-        );
-      }
-      signature = await this.checkoutSwap.submit(
-        consumerSignedTxBase64,
-        attempt.messageBase64,
+    if (attempt.route === 'checkout-swap' && !this.checkoutSwap) {
+      throw new IntentNotSettleableError(
+        `intent ${intentId} pays from a held token, which is switched off`,
       );
-    } else {
-      signature = await this.spends.submit(consumerSignedTxBase64);
     }
+    // Prydd pays the network costs on either route, so both count.
+    await this.limits.reserve(intent.consumerId, {
+      intentId: createHash('sha256')
+        .update(submittedMessageBase64)
+        .digest('hex'),
+      destination: '',
+      opensAccount: false,
+    });
+    const signature =
+      attempt.route === 'checkout-swap' && this.checkoutSwap
+        ? await this.checkoutSwap.submit(
+            consumerSignedTxBase64,
+            submittedMessageBase64,
+          )
+        : await this.spends.submit(consumerSignedTxBase64);
 
     // Record the signature and move the attempt live, then transition the
     // intent. Keep these two writes adjacent with nothing awaited between

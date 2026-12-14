@@ -11,7 +11,9 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery } from "@tanstack/react-query";
 import { labelNextPasskey } from "@/utils/passkeyLabel";
+import { finishSignupAt } from "@/utils/offerInvite";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
@@ -99,23 +101,17 @@ function AddEmailScreen() {
    * that key to approve the change, so without one the offer would lead to
    * a screen that cannot finish; null until asked.
    */
-  const [hasDeviceKey, setHasDeviceKey] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    if (step !== "unlock" || hasDeviceKey !== null) return;
-    let cancelled = false;
-    hardwareKey
-      .getPublicKey()
-      .then((key) => {
-        if (!cancelled) setHasDeviceKey(!!key);
-      })
-      .catch(() => {
-        if (!cancelled) setHasDeviceKey(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [step, hasDeviceKey]);
+  const deviceKey = useQuery({
+    queryKey: ["hardwareKey", "present"],
+    queryFn: () =>
+      hardwareKey
+        .getPublicKey()
+        .then((key) => !!key)
+        .catch(() => false),
+    enabled: step === "unlock",
+    staleTime: Infinity,
+  });
+  const hasDeviceKey = deviceKey.data ?? null;
 
   // Focus after navigation settle — autoFocus alone often misses the push
   // from login's "Continue with email".
@@ -128,7 +124,6 @@ function AddEmailScreen() {
     stage: setupStage,
     error: setupError,
     run: runAccountSetup,
-    clearError: clearSetupError,
   } = useAccountSetup();
 
   const insets = useSafeAreaInsets();
@@ -316,18 +311,7 @@ function AddEmailScreen() {
   };
 
   const onRunAccountSetup = async () => {
-    if (await runAccountSetup()) done();
-  };
-
-  /**
-   * Letting them through unfinished is deliberate. They can still receive at
-   * their address, and blocking sign-up on a step that can be retried later is
-   * worse than the degraded state it protects against.
-   */
-  const onSkipAccountSetup = () => {
-    trackFlow("account_setup", { step: "enrol" }).cancelled();
-    clearSetupError();
-    done();
+    if (await runAccountSetup()) await finishSignupAt(done);
   };
 
   const disabled = saving || !value.trim();
@@ -594,7 +578,6 @@ function AddEmailScreen() {
         error={setupError}
         onStart={onRunAccountSetup}
         onRetry={onRunAccountSetup}
-        onSkip={onSkipAccountSetup}
       />
     </View>
   );

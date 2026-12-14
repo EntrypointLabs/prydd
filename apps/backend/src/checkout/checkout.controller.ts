@@ -72,6 +72,7 @@ import {
   PayWithUnavailableError,
 } from '../checkout-swap/checkout-swap.errors';
 import { toPayOption } from '../checkout-swap/pay-options';
+import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 
 type IntentRow = typeof paymentIntents.$inferSelect;
 type MerchantRow = typeof merchants.$inferSelect;
@@ -362,8 +363,10 @@ export class CheckoutController {
             false,
           );
           await this.settlement.pinSettlement(reference, swap, {
-            payWithMint: swap.payWith.mint,
-            payWithAmountRaw: swap.payWith.amountRaw,
+            swap: {
+              payWithMint: swap.payWith.mint,
+              payWithAmountRaw: swap.payWith.amountRaw,
+            },
           });
           return carry({
             status: 'needs_signature',
@@ -672,6 +675,13 @@ export class CheckoutController {
   }
 
   private mapServiceError(err: unknown): never {
+    // A Payment pinned from the app, sent here instead of through the app.
+    if (err instanceof PresenceProofRequiredError) {
+      throw new HttpException(
+        { code: err.code, message: err.message },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
     if (
       err instanceof SessionInvalidError ||
       err instanceof UnknownConsumerError

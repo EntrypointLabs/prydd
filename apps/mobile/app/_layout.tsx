@@ -38,6 +38,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { privacyCover } from "@/modules/privacy-cover/src";
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
 import { PaymentApprovalHost } from "@/components/payment-approval/PaymentApprovalHost";
+import { SheetBackHandler } from "@/components/ui/organisms/modals/SheetBackHandler";
 import { AnalyticsWatch } from "@/components/AnalyticsWatch";
 import {
   focusManager,
@@ -157,6 +158,8 @@ const FULL_SCREEN_ROUTES = [
   "swap/deposit",
   "swap/bank",
   "swap/payout",
+  "link-phone",
+  "devices/approve/[id]",
 ] as const;
 
 const SLIDE_OVER = {
@@ -233,8 +236,11 @@ function AuthLayout() {
   // sign-up finishes on it too, after the session exists.
   const atEmailScreen = segments[0] === "add-email";
 
+  // Each redirect keeps the navigator mounted beside it. Without one, expo-router
+  // remounts the root layout, and every provider above (Privy, the app lock)
+  // restarts from its loading state behind the splash.
   if (!isAuthenticated && !inAuthGroup && !atEmailScreen) {
-    return <Redirect href="/login" withAnchor />;
+    return withRedirect(screens, "/login");
   }
 
   // Before the tabs, and from anywhere. An Account needs a contact address:
@@ -243,14 +249,26 @@ function AuthLayout() {
   // a flag raised during sign-up means an interrupted sign-up resumes instead
   // of leaving somebody on a dashboard nothing has been created for.
   if (isAuthenticated && needsContactEmail && !atEmailScreen) {
-    return <Redirect href="/add-email" withAnchor />;
+    return withRedirect(screens, "/add-email");
   }
 
   if (isAuthenticated && inAuthGroup) {
-    return <Redirect href="/(tabs)" withAnchor />;
+    return withRedirect(screens, "/(tabs)");
   }
 
   return screens;
+}
+
+function withRedirect(
+  screens: React.ReactNode,
+  href: "/login" | "/add-email" | "/(tabs)"
+) {
+  return (
+    <>
+      {screens}
+      <Redirect href={href} withAnchor />
+    </>
+  );
 }
 
 // Sheets and native modals draw above the root view, so on iOS the cover has to
@@ -370,6 +388,7 @@ function RootLayout() {
                       can't be flattened keeps them all in here. */}
                     <View collapsable={false} className="flex-1">
                       <BottomSheetModalProvider>
+                        <SheetBackHandler />
                         <AuthLayout />
                       </BottomSheetModalProvider>
                     </View>

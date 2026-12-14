@@ -50,6 +50,7 @@ function setup(opts: {
   enabled?: boolean;
   cluster?: string;
   policyExists?: boolean;
+  spendingLimitPolicySeed?: bigint;
   prices?: Record<string, OnchainTokenPrice>;
   infos?: Record<string, OnchainTokenInfo | null>;
 }) {
@@ -69,7 +70,10 @@ function setup(opts: {
     getTokenBalances: jest.fn().mockResolvedValue(opts.balances),
   } as unknown as SolanaRpc;
   const store = {
-    findByUserId: jest.fn().mockResolvedValue({ settingsSeed: 7n }),
+    findByUserId: jest.fn().mockResolvedValue({
+      settingsSeed: 7n,
+      spendingLimitPolicySeed: opts.spendingLimitPolicySeed ?? null,
+    }),
   } as unknown as SquadsAccountStore;
   const chain = {
     exists: jest.fn().mockResolvedValue([opts.policyExists ?? true]),
@@ -177,6 +181,19 @@ describe('PayWithService.options', () => {
     const options = await service.options('c1', '12000000');
     expect(options.map((o) => o.mint)).toEqual([USDC]);
     expect(coingecko.tokenPrices).not.toHaveBeenCalled();
+  });
+
+  it('never takes a Spending Limit at the same seed for the checkout-swap policy', async () => {
+    const { service } = setup({
+      balances: [
+        usdc(50_000_000n),
+        { mint: BONK, amountRaw: 10n ** 15n, decimals: 5 },
+      ],
+      spendingLimitPolicySeed: 3n,
+      prices: { [BONK]: liquid(0.00002) },
+    });
+    const options = await service.options('c1', '12000000');
+    expect(options.map((o) => o.mint)).toEqual([USDC]);
   });
 
   it('offers only Dollars off mainnet or with the feature off', async () => {

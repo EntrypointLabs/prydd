@@ -65,6 +65,8 @@ import {
   InsufficientSolError,
 } from './transfer.errors';
 import { verifyPresenceProof } from './presence-proof';
+import { NEW_RECIPIENT_FEE_RAW } from '@prydd/smart-account';
+import { SendLimitsService, SendRefusedError } from './send-limits';
 import {
   APPROVAL_SIGNER_STORE,
   type ApprovalSignerStore,
@@ -73,6 +75,7 @@ import type {
   ListTransfersResponse,
   PrepareResponse,
   SubmitResponse,
+  TransferFeeResponse,
   TransferRow,
 } from './dtos';
 import { ReconcilerService } from '../activity/reconciler.service';
@@ -120,6 +123,9 @@ interface IntentRecord {
    * the device a signature short and has to be completed before broadcast.
    */
   vaultSpend: boolean;
+  opensAccount?: boolean;
+  /** Paid to Prydd beside `amountRaw`, which is what the recipient gets. */
+  feeRaw?: string;
   /**
    * True when the route needs S2 on the transaction. Recorded at prepare so
    * submit can tell which proof of presence to insist on without trusting the
@@ -176,6 +182,7 @@ export class TransferService {
     private readonly reconciler: ReconcilerService,
     private readonly ramps: RampActivityService,
     @Inject(TOKEN_PRICE_PROVIDER) private readonly prices: TokenPriceProvider,
+    private readonly limits: SendLimitsService,
     @Optional() private readonly feePayer?: FeePayerWatchService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {
@@ -196,6 +203,7 @@ export class TransferService {
       mint: string;
       amountRaw: string;
       memo?: string;
+      acceptsFee?: boolean;
     },
   ): Promise<PrepareResponse> {
     const [account] = await this.db.client
@@ -438,7 +446,13 @@ export class TransferService {
     userId: string,
     smartAccountId: string,
     vaultAddress: string,
-    req: { toAddress: string; mint: string; amountRaw: string; memo?: string },
+    req: {
+      toAddress: string;
+      mint: string;
+      amountRaw: string;
+      memo?: string;
+      acceptsFee?: boolean;
+    },
   ): Promise<PrepareResponse> {
     try {
       new PublicKey(req.toAddress);
@@ -468,15 +482,36 @@ export class TransferService {
       throw new UnsupportedMintError(`mint ${req.mint} is not a token`);
     }
 
+    const fee = req.acceptsFee
+      ? await this.newRecipientFee(userId, req.toAddress, req.mint)
+      : 0n;
+    if (fee > 0n && BigInt(req.amountRaw) <= fee) {
+      throw new SendRefusedError(
+        'NEW_RECIPIENT_LIMIT',
+        'Send more than $0.10 to a new recipient.',
+      );
+    }
+    const amountRaw = (BigInt(req.amountRaw) - fee).toString();
+    const feeRaw = fee > 0n ? fee.toString() : undefined;
+
     const spend = await this.spends.prepare({
       userId,
       destination: req.toAddress,
       mint: native ? PublicKey.default.toBase58() : req.mint,
-      amountRaw: req.amountRaw,
+      amountRaw,
+      feeRaw,
       decimals,
       // A send from inside the app always carries both keys, behind the one
       // Face ID the device key asks for. The spending limit is for checkout.
       bothKeys: true,
+    });
+
+    // Refused here so the Consumer hears it before Face ID. submit() is what
+    // enforces it.
+    await this.limits.assertAllowed(userId, {
+      destination: req.toAddress,
+      opensAccount: spend.opensAccount,
+      feePaid: fee > 0n,
     });
 
     const intentId = createId();
@@ -490,13 +525,15 @@ export class TransferService {
       walletAddress: spend.vaultAddress,
       toAddress: req.toAddress,
       mint: req.mint,
-      amountRaw: req.amountRaw,
+      amountRaw,
+      feeRaw,
       memo: req.memo,
       blockhash: spend.blockhash,
       lastValidBlockHeight: spend.lastValidBlockHeight,
       messageBase64: spend.messageBase64,
       decimals,
       vaultSpend: true,
+      opensAccount: spend.opensAccount,
       needsApprovalSignature: spend.needsApprovalSignature,
       createdAt: now,
       expiresAt,
@@ -510,9 +547,48 @@ export class TransferService {
       // lamports a signature, but quoting that here would bill them for
       // somebody else's lamports.
       feeLamports: 0,
+      feeRaw,
       expiresAt: new Date(expiresAt).toISOString(),
       needsApprovalSignature: spend.needsApprovalSignature,
     };
+  }
+
+  // ── fee ────────────────────────────────────────────────────────────
+
+  /** What a send to this recipient would be charged, to show before it. */
+  async fee(
+    userId: string,
+    req: { toAddress: string; mint: string },
+  ): Promise<TransferFeeResponse> {
+    try {
+      new PublicKey(req.toAddress);
+    } catch {
+      throw new InvalidRecipientError('toAddress is not a valid Solana pubkey');
+    }
+    const squads = await this.accounts.findByUserId(userId);
+    if (!squads || squads.vaultAddress === req.toAddress)
+      return { feeRaw: '0' };
+    const fee = await this.newRecipientFee(userId, req.toAddress, req.mint);
+    return { feeRaw: fee.toString() };
+  }
+
+  /**
+   * Charged only in a dollar stablecoin, where the amount means what it says.
+   * Other tokens keep the refusal.
+   */
+  private async newRecipientFee(
+    userId: string,
+    toAddress: string,
+    mint: string,
+  ): Promise<bigint> {
+    if (!this.mintAllowlist.has(mint)) return 0n;
+    if (!(await this.spends.lacksTokenAccount(mint, toAddress))) return 0n;
+    if (!(await this.limits.newRecipientFeeDue(userId, toAddress))) return 0n;
+    if (await this.spends.lacksTokenAccount(mint, this.spends.feePayer)) {
+      this.logger.error(`transfer.fee.no_fee_account mint=${mint}`);
+      return 0n;
+    }
+    return NEW_RECIPIENT_FEE_RAW;
   }
 
   // ── submit ─────────────────────────────────────────────────────────
@@ -604,6 +680,14 @@ export class TransferService {
     //     the Consumer's own balance into their own vault.
     if (intent.vaultSpend) {
       await this.requirePresence(userId, intent, signedTx, req.presenceProof);
+      await this.limits.reserve(userId, {
+        intentId: intent.intentId,
+        destination: intent.toAddress,
+        // Intents prepared before this field existed are counted as the
+        // costly kind.
+        opensAccount: intent.opensAccount ?? true,
+        feePaid: intent.feeRaw !== undefined,
+      });
     }
 
     // 4. Broadcast. RPC failure -> RPC_UNAVAILABLE (502) with NO DB write, so
@@ -628,6 +712,8 @@ export class TransferService {
       );
       const feePayerShort = isFeePayerShortfall(err);
       if (feePayerShort) {
+        // Refused in preflight, so the allowance was not used.
+        if (intent.vaultSpend) await this.limits.release(intent.intentId);
         this.logger.error(
           `transfer.submit.fee_payer_short intent_id=${req.intentId}`,
         );
@@ -682,6 +768,7 @@ export class TransferService {
         // The whole leg, matching the unique index: a signature alone is not a
         // unique movement.
         target: [
+          transfers.smartAccountId,
           transfers.signature,
           transfers.mint,
           transfers.fromAddress,
@@ -731,6 +818,18 @@ export class TransferService {
     };
   }
 
+  private isFeeLeg(row: {
+    direction: string;
+    toAddress: string;
+    amountRaw: string;
+  }): boolean {
+    return (
+      row.direction === 'SEND' &&
+      row.toAddress === this.spends.feePayer &&
+      BigInt(row.amountRaw) <= NEW_RECIPIENT_FEE_RAW
+    );
+  }
+
   private analyticsProps(intent: IntentRecord, usdValue: string | null) {
     return {
       token: this.analytics?.tokenSymbol(intent.mint),
@@ -776,6 +875,39 @@ export class TransferService {
       .from(swaps)
       .where(inArray(swaps.signature, signatures));
     return new Map(rows.map((row) => [row.signature, row]));
+  }
+
+  /**
+   * The fee paid in each of these transactions, by signature. Read apart from
+   * the page, which can end between a payment and its fee.
+   */
+  private async feesAmong(
+    accountId: string,
+    signatures: string[],
+  ): Promise<Map<string, string>> {
+    if (signatures.length === 0) return new Map();
+    const rows = await this.db.client
+      .select({
+        signature: transfers.signature,
+        direction: transfers.direction,
+        toAddress: transfers.toAddress,
+        amountRaw: transfers.amountRaw,
+      })
+      .from(transfers)
+      .where(
+        and(
+          eq(transfers.smartAccountId, accountId),
+          eq(transfers.toAddress, this.spends.feePayer),
+          inArray(transfers.signature, signatures),
+        ),
+      );
+    return new Map(
+      rows.flatMap((row) =>
+        row.signature && this.isFeeLeg(row)
+          ? [[row.signature, row.amountRaw] as const]
+          : [],
+      ),
+    );
   }
 
   /**
@@ -843,9 +975,52 @@ export class TransferService {
    * rotation leaves the old phone's row in place, and a key that has been
    * rotated out of the signer set must not go on proving presence for it.
    */
+  /**
+   * The same check for a Pay with Prydd Payment approved in the app. Its
+   * Spend either carries the approval signer's signature or is signed by the
+   * Privy session alone, which asks the Consumer for nothing; then, as for a
+   * send, the device key must have signed the message too.
+   */
+  async requirePaymentPresence(
+    userId: string,
+    reference: string,
+    signedTxBase64: string,
+    presenceProof: string | undefined,
+  ): Promise<void> {
+    let signedTx: VersionedTransaction;
+    try {
+      signedTx = VersionedTransaction.deserialize(
+        Buffer.from(signedTxBase64, 'base64'),
+      );
+    } catch {
+      throw new PresenceProofInvalidError('the signed Payment does not parse');
+    }
+    const account = await this.accounts.findByUserId(userId);
+    const enrolled = (await this.approvalSigners.listByUser(userId)).filter(
+      (row) => row.address === account?.approvalSigner,
+    );
+    await this.requirePresence(
+      userId,
+      {
+        intentId: reference,
+        needsApprovalSignature: enrolled.some((row) =>
+          hasSignatureFrom(signedTx, row.address),
+        ),
+        messageBase64: Buffer.from(signedTx.message.serialize()).toString(
+          'base64',
+        ),
+      },
+      signedTx,
+      presenceProof,
+    );
+  }
+
   private async requirePresence(
     userId: string,
-    intent: IntentRecord,
+    intent: Pick<
+      IntentRecord,
+      'intentId' | 'needsApprovalSignature' | 'messageBase64'
+    >,
     signedTx: VersionedTransaction,
     presenceProof: string | undefined,
   ): Promise<void> {
@@ -879,10 +1054,18 @@ export class TransferService {
         'this send needs a signature from the device key',
       );
     }
+    // Once a second phone has joined, the linked set is the whole answer: it
+    // holds the first phone too, and leaves out a phone that was removed.
+    const linked = account
+      ? await this.approvalSigners.linkedDeviceKeys(account.approvalSubOrgId)
+      : [];
     const verified = verifyPresenceProof({
       messageBase64: intent.messageBase64,
       signatureHex: presenceProof,
-      enrolledKeys: enrolled.map((row) => row.hardwarePublicKey),
+      enrolledKeys:
+        linked.length > 0
+          ? linked
+          : enrolled.map((row) => row.hardwarePublicKey),
     });
     if (!verified) {
       // Worth a log line: a proof that does not verify is either an attacker or
@@ -1030,6 +1213,15 @@ export class TransferService {
       const earn = signature ? earned.get(signature) : undefined;
       return earn ? { earn } : {};
     };
+    const fees = await this.feesAmong(
+      account.id,
+      page.flatMap((r) => (r.signature ? [r.signature] : [])),
+    );
+    const feeFor = (row: (typeof page)[number]) => {
+      if (this.isFeeLeg(row)) return { fee: true };
+      const feeRaw = row.signature ? fees.get(row.signature) : undefined;
+      return feeRaw ? { feeRaw } : {};
+    };
     const ramps = await this.ramps.forUser(userId, page);
     // A sale to a bank is one transaction: the swap and the payout deposit.
     // Every leg carries the payout, so the sale shows as the bank send even
@@ -1087,6 +1279,7 @@ export class TransferService {
           merchantName: r.merchantName ?? null,
           ...swapDetailsFor(r.signature),
           ...earnFor(r.signature),
+          ...feeFor(r),
           merchantCategory: r.merchantCategory ?? null,
           merchantLogoUrl: r.merchantId
             ? merchantLogoUrl(

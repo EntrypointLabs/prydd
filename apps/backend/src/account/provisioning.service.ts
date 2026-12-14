@@ -34,6 +34,7 @@ import type {
   SquadsAccountRow,
   SquadsAccountStore,
 } from './account.interface';
+import { isProvisioned } from './provisioned';
 import { buildDefaultSpendingLimit } from './spending-limit.terms';
 import {
   checkoutSwapEnabled,
@@ -91,7 +92,7 @@ export class ProvisioningService {
 
     const settings = await this.chain.readSettings(account.settingsAddress);
 
-    if (await this.isProvisioned(account, settings.timeLockSeconds)) {
+    if (await isProvisioned(this.chain, account, settings.timeLockSeconds)) {
       this.logger.log(`provisioning.complete userId=${userId}`);
       return { done: true, needsApprovalSignature: false };
     }
@@ -220,32 +221,6 @@ export class ProvisioningService {
         'signed transaction does not match the prepared provisioning step',
       );
     }
-  }
-
-  /**
-   * Whether the Account already carries everything the change installs.
-   *
-   * Read from the chain rather than from a stored column so that an Account
-   * provisioned by an older build, or half-provisioned by an interrupted run,
-   * is diagnosed correctly rather than trusted. The time lock is checked first
-   * because it is already in hand: the policies cost an RPC read each.
-   */
-  private async isProvisioned(
-    account: SquadsAccountRow,
-    timeLockSeconds: number,
-  ): Promise<boolean> {
-    if (timeLockSeconds === 0) return false;
-
-    // The checkout-swap policy is created in the same execute as these two,
-    // so an Account holding them but not it predates that policy. Re-running
-    // provisioning would try to create the two again and could never finish.
-    const seeds = [SPENDING_LIMIT_POLICY_SEED, ABOVE_LIMIT_POLICY_SEED];
-    for (const seed of seeds) {
-      if (!(await this.chain.policyExists(account.settingsAddress, seed))) {
-        return false;
-      }
-    }
-    return true;
   }
 
   private build(

@@ -90,6 +90,8 @@ export interface SpendDescription {
   decimals: number | null;
   /** The message also opens the destination's associated token account. */
   opensDestinationTokenAccount: boolean;
+  /** A second transfer, accepted only when the context says whom it may pay. */
+  fee?: bigint;
 }
 
 /**
@@ -306,6 +308,11 @@ export interface DescribeContext {
   aboveLimitPolicy?: PublicKey;
   /** Required for any message that uses address lookup tables. */
   lookupTables?: readonly AddressLookupTableAccount[];
+  /**
+   * The most a Spend may also pay, in the same token, to the transaction's own
+   * fee payer. Without it, a Spend that moves money twice is not read at all.
+   */
+  maxFee?: bigint;
 }
 
 export function deriveVaultAddress(settings: PublicKey): PublicKey {
@@ -445,6 +452,11 @@ type Decoded =
        * after a swap on an allowance it is that swap paying on what it got.
        */
       payment?: ReadPayment | null;
+      feeLeg?: {
+        tokenProgram: PublicKey;
+        destinationTokenAccount: PublicKey;
+        amount: bigint;
+      };
     }
   | DecodedSwap
   | DecodedSwapAllowance
@@ -671,6 +683,9 @@ function decodeSyncSpend(accounts: PublicKey[], data: Buffer): Decoded {
       inner.instructions,
     );
     if (aroundASwap) return aroundASwap;
+    if (inner.instructions.length === 2) {
+      return decodeSpendWithFee(consensus, signers, inner.instructions);
+    }
     if (inner.instructions.length !== 1) {
       return unknown(
         `above-limit spend wraps ${inner.instructions.length} instructions, not one transfer`,
@@ -707,6 +722,51 @@ function decodeSyncSpend(accounts: PublicKey[], data: Buffer): Decoded {
   }
 
   return unknown(`spend under a ${payload.__kind} policy`);
+}
+
+/** Two transfers of one token out of one vault: the payment, then the fee. */
+function decodeSpendWithFee(
+  consensus: PublicKey,
+  signers: PublicKey[],
+  instructions: InnerInstruction[],
+): Decoded {
+  const [payment, fee] = instructions.map((ix) =>
+    decodeInstruction(ix.programId, ix.accounts, ix.data),
+  );
+  if (
+    payment?.kind !== "transfer" ||
+    fee?.kind !== "transfer" ||
+    payment.transfer.mint === "SOL" ||
+    fee.transfer.mint === "SOL" ||
+    !payment.transfer.mint.equals(fee.transfer.mint) ||
+    !payment.transfer.source.equals(fee.transfer.source) ||
+    !instructions[0]!.programId.equals(instructions[1]!.programId)
+  ) {
+    return unknown(
+      "above-limit spend wraps two things that are not one payment",
+    );
+  }
+  return {
+    kind: "spend",
+    feeLeg: {
+      tokenProgram: instructions[1]!.programId,
+      destinationTokenAccount: fee.transfer.destinationTokenAccount!,
+      amount: fee.transfer.amount,
+    },
+    spend: {
+      kind: "spend",
+      vault: payment.transfer.source,
+      consensus,
+      route: "above-limit",
+      signers,
+      destination: null,
+      destinationTokenAccount: payment.transfer.destinationTokenAccount,
+      mint: payment.transfer.mint,
+      amount: payment.transfer.amount,
+      decimals: null,
+      opensDestinationTokenAccount: false,
+    },
+  };
 }
 
 interface InnerInstruction {
@@ -1437,7 +1497,19 @@ function assemble(
     ) {
       return unknown("more than one thing moves money in this message");
     }
-    const spend = spends[0]!.spend;
+    const { spend, feeLeg } = spends[0]!;
+    if (feeLeg) {
+      if (
+        context.maxFee === undefined ||
+        spend.mint === "SOL" ||
+        feeLeg.amount > context.maxFee ||
+        !feeLeg.destinationTokenAccount.equals(
+          associatedTokenAddress(feePayer, spend.mint, feeLeg.tokenProgram),
+        )
+      ) {
+        return unknown("pays a second account that is not an expected fee");
+      }
+    }
     const opened = adoptOpenedAccount(spend, opens);
     if (opened.kind === "unknown") return opened;
     if (!spend.vault.equals(context.addresses.vault)) {
@@ -1448,6 +1520,7 @@ function assemble(
       destination: opened.destination,
       opensDestinationTokenAccount: opened.opensDestinationTokenAccount,
       route: routeOf(spend, context),
+      ...(feeLeg ? { fee: feeLeg.amount } : {}),
     };
   }
 

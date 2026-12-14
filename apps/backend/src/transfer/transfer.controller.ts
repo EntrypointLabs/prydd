@@ -18,7 +18,9 @@ import {
   ListTransfersQuerySchema,
   PrepareRequestSchema,
   SubmitRequestSchema,
+  TransferFeeQuerySchema,
   type ListTransfersQuery,
+  type TransferFeeQuery,
   type PrepareRequest,
   type SubmitRequest,
 } from './dtos';
@@ -65,6 +67,19 @@ export class TransferController {
   ) {
     try {
       return await this.transfer.prepare(req.user.userId, dto);
+    } catch (err) {
+      this.mapServiceError(err);
+    }
+  }
+
+  @Get('fee')
+  async fee(
+    @Req() req: AuthenticatedRequest,
+    @Query(new ZodValidationPipe(TransferFeeQuerySchema))
+    query: TransferFeeQuery,
+  ) {
+    try {
+      return await this.transfer.fee(req.user.userId, query);
     } catch (err) {
       this.mapServiceError(err);
     }

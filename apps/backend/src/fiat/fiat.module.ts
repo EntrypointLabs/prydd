@@ -1,3 +1,4 @@
+import { BeneficiariesService } from './beneficiaries.service';
 import {
   NairaTransfersController,
   NairaTransfersLocalController,
@@ -90,6 +91,7 @@ import { FiatReceiveTokens } from './receive-tokens';
     PajPayoutBanksService,
     PaycrestPayoutBanksService,
     BankSendRouting,
+    BeneficiariesService,
     FiatVerificationService,
     FiatReceiveTokens,
     // SwapModule exports neither, so naira deposits keep their own instances.

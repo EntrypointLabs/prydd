@@ -9,6 +9,7 @@ import { Connection } from '@solana/web3.js';
 import type { WalletAddress } from '../wallet/wallet-provider.interface';
 import {
   ConfirmedTransferEvent,
+  ReplayRecent,
   SignatureStatus,
   SolanaRpc,
   TokenBalance,
@@ -22,6 +23,8 @@ import {
   getTokenAccountOwnerViaConnection,
   getSolBalanceViaConnection,
   getTokenBalancesViaConnection,
+  resendConnectionFor,
+  resendRawTransactionViaConnection,
   sendRawTransactionViaConnection,
   streamConfirmedTransfersViaConnection,
 } from './web3-connection';
@@ -30,11 +33,8 @@ import {
  * Fallback SolanaRpc backed by the public mainnet endpoint (default
  * https://api.mainnet-beta.solana.com). Same `Connection`-based shape as
  * HeliusAdapter; the only difference is the URL. The public endpoint is
- * rate-limited, so this is FALLBACK ONLY and only for read paths.
- *
- * `sendRawTransaction` is implemented for parity, but `FailoverSolanaRpc`
- * deliberately does NOT call it on failover. See `failover-solana-rpc.ts`
- * for the rationale.
+ * rate-limited, so reads and first sends only come here when the primary
+ * fails. Resends of an accepted transaction come here as well as there.
  *
  * `streamConfirmedTransfers` works against the public RPC via
  * cluster-agnostic JSON-RPC, never depending on Helius's enhanced
@@ -48,12 +48,14 @@ import {
 export class PublicMainnetAdapter implements SolanaRpc, OnModuleInit {
   private readonly logger = new Logger(PublicMainnetAdapter.name);
   private connection!: Connection;
+  private resendConnection!: Connection;
 
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
     const url = this.config.getOrThrow<string>('SOLANA_PUBLIC_RPC_URL');
     this.connection = new Connection(url, 'confirmed');
+    this.resendConnection = resendConnectionFor(url);
     this.logger.log(`PublicMainnetAdapter initialized (${url})`);
   }
 
@@ -74,6 +76,17 @@ export class PublicMainnetAdapter implements SolanaRpc, OnModuleInit {
 
   sendRawTransaction(signedTxBase64: string): Promise<string> {
     return sendRawTransactionViaConnection(this.connection, signedTxBase64);
+  }
+
+  resendRawTransaction(signedTxBase64: string): Promise<string> {
+    return resendRawTransactionViaConnection(
+      this.resendConnection,
+      signedTxBase64,
+    );
+  }
+
+  peekSignatureStatuses(signatures: string[]): Promise<SignatureStatus[]> {
+    return getSignatureStatusesViaConnection(this.resendConnection, signatures);
   }
 
   getSignatureStatuses(signatures: string[]): Promise<SignatureStatus[]> {
@@ -105,11 +118,13 @@ export class PublicMainnetAdapter implements SolanaRpc, OnModuleInit {
   streamConfirmedTransfers(
     owner: WalletAddress,
     sinceSlot: bigint,
+    recent?: ReplayRecent,
   ): AsyncIterable<ConfirmedTransferEvent> {
     return streamConfirmedTransfersViaConnection(
       this.connection,
       owner,
       sinceSlot,
+      recent,
     );
   }
 

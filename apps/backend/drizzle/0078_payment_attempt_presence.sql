@@ -1,0 +1,1 @@
+ALTER TABLE "payment_attempts" ADD COLUMN "requires_presence" boolean DEFAULT false NOT NULL;

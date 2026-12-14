@@ -85,7 +85,11 @@ function SwapScreen() {
   }, []);
 
   // An amount belongs to the asset it was typed for: 5 SOL is not 5 USDC.
-  useEffect(() => setAmount("0"), [payToken.mint]);
+  const [amountMint, setAmountMint] = useState(payToken.mint);
+  if (amountMint !== payToken.mint) {
+    setAmountMint(payToken.mint);
+    setAmount("0");
+  }
 
   // Switching the pair is shown, not just done: each pill travels to the
   // other row, so the eye can follow which asset went where. A pill keeps the

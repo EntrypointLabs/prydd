@@ -14,4 +14,5 @@ CREATE TABLE "checkout_swap_forwards" (
 ALTER TABLE "payment_attempts" ADD COLUMN "route" text DEFAULT 'spending-limit' NOT NULL;--> statement-breakpoint
 ALTER TABLE "payment_attempts" ADD COLUMN "pay_with_mint" text;--> statement-breakpoint
 ALTER TABLE "payment_attempts" ADD COLUMN "pay_with_amount_raw" text;--> statement-breakpoint
+ALTER TABLE "squads_accounts" ADD COLUMN "pending_primary_checkout_change_index" text;--> statement-breakpoint
 ALTER TABLE "checkout_swap_forwards" ADD CONSTRAINT "checkout_swap_forwards_intent_id_payment_intents_id_fk" FOREIGN KEY ("intent_id") REFERENCES "public"."payment_intents"("id") ON DELETE no action ON UPDATE no action;

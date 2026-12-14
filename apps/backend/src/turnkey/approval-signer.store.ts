@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
-import { approvalSigners } from '../db/schema';
+import { approvalSigners, deviceKeys } from '../db/schema';
 
 export const APPROVAL_SIGNER_STORE = Symbol('APPROVAL_SIGNER_STORE');
 
@@ -40,6 +40,12 @@ export interface ApprovalSignerStore {
   findBySubOrganization(
     subOrganizationId: string,
   ): Promise<ApprovalSignerRow | null>;
+  /**
+   * Hardware keys of every phone linked to this sub-organization (ADR 0045).
+   * Empty until a second phone joins; from then on it is the whole set, the
+   * Account's first phone included, and a removed phone is absent from it.
+   */
+  linkedDeviceKeys(subOrganizationId: string): Promise<string[]>;
 }
 
 @Injectable()
@@ -79,6 +85,19 @@ export class DrizzleApprovalSignerStore implements ApprovalSignerStore {
       .select()
       .from(approvalSigners)
       .where(eq(approvalSigners.userId, userId));
+  }
+
+  async linkedDeviceKeys(subOrganizationId: string): Promise<string[]> {
+    const rows = await this.db.client
+      .select({ hardwarePublicKey: deviceKeys.hardwarePublicKey })
+      .from(deviceKeys)
+      .where(
+        and(
+          eq(deviceKeys.subOrganizationId, subOrganizationId),
+          isNull(deviceKeys.removedAt),
+        ),
+      );
+    return rows.map((row) => row.hardwarePublicKey);
   }
 
   async insert(row: NewApprovalSigner): Promise<ApprovalSignerRow> {

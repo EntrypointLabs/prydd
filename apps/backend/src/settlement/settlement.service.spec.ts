@@ -1,3 +1,5 @@
+import type { SendLimitsService } from '../transfer/send-limits';
+import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import {
@@ -60,6 +62,7 @@ interface AttemptRow {
   messageBase64: string | null;
   txSignature: string | null;
   route?: string;
+  requiresPresence?: boolean;
 }
 
 function makeConfig(): ConfigService {
@@ -218,6 +221,7 @@ function makeService(deps: {
     deps.provisioning,
     deps.spends,
     deps.confirmation ?? makeConfirmation(),
+    { reserve: () => Promise.resolve() } as unknown as SendLimitsService,
     deps.checkoutSwap,
   );
   service.onModuleInit();
@@ -668,6 +672,56 @@ describe('SettlementService', () => {
         'settling',
         {},
       );
+    });
+
+    describe('an attempt the app pinned', () => {
+      const appPinned = () => {
+        const { wire, messageBase64 } = buildWireAndMessage();
+        const { intents } = makeIntents({
+          id: 'pi_1',
+          status: 'authorized',
+          consumerId: 'u_1',
+          merchantId: 'm_1',
+          usdcSettlementRaw: '1000000',
+        });
+        const { provisioning } = makeProvisioning(ENDPOINT);
+        const { spends, submit } = makeSpends('sig-app');
+        const service = makeService({
+          db: makeDb({
+            attempt: {
+              id: 'att_1',
+              status: 'authorized',
+              messageBase64,
+              txSignature: null,
+              requiresPresence: true,
+            },
+            updateReturning: [[{ id: 'att_1' }]],
+          }),
+          solana: makeSolana(),
+          intents,
+          provisioning,
+          spends,
+        });
+        return { service, wire, submit };
+      };
+
+      it('is refused unless the caller checked the device key', async () => {
+        const { service, wire, submit } = appPinned();
+
+        await expect(service.submitSettlement('pi_1', wire)).rejects.toThrow(
+          PresenceProofRequiredError,
+        );
+        expect(submit).not.toHaveBeenCalled();
+      });
+
+      it('settles once the caller has checked the device key', async () => {
+        const { service, wire, submit } = appPinned();
+
+        await expect(
+          service.submitSettlement('pi_1', wire, { presenceChecked: true }),
+        ).resolves.toMatchObject({ signature: 'sig-app' });
+        expect(submit).toHaveBeenCalledTimes(1);
+      });
     });
 
     it.each([60000, -1])(

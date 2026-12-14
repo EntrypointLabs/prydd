@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  BackHandler,
   Dimensions,
   View,
   useWindowDimensions,
@@ -145,9 +146,7 @@ export function HomeTour() {
   }, [requested, pathname, stops, swapEnabled]);
 
   // Leaving Home by any route ends the tour rather than pointing at nothing.
-  useEffect(() => {
-    if (pathname !== HOME) setStops(null);
-  }, [pathname]);
+  if (pathname !== HOME && stops) setStops(null);
 
   return (
     <View
@@ -209,6 +208,17 @@ function Spotlight({
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`${stop.title}. ${stop.body}`);
   }, [stop]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        onSkip();
+        return true;
+      }
+    );
+    return () => subscription.remove();
+  }, [onSkip]);
 
   // The whole screen with the lit area cut out of it, as one even-odd path.
   const dim = useAnimatedProps(() => {

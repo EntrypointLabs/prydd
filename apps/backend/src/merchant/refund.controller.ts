@@ -26,6 +26,7 @@ import {
   RefundAmountExceedsRefundableError,
   RefundNotFoundError,
   RefundNotSupportedError,
+  RefundUnconfirmedError,
 } from './merchant.errors';
 import { PayWithPryddEnabledGuard } from '../config/pay-with-prydd.guard';
 
@@ -86,6 +87,12 @@ export class RefundController {
       throw new HttpException(
         { code: err.code, message: err.message },
         HttpStatus.CONFLICT,
+      );
+    }
+    if (err instanceof RefundUnconfirmedError) {
+      throw new HttpException(
+        { code: err.code, message: err.message },
+        HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
     throw err as Error;

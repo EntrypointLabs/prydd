@@ -15,6 +15,7 @@ import { cn } from "@/utils/cn";
 import { Typography } from "../../atoms/Typography";
 import { format } from "date-fns";
 import HapticPressable from "../../atoms/HapticPressable";
+import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { useContacts } from "@/hooks/useContacts";
 import {
   activityDetailTimestamp,
@@ -150,6 +151,7 @@ export function TransactionDetailModal({
   const isPayment = item.kind === "payment";
   // A Payment is to a Merchant, so it names them, as its Activity row does.
   const counterpartyDisplay =
+    (item.fee ? "Prydd" : null) ??
     (isPayment ? item.merchantName : null) ??
     contact?.name ??
     truncateAddress(item.counterparty);
@@ -190,7 +192,7 @@ export function TransactionDetailModal({
         </View>
 
         <Typography weight="600" className="mb-1 text-sm text-foreground/30">
-          {statusLabel(item)}
+          {item.fee ? "New recipient fee" : statusLabel(item)}
         </Typography>
 
         <Typography weight="700" className="mb-1 text-3xl text-foreground">
@@ -247,6 +249,17 @@ export function TransactionDetailModal({
             </TouchableOpacity>
           </View>
 
+          {item.feeRaw ? (
+            <View className={rowClass}>
+              <Typography weight="600" className="text-foreground/30">
+                New recipient fee
+              </Typography>
+              <Typography weight="600" className="text-foreground">
+                {formatDollarsMinor(item.feeRaw, item.decimals)}
+              </Typography>
+            </View>
+          ) : null}
+
           <View className={rowClass}>
             <Typography weight="600" className="text-foreground/30">
               Onchain transaction
@@ -285,6 +298,7 @@ export function TransactionDetailModal({
             </View>
           </View>
         </View>
+        <ShareReceiptButton item={item} />
       </View>
     </ActionModal>
   );

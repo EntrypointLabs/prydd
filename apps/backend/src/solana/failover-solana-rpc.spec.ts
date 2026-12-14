@@ -1,3 +1,9 @@
+import {
+  PublicKey,
+  SendTransactionError,
+  TransactionMessage,
+  VersionedTransaction,
+} from '@solana/web3.js';
 import { FailoverSolanaRpc } from './failover-solana-rpc';
 import type { HeliusAdapter } from './helius.adapter';
 import type { PublicMainnetAdapter } from './public-mainnet.adapter';
@@ -7,8 +13,7 @@ import type { SignatureStatus, TokenBalance } from './solana-rpc.interface';
  * Unit tests for FailoverSolanaRpc.
  *
  * Hits the failover seam directly with stub adapters; no real Solana
- * connection. The critical invariant is the no-fallback on
- * sendRawTransaction, tested explicitly below.
+ * connection.
  */
 
 function makeStub(
@@ -19,6 +24,8 @@ function makeStub(
     getSolBalance: jest.fn().mockResolvedValue(0n),
     getTokenBalances: jest.fn(),
     sendRawTransaction: jest.fn(),
+    resendRawTransaction: jest.fn(),
+    peekSignatureStatuses: jest.fn(),
     getSignatureStatuses: jest.fn(),
     accountExists: jest.fn(),
     getMinimumBalanceForRentExemption: jest.fn(),
@@ -165,43 +172,103 @@ describe('FailoverSolanaRpc', () => {
     });
   });
 
-  describe('sendRawTransaction does NOT fallback (no double-broadcast)', () => {
-    // Failing this test means we may double-broadcast a signed
-    // transaction, which wastes blockhashes and can mask real Helius
-    // errors. See the failover-solana-rpc.ts class doc.
+  describe('sendRawTransaction', () => {
+    const rejection = (message: string) =>
+      new SendTransactionError({
+        action: 'send',
+        signature: '',
+        transactionMessage: message,
+      });
+    const wire = Buffer.from(
+      new VersionedTransaction(
+        new TransactionMessage({
+          payerKey: PublicKey.default,
+          recentBlockhash: PublicKey.default.toBase58(),
+          instructions: [],
+        }).compileToV0Message(),
+      ).serialize(),
+    ).toString('base64');
 
-    it('returns primary result directly on success', async () => {
-      const primary = makeStub({
-        sendRawTransaction: jest.fn().mockResolvedValue('sig-from-helius'),
+    const leg = (send: jest.Mock, status: string | null = null) =>
+      makeStub({
+        sendRawTransaction: send,
+        resendRawTransaction: jest.fn().mockResolvedValue('sig'),
+        peekSignatureStatuses: jest
+          .fn()
+          .mockResolvedValue([{ confirmationStatus: status, err: null }]),
       });
-      const fallback = makeStub({
-        sendRawTransaction: jest.fn().mockResolvedValue('sig-from-public'),
-      });
+    const accepts = () => jest.fn().mockResolvedValue('sig');
+    const fails = (err: Error) => jest.fn().mockRejectedValue(err);
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('sends only through the primary when it accepts', async () => {
+      const primary = leg(accepts());
+      const fallback = leg(accepts());
       const rpc = makeFailover(primary, fallback);
-      const sig = await rpc.sendRawTransaction('base64payload==');
-      expect(sig).toBe('sig-from-helius');
-      expect(primary.sendRawTransaction).toHaveBeenCalledTimes(1);
+      await expect(rpc.sendRawTransaction(wire)).resolves.toBe('sig');
       expect(fallback.sendRawTransaction).not.toHaveBeenCalled();
     });
 
-    it('propagates primary error WITHOUT calling fallback', async () => {
-      const primary = makeStub({
-        sendRawTransaction: jest
-          .fn()
-          .mockRejectedValue(new Error('helius rejected: blockhash expired')),
-      });
-      const fallback = makeStub({
-        sendRawTransaction: jest
-          .fn()
-          .mockResolvedValue('sig-from-public-WOULD-DOUBLE-BROADCAST'),
-      });
+    it('does not offer a rejected transaction to the fallback', async () => {
+      const primary = leg(fails(rejection('insufficient funds for rent')));
+      const fallback = leg(accepts());
       const rpc = makeFailover(primary, fallback);
-      await expect(rpc.sendRawTransaction('payload')).rejects.toThrow(
-        'helius rejected',
-      );
-      // The defining assertion: fallback MUST NOT be touched on the write
-      // path, even when primary fails. See class doc rationale.
+      await expect(rpc.sendRawTransaction(wire)).rejects.toThrow('rent');
+      await jest.advanceTimersByTimeAsync(10_000);
       expect(fallback.sendRawTransaction).not.toHaveBeenCalled();
+      expect(primary.resendRawTransaction).not.toHaveBeenCalled();
+    });
+
+    it('uses the fallback when the primary is unreachable', async () => {
+      const primary = leg(fails(new TypeError('fetch failed')));
+      const fallback = leg(accepts());
+      const rpc = makeFailover(primary, fallback);
+      await expect(rpc.sendRawTransaction(wire)).resolves.toBe('sig');
+    });
+
+    it('treats "already processed" on the fallback as sent', async () => {
+      const primary = leg(fails(new TypeError('fetch failed')));
+      const fallback = leg(
+        fails(rejection('This transaction has already been processed')),
+      );
+      const rpc = makeFailover(primary, fallback);
+      await expect(rpc.sendRawTransaction(wire)).resolves.toBe('1'.repeat(64));
+    });
+
+    it('reports the primary error when neither is reachable', async () => {
+      const primary = leg(fails(new Error('primary down')));
+      const fallback = leg(fails(new Error('fallback down')));
+      const rpc = makeFailover(primary, fallback);
+      await expect(rpc.sendRawTransaction(wire)).rejects.toThrow('primary');
+    });
+
+    it('resends the same bytes through both until it confirms', async () => {
+      const primary = leg(accepts());
+      const fallback = leg(accepts());
+      await makeFailover(primary, fallback).sendRawTransaction(wire);
+
+      await jest.advanceTimersByTimeAsync(6_000);
+      expect(primary.resendRawTransaction).toHaveBeenCalledTimes(3);
+      expect(fallback.resendRawTransaction).toHaveBeenCalledTimes(3);
+      expect(fallback.resendRawTransaction).toHaveBeenLastCalledWith(wire);
+
+      (fallback.peekSignatureStatuses as jest.Mock).mockResolvedValue([
+        { confirmationStatus: 'confirmed', err: null },
+      ]);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(primary.resendRawTransaction).toHaveBeenCalledTimes(4);
+    });
+
+    it('stops resending once the blockhash has run out', async () => {
+      const primary = leg(accepts());
+      const fallback = leg(accepts());
+      fallback.resendRawTransaction = fails(new Error('rate limited'));
+      await makeFailover(primary, fallback).sendRawTransaction(wire);
+
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+      expect(primary.resendRawTransaction).toHaveBeenCalledTimes(45);
     });
   });
 

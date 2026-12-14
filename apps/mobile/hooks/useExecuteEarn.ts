@@ -25,6 +25,7 @@ import {
   type EarnAction,
 } from "@prydd/smart-account";
 import { useAccount } from "@/hooks/useAccount";
+import { sendRefusal } from "@/utils/sendRefusal";
 import { apiClient } from "@/utils/apiClient";
 import { getSolanaConnection } from "@/utils/chainReads";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
@@ -363,9 +364,13 @@ export function useExecuteEarn() {
             await save({ ...stored, signature: result.signature });
           } catch (error) {
             const e = error as { data?: { code?: string; signature?: string } };
+            const refusal = sendRefusal(error);
             if (e.data?.signature)
               await save({ ...stored, signature: e.data.signature });
-            else if (
+            else if (refusal && !stored.signature) {
+              await clear();
+              throw new Error(refusal);
+            } else if (
               e.data?.code === "EARN_QUOTE_EXPIRED" &&
               !stored.signature
             ) {

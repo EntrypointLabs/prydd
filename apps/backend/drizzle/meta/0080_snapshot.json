@@ -1,6 +1,6 @@
 {
-  "id": "ea95cfb9-6af7-4862-9cf8-417b9879ea46",
-  "prevId": "05196017-35ed-4240-8498-91df79b73c34",
+  "id": "100a7059-0fa2-4047-ad7d-16f10573b6fe",
+  "prevId": "bed97b96-7889-42ab-bcac-228b8d016c17",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -500,6 +500,94 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.bank_beneficiaries": {
+      "name": "bank_beneficiaries",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bank_code": {
+          "name": "bank_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_number": {
+          "name": "account_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_name": {
+          "name": "account_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "bank_beneficiaries_account_idx": {
+          "name": "bank_beneficiaries_account_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "bank_code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "account_number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "bank_beneficiaries_user_id_users_id_fk": {
+          "name": "bank_beneficiaries_user_id_users_id_fk",
+          "tableFrom": "bank_beneficiaries",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.capacity_counters": {
       "name": "capacity_counters",
       "schema": "",
@@ -553,87 +641,230 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.checkout_swap_forwards": {
-      "name": "checkout_swap_forwards",
+    "public.device_keys": {
+      "name": "device_keys",
       "schema": "",
       "columns": {
-        "intent_id": {
-          "name": "intent_id",
+        "id": {
+          "name": "id",
           "type": "text",
           "primaryKey": true,
           "notNull": true
         },
-        "amount_raw": {
-          "name": "amount_raw",
+        "user_id": {
+          "name": "user_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "destination": {
-          "name": "destination",
+        "sub_organization_id": {
+          "name": "sub_organization_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "signature": {
-          "name": "signature",
+        "hardware_public_key": {
+          "name": "hardware_public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_name": {
+          "name": "device_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "signed_tx_base64": {
-          "name": "signed_tx_base64",
+        "security": {
+          "name": "security",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "last_valid_block_height": {
-          "name": "last_valid_block_height",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "confirmed_at": {
-          "name": "confirmed_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
+        "added_at": {
+          "name": "added_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
         },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
+          "notNull": false
+        },
+        "removal_started_at": {
+          "name": "removal_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "device_keys_sub_org_key_idx": {
+          "name": "device_keys_sub_org_key_idx",
+          "columns": [
+            {
+              "expression": "sub_organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "hardware_public_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "device_keys_user_idx": {
+          "name": "device_keys_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "checkout_swap_forwards_intent_id_payment_intents_id_fk": {
-          "name": "checkout_swap_forwards_intent_id_payment_intents_id_fk",
-          "tableFrom": "checkout_swap_forwards",
-          "tableTo": "payment_intents",
-          "columnsFrom": ["intent_id"],
+        "device_keys_user_id_users_id_fk": {
+          "name": "device_keys_user_id_users_id_fk",
+          "tableFrom": "device_keys",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "checkout_swap_forwards_signature_unique": {
-          "name": "checkout_swap_forwards_signature_unique",
-          "nullsNotDistinct": false,
-          "columns": ["signature"]
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.device_link_requests": {
+      "name": "device_link_requests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sub_organization_id": {
+          "name": "sub_organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hardware_public_key": {
+          "name": "hardware_public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_name": {
+          "name": "device_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "security": {
+          "name": "security",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
+      "indexes": {
+        "device_link_requests_user_idx": {
+          "name": "device_link_requests_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "device_link_requests_user_id_users_id_fk": {
+          "name": "device_link_requests_user_id_users_id_fk",
+          "tableFrom": "device_link_requests",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -2559,24 +2790,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "route": {
-          "name": "route",
-          "type": "text",
+        "requires_presence": {
+          "name": "requires_presence",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": "'spending-limit'"
-        },
-        "pay_with_mint": {
-          "name": "pay_with_mint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pay_with_amount_raw": {
-          "name": "pay_with_amount_raw",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -5161,9 +5380,15 @@
           "method": "btree",
           "with": {}
         },
-        "transfers_signature_leg_idx": {
-          "name": "transfers_signature_leg_idx",
+        "transfers_account_leg_idx": {
+          "name": "transfers_account_leg_idx",
           "columns": [
+            {
+              "expression": "smart_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "signature",
               "isExpression": false,

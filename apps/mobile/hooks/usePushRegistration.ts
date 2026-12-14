@@ -4,11 +4,13 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 
-import { router } from "expo-router";
+import { router, usePathname } from "expo-router";
 
 import { apiClient } from "@/utils/apiClient";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserId } from "@/hooks/useUserId";
+import { isOfferingInvite } from "@/utils/offerInvite";
+import { useAccountSetupStatus } from "@/hooks/useAccountSetupStatus";
 import { getPushToken } from "@/utils/pushDevice";
 import { AWAITING_PAYMENTS_KEY } from "@/hooks/useAwaitingPayments";
 import { requestPendingChangeReview } from "@/hooks/usePendingChangeAcknowledgement";
@@ -36,6 +38,7 @@ const DESTINATIONS: Record<string, string> = {
 const ARRIVAL_KIND = "arrival";
 const PAYMENT_APPROVAL_KIND = "payment_approval";
 const PENDING_CHANGE_KIND = "pending_change";
+const DEVICE_LINK_KIND = "device_link";
 const HOME = "/(tabs)";
 
 function noticeKind(
@@ -115,6 +118,14 @@ export function useNotificationRouting() {
       void requestPendingChangeReview(queryClient);
     }
 
+    // The phone that asked gets the notice too, and its approve screen sends
+    // it back home on seeing its own request.
+    const reference = noticeReference(response.notification);
+    if (kind === DEVICE_LINK_KIND && reference) {
+      router.push(`/devices/approve/${encodeURIComponent(reference)}` as never);
+      return;
+    }
+
     router.push(((kind && DESTINATIONS[kind]) ?? HOME) as never);
   }, [response, queryClient]);
 }
@@ -189,15 +200,20 @@ export function useNotificationPreference() {
 export function usePushRegistration() {
   const { isAuthenticated } = useAuth();
   const { enabled } = useNotificationPreference();
+  const ready = useReadyForPrompt();
 
   useEffect(() => {
     // `enabled` is undefined until the stored preference arrives. Registering
     // on the optimistic default would opt an opted-out Consumer back in on any
     // fresh install.
-    if (!isAuthenticated || enabled !== true) return;
+    if (!isAuthenticated || enabled !== true || !ready) return;
     let cancelled = false;
 
     void (async () => {
+      // Lets Home paint first, so the system prompt arrives over the app
+      // rather than over a half-drawn screen.
+      await new Promise((resolve) => setTimeout(resolve, HOME_SETTLE_MS));
+      if (cancelled || isOfferingInvite()) return;
       if (!Device.isDevice) return;
 
       // The channel has to exist before the permission prompt on Android 13+,
@@ -208,19 +224,24 @@ export function usePushRegistration() {
           importance: Notifications.AndroidImportance.DEFAULT,
         });
         // Named by the server's URGENT_ANDROID_CHANNEL. Heads-up and sound,
-        // because someone is waiting at a till for this one.
+        // because someone is waiting at a till for this one. No `sound` key:
+        // Android channels already ring the system sound, and the string
+        // "default" is looked up as a bundled custom sound that does not exist.
         await Notifications.setNotificationChannelAsync("payment-approval", {
           name: "Payment approvals",
           importance: Notifications.AndroidImportance.MAX,
           lockscreenVisibility:
             Notifications.AndroidNotificationVisibility.PRIVATE,
-          sound: "default",
         });
       }
 
       const existing = await Notifications.getPermissionsAsync();
       let granted = existing.granted;
       if (!granted) {
+        // Android lets an app ask twice; asking again on every return to Home
+        // after a refusal would be nagging.
+        if (askedThisSession) return;
+        askedThisSession = true;
         granted = (
           await withSystemPrompt(() => Notifications.requestPermissionsAsync())
         ).granted;
@@ -250,5 +271,20 @@ export function usePushRegistration() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, enabled]);
+  }, [isAuthenticated, enabled, ready]);
+}
+
+const HOME_SETTLE_MS = 2500;
+let askedThisSession = false;
+
+/**
+ * Whether the Consumer is on Home with a finished Account. Sign-up signs them
+ * in before the Account is built and before the invite question, and the
+ * notification prompt asked over either reads as the app wanting something
+ * before it has given anything, so it waits until both are behind them.
+ */
+function useReadyForPrompt(): boolean {
+  const pathname = usePathname();
+  const { data: status } = useAccountSetupStatus();
+  return pathname === "/" && status?.finished === true;
 }

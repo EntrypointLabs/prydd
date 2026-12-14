@@ -229,19 +229,15 @@ describe('TailerService.upsertConfirmedTransfer', () => {
     );
 
     expect(direction).toBe('RECEIVE');
-    // 3 executes: correlation SELECT, transfers UPSERT, tailer_state UPSERT.
-    expect(calls).toHaveLength(3);
-    // The correlation lookup joins payments by signature.
-    expect(calls[0].sql).toMatch(/payment_attempts/);
-    expect(calls[0].sql).toMatch(/JOIN payments/);
-    // The transfers UPSERT carries the status guard CASE clause.
-    expect(calls[1].sql).toMatch(/INSERT INTO transfers/);
-    expect(calls[1].sql).toMatch(/ON CONFLICT/);
-    expect(calls[1].sql).toMatch(/CASE/);
-    expect(calls[1].sql).toMatch(/CONFIRMED.*FAILED/);
+    // 2 executes: transfers UPSERT, tailer_state UPSERT.
+    expect(calls).toHaveLength(2);
+    expect(calls[0].sql).toMatch(/INSERT INTO transfers/);
+    expect(calls[0].sql).toMatch(/ON CONFLICT/);
+    expect(calls[0].sql).toMatch(/CASE/);
+    expect(calls[0].sql).toMatch(/CONFIRMED.*FAILED/);
     // tailer_state UPSERT uses GREATEST to never regress the bookmark.
-    expect(calls[2].sql).toMatch(/INSERT INTO tailer_state/);
-    expect(calls[2].sql).toMatch(/GREATEST/);
+    expect(calls[1].sql).toMatch(/INSERT INTO tailer_state/);
+    expect(calls[1].sql).toMatch(/GREATEST/);
   });
 
   it("correlates a confirmed transfer to a Payment (kind='payment' + payment_id) when the signature matches", async () => {
@@ -259,11 +255,13 @@ describe('TailerService.upsertConfirmedTransfer', () => {
       mint: 'USDC',
       amountRaw: 1_000_000n,
       decimals: 6,
-      fromAddress: SENDER_WALLET,
-      toAddress: OWNED_WALLET,
+      fromAddress: OWNED_WALLET,
+      toAddress: SENDER_WALLET,
       confirmedAt: new Date(),
     };
     await tailer.upsertConfirmedTransfer(evt, 'sa_test', OWNED_WALLET);
+    expect(calls[0].sql).toMatch(/payment_attempts/);
+    expect(calls[0].sql).toMatch(/JOIN payments/);
     // The transfers INSERT carries the payment linkage param.
     expect(calls[1].sql).toContain('pay_123');
   });
@@ -289,7 +287,7 @@ describe('TailerService.upsertConfirmedTransfer', () => {
     };
     await tailer.upsertConfirmedTransfer(evt, 'sa_test', OWNED_WALLET);
     // No payment id embedded; the row stays a plain transfer.
-    expect(calls[1].sql).not.toContain('pay_');
+    expect(calls[0].sql).not.toContain('pay_');
   });
 
   it('assigns SEND when ownedWallet is the sender', async () => {
@@ -929,10 +927,34 @@ describe('WebhookController POST /webhooks/helius', () => {
 
     expect(res.processed).toBe(1);
     expect(res.skipped).toBe(0);
-    // 3 execute() calls: correlation SELECT, transfers UPSERT, tailer_state UPSERT.
-    expect(calls).toHaveLength(3);
-    expect(calls[1].sql).toMatch(/INSERT INTO transfers/);
-    expect(calls[1].sql).toMatch(/CASE/);
+    // 2 execute() calls: transfers UPSERT, tailer_state UPSERT.
+    expect(calls).toHaveLength(2);
+    expect(calls[0].sql).toMatch(/INSERT INTO transfers/);
+    expect(calls[0].sql).toMatch(/CASE/);
+  });
+
+  it('records both sides of a send between two Consumers', async () => {
+    const { controller, calls } = makeController({
+      ownedVaults: [
+        { id: 'sa_sender', walletAddress: SENDER_WALLET },
+        { id: 'sa_recipient', walletAddress: OWNED_WALLET },
+      ],
+    });
+
+    const res = await controller.receive(
+      {
+        rawBody: Buffer.from(JSON.stringify(sampleHeliusBody)),
+      } as unknown,
+      'auth-header',
+      'sig-header',
+      sampleHeliusBody,
+    );
+
+    expect(res.processed).toBe(2);
+    const writes = calls.filter((c) => c.sql.includes('INSERT INTO transfers'));
+    expect(writes).toHaveLength(2);
+    expect(writes[0].sql).toContain('sa_sender');
+    expect(writes[1].sql).toContain('sa_recipient');
   });
 
   it('tells the Settings watcher which accounts a transfer-less delivery touched', async () => {
@@ -987,7 +1009,7 @@ describe('WebhookController POST /webhooks/helius', () => {
 
     expect(res.processed).toBe(1);
     expect(res.skipped).toBe(0);
-    expect(calls[1].sql).toMatch(/INSERT INTO transfers/);
+    expect(calls[0].sql).toMatch(/INSERT INTO transfers/);
   });
 
   it('records a native SOL transfer, which carries no token account', async () => {
@@ -1026,7 +1048,7 @@ describe('WebhookController POST /webhooks/helius', () => {
     expect(res.processed).toBe(1);
     expect(res.skipped).toBe(0);
     // Reported under the wrapped-SOL mint, matching the balance read.
-    expect(calls[1].sql).toMatch(/INSERT INTO transfers/);
+    expect(calls[0].sql).toMatch(/INSERT INTO transfers/);
   });
 
   it('returns 401 (HttpException UNAUTHORIZED) when HMAC fails; no DB writes', async () => {
@@ -1110,10 +1132,10 @@ describe('WebhookController POST /webhooks/helius', () => {
     await controller.receive(req, 'auth-header', '', sampleHeliusBody);
     await controller.receive(req, 'auth-header', '', sampleHeliusBody);
 
-    // 2 deliveries × 3 statements each (correlation SELECT + transfers UPSERT
-    // + tailer_state UPSERT) = 6 calls. The two UPSERTs per delivery carry the
+    // 2 deliveries × 2 statements each (transfers UPSERT
+    // + tailer_state UPSERT) = 4 calls. The two UPSERTs per delivery carry the
     // ON CONFLICT clause, so a real DB collapses them to a single row.
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(4);
     expect(calls.filter((c) => /ON CONFLICT/.test(c.sql))).toHaveLength(4);
   });
 

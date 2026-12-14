@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -20,6 +20,7 @@ import { useAccount } from "@/hooks/useAccount";
 import { useAwaitingPayments } from "@/hooks/useAwaitingPayments";
 import { useCountdown } from "@/hooks/useCountdown";
 import { useDeviceNeedsRestore } from "@/hooks/useDeviceNeedsRestore";
+import { useLinkRequests } from "@/hooks/usePhones";
 import { usePendingAccountChange } from "@/hooks/usePendingAccountChange";
 import { useInitiatedChanges } from "@/hooks/useInitiatedChange";
 import { usePendingChangeAcknowledgement } from "@/hooks/usePendingChangeAcknowledgement";
@@ -32,14 +33,14 @@ export type StatusItem = StatusCardProps & { key: string };
 interface StatusCarouselProps {
   /** The page for an Account known to hold nothing, or null. */
   empty: StatusItem | null;
-  /** Offers for what the Consumer has not tried, shown after everything else. */
+  /** Offers for what the Consumer has not tried, shown after anything that needs them. */
   nudges: StatusItem[];
   style?: StyleProp<ViewStyle>;
 }
 
 /**
  * Home's status slot, one page at a time: first whatever needs the Consumer,
- * then the empty state, then nudges. Nothing here can be dismissed; each page
+ * then nudges, then the empty state. Nothing here can be dismissed; each page
  * goes when what it describes stops being true.
  *
  * A carousel rather than a single slot because these arrive independently: a
@@ -52,12 +53,24 @@ interface StatusCarouselProps {
  * see the wait running down and still call it off, so it must not be silent
  * either.
  */
+/** Opened once per launch, so Later on that screen sticks until next time. */
+let linkPhoneShown = false;
+
 export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   const onPhoto = useOnPhoto();
   const { sessionTier, user } = useAuth();
   const { data: account } = useAccount();
   const { data: change } = usePendingAccountChange();
   const { data: restore } = useDeviceNeedsRestore();
+  const { data: linkRequests } = useLinkRequests();
+
+  // A phone the Account does not know yet, with another phone to ask, opens
+  // straight onto the request: it is the one thing this phone can't do.
+  useEffect(() => {
+    if (!restore?.canAskAnotherPhone || linkPhoneShown) return;
+    linkPhoneShown = true;
+    router.push("/link-phone" as never);
+  }, [restore?.canAskAnotherPhone]);
   const { data: awaiting } = useAwaitingPayments();
   const { reopen, requestReview } = usePendingChangeAcknowledgement();
   const { startedHere } = useInitiatedChanges();
@@ -136,6 +149,22 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     });
   }
 
+  // Somebody is holding a new phone and waiting on this one. Short-lived, so
+  // right after a waiting Payment.
+  const linkRequest = linkRequests?.[0];
+  if (linkRequest) {
+    banners.push({
+      key: "link-request",
+      art: "phone",
+      title: `Approve ${linkRequest.deviceName}?`,
+      subtitle: "It wants to use your Account",
+      onPress: () =>
+        router.push(
+          `/devices/approve/${encodeURIComponent(linkRequest.id)}` as never
+        ),
+    });
+  }
+
   if (change && restoring) {
     banners.push({
       key: "pending-change",
@@ -170,17 +199,30 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     // Ahead of everything except a Payment somebody is waiting to finish: until
     // this is done the Account can be looked at and not spent from, and nothing
     // else on the screen explains why.
+    // Holding the other phone is the common case, and asking it takes a tap.
+    // Recovery, a day long, is for when there is no other phone to ask.
     banners.push({
       key: "device-restore",
       art: "phone",
-      title: "This phone can't approve",
-      subtitle: "Your key is on another phone",
-      onPress: () => router.push("/settings/restore-device" as never),
+      title: restore.canAskAnotherPhone
+        ? "Approve this phone"
+        : "Set up this phone to send",
+      subtitle: restore.canAskAnotherPhone
+        ? "Tap Approve on your other phone"
+        : "Recover your Account on this phone",
+      onPress: () =>
+        router.push(
+          (restore.canAskAnotherPhone
+            ? "/link-phone"
+            : "/settings/restore-device") as never
+        ),
     });
   }
 
-  if (empty) banners.push(empty);
+  // Nudges go ahead of the empty state: on an empty Account the only nudge is
+  // the tour, and that is what a newcomer should land on, not "No activity".
   banners.push(...nudges);
+  if (empty) banners.push(empty);
 
   const onLayout = (event: LayoutChangeEvent) =>
     setWidth(event.nativeEvent.layout.width);

@@ -204,6 +204,45 @@ describe("describeTransaction: spends", () => {
     ).toBe(true);
   });
 
+  const withFee = (feeOwner: PublicKey, amount: bigint) =>
+    compile([
+      buildSpend({
+        addresses,
+        request: { mint: USDC, amount: 4_900_000n, destination },
+        fee: { destination: feeOwner, amount },
+        route: {
+          kind: "two-signature",
+          reason: "in-app",
+          policy: aboveLimitPolicy,
+        },
+        signers: [primary, approval],
+        decimals: 6,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      }),
+    ]);
+
+  it("reads a fee paid to the fee payer, within the most allowed", () => {
+    const described = describeTransaction(withFee(feePayer, 100_000n), {
+      ...context,
+      maxFee: 100_000n,
+    });
+    expect(described).toMatchObject({
+      kind: "spend",
+      amount: 4_900_000n,
+      fee: 100_000n,
+    });
+  });
+
+  it.each([
+    ["no fee was expected", withFee(feePayer, 100_000n), undefined],
+    ["the fee is too large", withFee(feePayer, 100_001n), 100_000n],
+    ["it pays someone else", withFee(key(), 100_000n), 100_000n],
+  ])("refuses a second transfer when %s", (_, tx, maxFee) => {
+    expect(describeTransaction(tx, { ...context, maxFee }).kind).toBe(
+      "unknown",
+    );
+  });
+
   it("reads a SOL spend above the limit", () => {
     const tx = compile([
       buildSpend({

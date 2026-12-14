@@ -9,8 +9,10 @@ import * as Sentry from "@sentry/react-native";
 import { ACCOUNT_QUERY_KEY, useAccount } from "@/hooks/useAccount";
 import { AWAITING_PAYMENTS_KEY } from "@/hooks/useAwaitingPayments";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
+import { signPresenceProof } from "@/modules/hardware-key/src/presence";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { useAuth } from "@/contexts/AuthContext";
+import { sendRefusal } from "@/utils/sendRefusal";
 import {
   apiClient,
   apiErrorStatus,
@@ -139,10 +141,32 @@ export function usePaymentApprovalFlow() {
     void queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
   };
 
+  /**
+   * A Spend the approval signer did not sign is otherwise signed by the Privy
+   * session alone, which asks for nothing, so the device key signs its message
+   * as proof the Consumer is holding the phone.
+   */
+  const presenceFor = async (
+    signedTxBase64: string
+  ): Promise<string | undefined> => {
+    if (SEED_DEMO || !account) return undefined;
+    const tx = VersionedTransaction.deserialize(toByteArray(signedTxBase64));
+    const index = tx.message.staticAccountKeys.findIndex(
+      (key) => key.toBase58() === account.signers.approval
+    );
+    const signedByApproval =
+      index >= 0 &&
+      index < tx.message.header.numRequiredSignatures &&
+      tx.signatures[index].some((byte) => byte !== 0);
+    if (signedByApproval) return undefined;
+    return signPresenceProof(signedTxBase64, SIGN_PROMPT.payment);
+  };
+
   const submit = async (
     payment: AwaitingPayment,
     signedTxBase64: string,
-    flow: ApprovalTracker
+    flow: ApprovalTracker,
+    presenceProof: string | undefined
   ) => {
     if (!userId) throw new Error("Authenticated user not loaded");
     signed.current[payment.reference] = signedTxBase64;
@@ -153,7 +177,11 @@ export function usePaymentApprovalFlow() {
     setPhase({ kind: "working", step: "sending" });
 
     try {
-      await apiClient.submitPayment(payment.reference, signedTxBase64);
+      await apiClient.submitPayment(
+        payment.reference,
+        signedTxBase64,
+        presenceProof
+      );
     } catch (err) {
       Sentry.captureException(err);
       // The response may have been lost after the backend accepted it. Only a
@@ -176,6 +204,11 @@ export function usePaymentApprovalFlow() {
         // Both unreachable: keep the bytes so a retry is safe.
       }
       flow.failed(err);
+      const refusal = sendRefusal(err);
+      if (refusal) {
+        setPhase(problem("paused", "Not paid yet", refusal, true));
+        return;
+      }
       setPhase(
         problem(
           "paused",
@@ -268,7 +301,7 @@ export function usePaymentApprovalFlow() {
       setPhase({ kind: "working", step: "device" });
       await new Promise((r) => setTimeout(r, 900));
       flow.submitted();
-      await submit(payment, "demo", flow);
+      await submit(payment, "demo", flow, undefined);
       return;
     }
 
@@ -309,6 +342,9 @@ export function usePaymentApprovalFlow() {
       });
       tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
     }
+    const presenceProof = prepared.needsApprovalSignature
+      ? undefined
+      : await presenceFor(prepared.unsignedTxBase64);
 
     setPhase({ kind: "working", step: "sending" });
     const provider = await embeddedWallet!.getProvider();
@@ -317,7 +353,12 @@ export function usePaymentApprovalFlow() {
       params: { transaction: tx },
     });
     flow.submitted({ needs_approval: prepared.needsApprovalSignature });
-    await submit(payment, fromByteArray(signedTransaction.serialize()), flow);
+    await submit(
+      payment,
+      fromByteArray(signedTransaction.serialize()),
+      flow,
+      presenceProof
+    );
   };
 
   const approve = async (payment: AwaitingPayment) => {
@@ -328,7 +369,7 @@ export function usePaymentApprovalFlow() {
       const saved = signed.current[payment.reference];
       if (saved) {
         flow.submitted({ step: "resume" });
-        await submit(payment, saved, flow);
+        await submit(payment, saved, flow, await presenceFor(saved));
       } else await signAndSubmit(payment, flow);
     } catch (err) {
       if (isUserCanceledSign(err)) {

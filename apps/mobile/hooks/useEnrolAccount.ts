@@ -4,6 +4,7 @@ import * as Sentry from "@sentry/react-native";
 import { ACCOUNT_QUERY_KEY } from "@/hooks/useAccount";
 import { devicePlatform, hardwareKey } from "@/modules/hardware-key/src";
 import { apiClient, apiErrorCode, apiErrorStatus } from "@/utils/apiClient";
+import { markAccountCreatedHere } from "@/utils/referrals";
 
 /**
  * Creates the Consumer's Account: hardware key, attestation, then enrolment.
@@ -74,7 +75,8 @@ export function useEnrolAccount() {
         hardwarePublicKey: publicKey,
       });
     },
-    onSuccess: () => {
+    onSuccess: async ({ address }) => {
+      await markAccountCreatedHere(address).catch(() => {});
       queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
     },
   });

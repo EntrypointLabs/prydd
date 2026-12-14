@@ -6,14 +6,20 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
 import { DbService } from '../db/db.service';
-import { smartAccounts, squadsAccounts, tailerState } from '../db/schema';
+import {
+  smartAccounts,
+  squadsAccounts,
+  tailerState,
+  transfers,
+} from '../db/schema';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import type {
+  ConfirmedTransferEvent,
   SignatureStatus,
   SolanaRpc,
 } from '../solana/solana-rpc.interface';
@@ -55,6 +61,8 @@ const USER_CATCH_UP_INTERVAL_MS = 5 * 60 * 1000;
  * it. The catch-up carries on, and the next fetch shows what it found.
  */
 const USER_CATCH_UP_WAIT_MS = 3_000;
+/** How far back a replay looks for a delivery lost behind the bookmark. */
+const LOST_DELIVERY_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * The safety net for the webhook hot path. Nothing here runs on a timer while
@@ -325,6 +333,10 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     for await (const evt of this.solana.streamConfirmedTransfers(
       walletAddress,
       sinceSlot,
+      {
+        since: new Date(Date.now() - LOST_DELIVERY_LOOKBACK_MS),
+        hasLeg: (leg) => this.hasLeg(smartAccountId, leg),
+      },
     )) {
       await this.tailer.upsertConfirmedTransfer(
         evt,
@@ -334,6 +346,33 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
       count++;
     }
     return count;
+  }
+
+  /**
+   * Legs are numbered among the identical ones of a transaction, so the leg is
+   * known when more rows match it than come before it. A webhook states
+   * amounts as a double of whole tokens, so "identical" allows only the
+   * float error of that conversion: one raw unit plus one part in 10^12.
+   */
+  private async hasLeg(
+    smartAccountId: string,
+    leg: ConfirmedTransferEvent,
+  ): Promise<boolean> {
+    const tolerance = leg.amountRaw / 1_000_000_000_000n + 1n;
+    const [row] = await this.db.client
+      .select({ matches: sql<number>`count(*)::int` })
+      .from(transfers)
+      .where(
+        and(
+          eq(transfers.smartAccountId, smartAccountId),
+          eq(transfers.signature, leg.signature),
+          eq(transfers.mint, leg.mint),
+          eq(transfers.fromAddress, leg.fromAddress),
+          eq(transfers.toAddress, leg.toAddress),
+          sql`abs(${transfers.amountRaw}::numeric - ${leg.amountRaw.toString()}::numeric) <= ${tolerance.toString()}::numeric`,
+        ),
+      );
+    return (row?.matches ?? 0) > leg.legIndex;
   }
 
   async tick(): Promise<void> {

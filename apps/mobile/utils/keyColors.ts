@@ -19,3 +19,13 @@ const RECOVERY_PALETTE = ["#7C5CFF", "#E255A1", "#FF8A1F"] as const;
 export function recoveryKeyColor(index: number): string {
   return RECOVERY_PALETTE[index % RECOVERY_PALETTE.length];
 }
+
+/**
+ * Phones get their own pair rather than the Device Key purple, so a list of
+ * them does not read as one purple block next to the Recovery Keys.
+ */
+const PHONE_PALETTE = ["#FF8A1F", "#0080FF"] as const;
+
+export function phoneColor(index: number): string {
+  return PHONE_PALETTE[index % PHONE_PALETTE.length];
+}

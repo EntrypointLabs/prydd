@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as asn1js from 'asn1js';
 import * as x509 from '@peculiar/x509';
 import { timingSafeEqual } from 'node:crypto';
@@ -16,10 +17,30 @@ const KEY_ATTESTATION_OID = '1.3.6.1.4.1.11129.2.1.17';
  * attestationApplicationId authorization. A genuine Google-rooted chain from
  * any other app on the phone would otherwise pass every check here.
  */
-export const ANDROID_PACKAGE_NAME = 'com.giftedborg.xend';
+export const ANDROID_PACKAGE_NAME = 'xyz.entrypointlabs.prydd';
 
-/** Tag of attestationApplicationId inside an AuthorizationList. */
+/**
+ * SHA-256 of the certificate that signs Prydd's release APK. A package name is
+ * free for anyone to claim; this is what only our builds carry.
+ *
+ * ANDROID_SIGNING_CERT_SHA256 replaces it for local and preview builds. The
+ * React Native debug key is public, so never list it in production.
+ */
+export const RELEASE_SIGNING_CERT =
+  '3ac185bcd0d1d118b6940cb46954e697aa1e350b0a6930569f9db4d58e037e49';
+
+/** Tags inside an AuthorizationList. */
+const NO_AUTH_REQUIRED_TAG = 503;
+const USER_AUTH_TYPE_TAG = 504;
+const AUTH_TIMEOUT_TAG = 505;
 const ATTESTATION_APPLICATION_ID_TAG = 709;
+
+/** HardwareAuthenticatorType is a bit set. */
+const AUTH_PASSWORD = 1n;
+const AUTH_BIOMETRIC = 2n;
+
+/** The app's AUTH_VALIDITY_SECONDS. */
+const MAX_AUTH_TIMEOUT_SECONDS = 5n;
 
 /**
  * SecurityLevel from the attestation schema. Software (0) means the key is not
@@ -39,6 +60,15 @@ const SECURITY_LEVEL = { software: 0, trustedEnvironment: 1, strongBox: 2 };
  */
 @Injectable()
 export class KeyAttestationVerifier {
+  constructor(private readonly config: ConfigService) {}
+
+  private get signingCerts(): string[] {
+    const configured = this.config.get<string>('ANDROID_SIGNING_CERT_SHA256');
+    return (configured || RELEASE_SIGNING_CERT)
+      .split(',')
+      .map((digest) => digest.replace(/[:\s]/g, '').toLowerCase());
+  }
+
   async verify(
     attestation: string,
     nonce: string,
@@ -51,6 +81,8 @@ export class KeyAttestationVerifier {
 
     assertChallenge(record.challenge, nonce);
     assertApplication(record.packageNames, ANDROID_PACKAGE_NAME);
+    assertSignedBy(record.signingCerts, this.signingCerts);
+    assertFingerprintBound(record);
 
     const security = readSecurityLevel(record.keymasterSecurityLevel);
     return {
@@ -123,6 +155,13 @@ export interface AttestationRecord {
   keymasterSecurityLevel: number;
   /** Every package the attestationApplicationId names. */
   packageNames: string[];
+  /** SHA-256 of each certificate the app was signed with, lowercase hex. */
+  signingCerts: string[];
+  /** Whether either list lets the key sign with nobody present. */
+  noAuthRequired: boolean;
+  /** Read from the hardware-enforced list only. */
+  userAuthType: bigint | null;
+  authTimeoutSeconds: bigint | null;
 }
 
 function parseAttestationExtension(
@@ -144,9 +183,9 @@ function parseAttestationExtension(
  *   attestationChallenge OCTET_STRING, uniqueId OCTET_STRING,
  *   softwareEnforced AuthorizationList, teeEnforced AuthorizationList }
  *
- * The authorization lists are read only for attestationApplicationId. The
- * rest describes key usage constraints, which the device enforces and which
- * this check does not need to re-derive.
+ * The device enforces what the authorization lists say, so they are how we
+ * learn what it will demand before signing. A key that demands nothing can be
+ * driven by a script.
  */
 export function parseKeyDescription(der: ArrayBuffer): AttestationRecord {
   const parsed = asn1js.fromBER(der);
@@ -172,8 +211,35 @@ export function parseKeyDescription(der: ArrayBuffer): AttestationRecord {
   return {
     keymasterSecurityLevel: securityLevel.valueBlock.valueDec,
     challenge: Buffer.from(challenge.valueBlock.valueHexView),
-    packageNames: [values[6], values[7]].flatMap(readPackageNames),
+    ...readApplication([values[6], values[7]]),
+    noAuthRequired: [values[6], values[7]].some(
+      (list) => authorization(list, NO_AUTH_REQUIRED_TAG) !== undefined,
+    ),
+    userAuthType: readInteger(values[7], USER_AUTH_TYPE_TAG),
+    authTimeoutSeconds: readInteger(values[7], AUTH_TIMEOUT_TAG),
   };
+}
+
+/** The value under an explicit tag of an AuthorizationList. */
+function authorization(
+  list: asn1js.AsnType | undefined,
+  tag: number,
+): asn1js.AsnType | undefined {
+  if (!(list instanceof asn1js.Sequence)) return undefined;
+  const tagged = list.valueBlock.value.find(
+    (entry) => entry.idBlock.tagClass === 3 && entry.idBlock.tagNumber === tag,
+  );
+  return tagged instanceof asn1js.Constructed
+    ? tagged.valueBlock.value[0]
+    : undefined;
+}
+
+function readInteger(
+  list: asn1js.AsnType | undefined,
+  tag: number,
+): bigint | null {
+  const value = authorization(list, tag);
+  return value instanceof asn1js.Integer ? value.toBigInt() : null;
 }
 
 /**
@@ -183,36 +249,49 @@ export function parseKeyDescription(der: ArrayBuffer): AttestationRecord {
  *
  * Carried inside an explicitly tagged OCTET STRING in the authorization list.
  */
-function readPackageNames(list: asn1js.AsnType | undefined): string[] {
-  if (!(list instanceof asn1js.Sequence)) return [];
+function readApplication(
+  lists: (asn1js.AsnType | undefined)[],
+): Pick<AttestationRecord, 'packageNames' | 'signingCerts'> {
+  const packageNames: string[] = [];
+  const signingCerts: string[] = [];
 
-  const tagged = list.valueBlock.value.find(
-    (entry) =>
-      entry.idBlock.tagClass === 3 &&
-      entry.idBlock.tagNumber === ATTESTATION_APPLICATION_ID_TAG,
-  );
-  if (!(tagged instanceof asn1js.Constructed)) return [];
+  for (const list of lists) {
+    const wrapped = authorization(list, ATTESTATION_APPLICATION_ID_TAG);
+    if (!(wrapped instanceof asn1js.OctetString)) continue;
 
-  const wrapped = tagged.valueBlock.value[0];
-  if (!(wrapped instanceof asn1js.OctetString)) return [];
+    const inner = asn1js.fromBER(wrapped.valueBlock.valueHexView);
+    if (inner.offset === -1 || !(inner.result instanceof asn1js.Sequence)) {
+      throw new AttestationRejectedError(
+        'attestation application id is malformed',
+      );
+    }
 
-  const inner = asn1js.fromBER(wrapped.valueBlock.valueHexView);
-  if (inner.offset === -1 || !(inner.result instanceof asn1js.Sequence)) {
-    throw new AttestationRejectedError(
-      'attestation application id is malformed',
-    );
+    const [packageInfos, digests] = inner.result.valueBlock.value;
+    if (packageInfos instanceof asn1js.Set) {
+      for (const info of packageInfos.valueBlock.value) {
+        const name =
+          info instanceof asn1js.Sequence
+            ? info.valueBlock.value[0]
+            : undefined;
+        if (name instanceof asn1js.OctetString) {
+          packageNames.push(
+            Buffer.from(name.valueBlock.valueHexView).toString('utf8'),
+          );
+        }
+      }
+    }
+    if (digests instanceof asn1js.Set) {
+      for (const digest of digests.valueBlock.value) {
+        if (digest instanceof asn1js.OctetString) {
+          signingCerts.push(
+            Buffer.from(digest.valueBlock.valueHexView).toString('hex'),
+          );
+        }
+      }
+    }
   }
 
-  const packageInfos = inner.result.valueBlock.value[0];
-  if (!(packageInfos instanceof asn1js.Set)) return [];
-
-  return packageInfos.valueBlock.value.flatMap((info) => {
-    const name =
-      info instanceof asn1js.Sequence ? info.valueBlock.value[0] : undefined;
-    return name instanceof asn1js.OctetString
-      ? [Buffer.from(name.valueBlock.valueHexView).toString('utf8')]
-      : [];
-  });
+  return { packageNames, signingCerts };
 }
 
 export function assertApplication(
@@ -225,6 +304,34 @@ export function assertApplication(
   if (!packageNames.includes(expected)) {
     throw new AttestationRejectedError(
       'attestation was produced for a different app',
+    );
+  }
+}
+
+export function assertSignedBy(certs: string[], allowed: string[]): void {
+  if (!certs.some((cert) => allowed.includes(cert))) {
+    throw new AttestationRejectedError(
+      'attestation was produced by a build we did not sign',
+    );
+  }
+}
+
+export function assertFingerprintBound(
+  record: Pick<
+    AttestationRecord,
+    'noAuthRequired' | 'userAuthType' | 'authTimeoutSeconds'
+  >,
+): void {
+  const { noAuthRequired, userAuthType, authTimeoutSeconds } = record;
+  if (
+    noAuthRequired ||
+    userAuthType === null ||
+    (userAuthType & AUTH_BIOMETRIC) === 0n ||
+    (userAuthType & AUTH_PASSWORD) !== 0n ||
+    (authTimeoutSeconds ?? 0n) > MAX_AUTH_TIMEOUT_SECONDS
+  ) {
+    throw new AttestationRejectedError(
+      'key does not require a biometric for each use',
     );
   }
 }

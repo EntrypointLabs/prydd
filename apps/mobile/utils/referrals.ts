@@ -49,6 +49,7 @@ export function referralCodeFromUrl(url: string): string | null {
 
 const PENDING_KEY = "referral.pending-code";
 const ASKED_KEY = "referral.asked";
+const CREATED_HERE_KEY = "referral.account-created-here";
 
 /**
  * An invite link can arrive before there is an Account to add it to, so the
@@ -73,6 +74,27 @@ export async function referralAskShown(): Promise<boolean> {
 
 export async function markReferralAskShown(): Promise<void> {
   await AsyncStorage.setItem(ASKED_KEY, "1");
+}
+
+/**
+ * The ask belongs to the sign-up, so it goes only to the phone that created
+ * the Account. A phone added later or a recovery signs in to an Account that
+ * already exists, and its owner is not new.
+ */
+export async function markAccountCreatedHere(address: string): Promise<void> {
+  await AsyncStorage.setItem(CREATED_HERE_KEY, address);
+}
+
+export async function accountCreatedHere(): Promise<string | null> {
+  return AsyncStorage.getItem(CREATED_HERE_KEY);
+}
+
+/** No Account yet means a sign-up still in progress, which is new. */
+export function joinedExistingAccount(
+  account: { address: string } | null,
+  createdHere: string | null
+): boolean {
+  return account !== null && account.address !== createdHere;
 }
 
 let inviteCodeOpen = false;

@@ -65,6 +65,7 @@ const ENTRY_ALLOWED: readonly string[] = [
  */
 const CLOSED_TO_ENTRY: readonly string[] = [
   // Spending, at any amount.
+  'GET /transfers/fee',
   'POST /transfers/prepare',
   'POST /transfers/submit',
   'GET /swaps/tokens',
@@ -93,6 +94,16 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'POST /account/enrolment',
   'POST /account/provisioning/next',
   'POST /account/provisioning/submit',
+  // Another phone asking to approve for the Account, and the phones that can.
+  'GET /devices',
+  'GET /devices/signer-keys',
+  'POST /devices/:id/removal',
+  'DELETE /devices/:id',
+  'POST /devices/link-requests',
+  'GET /devices/link-requests',
+  'GET /devices/link-requests/:id',
+  'POST /devices/link-requests/:id/approve',
+  'POST /devices/link-requests/:id/decline',
   // Changing the signer set or a policy, and staging or deciding a change.
   'POST /account/changes/reject/prepare',
   'POST /account/changes/reject/submit',
@@ -162,6 +173,9 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   // they wait for the passkey like any other spend.
   'GET /fiat/limits',
   'GET /fiat/bank-send-route',
+  'GET /fiat/beneficiaries',
+  'POST /fiat/beneficiaries',
+  'POST /fiat/beneficiaries/remove',
   'GET /fiat/payout-banks',
   'GET /fiat/payout-banks/candidates/:accountNumber',
   'POST /fiat/payout-banks/lookup',

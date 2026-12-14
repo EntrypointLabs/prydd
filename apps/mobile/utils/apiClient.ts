@@ -78,6 +78,7 @@ import {
 import { SWAP_TOKEN_CATEGORIES, type SwapTokenCategory } from "@/utils/swap";
 import { demoFiat } from "@/utils/devSeedFiat";
 import { demoApproval } from "@/utils/devSeedApproval";
+import { demoPhones } from "@/utils/devSeedPhones";
 import {
   FeedbackResponseSchema,
   SupportRequestResponseSchema,
@@ -530,6 +531,7 @@ export const PrepareTransferRequestSchema = z.object({
   mint: z.string(),
   amountRaw: z.string().regex(/^\d+$/),
   memo: z.string().max(120).optional(),
+  acceptsFee: z.boolean().optional(),
 });
 export type PrepareTransferRequest = z.infer<
   typeof PrepareTransferRequestSchema
@@ -546,6 +548,8 @@ export const PrepareTransferResponseSchema = z.object({
    * rejected on chain rather than refused politely.
    */
   needsApprovalSignature: z.boolean().optional(),
+  /** Taken out of the requested amount; the recipient gets the rest. */
+  feeRaw: z.string().regex(/^\d+$/).optional(),
 });
 export type PrepareTransferResponse = z.infer<
   typeof PrepareTransferResponseSchema
@@ -706,6 +710,10 @@ export const TransferRowSchema = z.object({
   merchantName: z.string().nullable(),
   /** One side of the Consumer's own swap, so the other party is a venue. */
   swap: z.boolean().optional(),
+  /** The fee leg of a send, which pays Prydd rather than anyone. */
+  fee: z.boolean().optional(),
+  /** On the payment a fee travelled with: what that fee was. */
+  feeRaw: z.string().optional(),
   /**
    * The whole swap, on each of its rows. Dropped rather than failing the feed
    * if it ever arrives in a shape this build does not know.
@@ -857,7 +865,14 @@ export const RevokeSessionResponseSchema = z.object({
 });
 export type RevokeSessionResponse = z.infer<typeof RevokeSessionResponseSchema>;
 
-class ApiError extends Error {
+const BeneficiarySchema = z.object({
+  bankCode: z.string(),
+  accountNumber: z.string(),
+  accountName: z.string(),
+});
+export type Beneficiary = z.infer<typeof BeneficiarySchema>;
+
+export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
@@ -893,6 +908,50 @@ export function apiErrorMaskedEmail(err: unknown): string | null {
 
 /** The demo seed's claimed name, kept for the session so its screens can be shown. */
 let demoName: PryddName | null = null;
+
+const DeviceViewSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  platform: z.enum(["ios", "android"]).nullable(),
+  hardwarePublicKey: z.string(),
+  addedAt: z.string().nullable(),
+});
+export type DeviceView = z.infer<typeof DeviceViewSchema>;
+
+const DevicesResponseSchema = z.object({ devices: z.array(DeviceViewSchema) });
+
+const SignerKeysSchema = z.object({
+  organizationId: z.string(),
+  turnkeyUserId: z.string(),
+  keys: z.array(z.object({ apiKeyId: z.string(), publicKey: z.string() })),
+});
+export type SignerKeys = z.infer<typeof SignerKeysSchema>;
+
+const LinkRequestCreatedSchema = z.object({
+  id: z.string(),
+  expiresAt: z.string(),
+});
+
+const LinkRequestStatusSchema = z.object({
+  status: z.enum(["pending", "approved", "declined", "expired"]),
+});
+export type LinkRequestStatus = z.infer<
+  typeof LinkRequestStatusSchema
+>["status"];
+
+const LinkRequestSchema = z.object({
+  id: z.string(),
+  deviceName: z.string(),
+  platform: z.enum(["ios", "android"]),
+  hardwarePublicKey: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+});
+export type LinkRequest = z.infer<typeof LinkRequestSchema>;
+
+const LinkRequestsResponseSchema = z.object({
+  requests: z.array(LinkRequestSchema),
+});
 
 class BackendClient {
   private baseUrl: string;
@@ -1152,13 +1211,42 @@ class BackendClient {
   }
   async payoutAccountLookup(bankCode: string, accountNumber: string) {
     if (SEED_DEMO) return demoFiat.payoutLookup(bankCode, accountNumber);
-    return z.object({ accountName: z.string().nullable() }).parse(
-      await this.request<unknown>("/fiat/payout-banks/lookup", {
+    let raw: unknown;
+    try {
+      raw = await this.request<unknown>("/fiat/payout-banks/lookup", {
         auth: true,
         method: "POST",
         body: JSON.stringify({ bankCode, accountNumber }),
-      })
-    );
+      });
+    } catch (err) {
+      if (apiErrorCode(err) === "ACCOUNT_NOT_FOUND")
+        throw new BankAccountNotFoundError();
+      throw err;
+    }
+    return z.object({ accountName: z.string().nullable() }).parse(raw);
+  }
+  async beneficiaries(): Promise<Beneficiary[]> {
+    if (SEED_DEMO) return demoFiat.beneficiaries();
+    return z
+      .object({ beneficiaries: z.array(BeneficiarySchema) })
+      .parse(await this.request<unknown>("/fiat/beneficiaries", { auth: true }))
+      .beneficiaries;
+  }
+  async saveBeneficiary(account: Beneficiary) {
+    if (SEED_DEMO) return demoFiat.saveBeneficiary(account);
+    await this.request<unknown>("/fiat/beneficiaries", {
+      auth: true,
+      method: "POST",
+      body: JSON.stringify(account),
+    });
+  }
+  async removeBeneficiary({ bankCode, accountNumber }: Beneficiary) {
+    if (SEED_DEMO) return demoFiat.removeBeneficiary(bankCode, accountNumber);
+    await this.request<unknown>("/fiat/beneficiaries/remove", {
+      auth: true,
+      method: "POST",
+      body: JSON.stringify({ bankCode, accountNumber }),
+    });
   }
   async verification() {
     if (SEED_DEMO) return demoFiat.verification();
@@ -1930,6 +2018,91 @@ class BackendClient {
   }
 
   /** Records where this installation's notifications should go. */
+  async listDevices(): Promise<DeviceView[]> {
+    if (SEED_DEMO) return demoPhones.list();
+    const raw = await this.request<unknown>("/devices", { auth: true });
+    return DevicesResponseSchema.parse(raw).devices;
+  }
+
+  /** What this phone needs to stamp an add or a removal on Turnkey. */
+  async getSignerKeys(): Promise<SignerKeys> {
+    if (SEED_DEMO) return demoPhones.signerKeys();
+    return SignerKeysSchema.parse(
+      await this.request<unknown>("/devices/signer-keys", { auth: true })
+    );
+  }
+
+  /** Reserves a phone for removal; it keeps approving until removeDevice. */
+  async startDeviceRemoval(id: string): Promise<void> {
+    if (SEED_DEMO) return;
+    await this.request<unknown>(`/devices/${encodeURIComponent(id)}/removal`, {
+      method: "POST",
+      auth: true,
+    });
+  }
+
+  /** Records a removal once the phone's key is gone from the signer. */
+  async removeDevice(id: string): Promise<void> {
+    if (SEED_DEMO) return demoPhones.remove(id);
+    await this.request<unknown>(`/devices/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      auth: true,
+    });
+  }
+
+  async createLinkRequest(req: {
+    platform: "ios" | "android";
+    attestation: string;
+    nonce: string;
+    hardwarePublicKey?: string;
+    deviceName: string;
+  }): Promise<{ id: string; expiresAt: string }> {
+    if (SEED_DEMO) return demoPhones.ask();
+    return LinkRequestCreatedSchema.parse(
+      await this.request<unknown>("/devices/link-requests", {
+        method: "POST",
+        auth: true,
+        body: JSON.stringify(req),
+      })
+    );
+  }
+
+  async getLinkRequestStatus(id: string): Promise<LinkRequestStatus> {
+    if (SEED_DEMO) return demoPhones.status();
+    const raw = await this.request<unknown>(
+      `/devices/link-requests/${encodeURIComponent(id)}`,
+      { auth: true }
+    );
+    return LinkRequestStatusSchema.parse(raw).status;
+  }
+
+  async listLinkRequests(): Promise<LinkRequest[]> {
+    if (SEED_DEMO) return demoPhones.requests();
+    const raw = await this.request<unknown>("/devices/link-requests", {
+      auth: true,
+    });
+    return LinkRequestsResponseSchema.parse(raw).requests;
+  }
+
+  async approveLinkRequest(
+    id: string,
+    approver: { deviceName: string; platform: "ios" | "android" }
+  ): Promise<void> {
+    if (SEED_DEMO) return demoPhones.approve();
+    await this.request<unknown>(
+      `/devices/link-requests/${encodeURIComponent(id)}/approve`,
+      { method: "POST", auth: true, body: JSON.stringify(approver) }
+    );
+  }
+
+  async declineLinkRequest(id: string): Promise<void> {
+    if (SEED_DEMO) return demoPhones.decline();
+    await this.request<unknown>(
+      `/devices/link-requests/${encodeURIComponent(id)}/decline`,
+      { method: "POST", auth: true }
+    );
+  }
+
   async registerPushDevice(req: {
     token: string;
     platform: "ios" | "android";
@@ -2181,6 +2354,17 @@ class BackendClient {
     return PrepareTransferResponseSchema.parse(raw);
   }
 
+  /** GET /transfers/fee: what a send to this recipient would be charged. */
+  async transferFee(toAddress: string, mint: string): Promise<bigint> {
+    if (SEED_DEMO) return 0n;
+    const query = new URLSearchParams({ toAddress, mint });
+    const raw = await this.request<unknown>(`/transfers/fee?${query}`, {
+      method: "GET",
+      auth: true,
+    });
+    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+  }
+
   /** POST /transfers/submit — backend forwards the signed transaction to
    *  the Solana RPC and creates a transfers row in PENDING. The RPC
    *  tailer transitions it to CONFIRMED / FAILED asynchronously. */
@@ -2390,12 +2574,17 @@ class BackendClient {
    *  broadcasts what this phone signed. */
   async submitPayment(
     reference: string,
-    signedTxBase64: string
+    signedTxBase64: string,
+    presenceProof?: string
   ): Promise<string> {
     if (SEED_DEMO) return demoApproval.submit(reference);
     const raw = await this.request<unknown>(
       `/payments/pending/${encodeURIComponent(reference)}/submit`,
-      { method: "POST", body: JSON.stringify({ signedTxBase64 }), auth: true }
+      {
+        method: "POST",
+        body: JSON.stringify({ signedTxBase64, presenceProof }),
+        auth: true,
+      }
     );
     return SubmitPaymentResponseSchema.parse(raw).signature;
   }

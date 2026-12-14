@@ -19,6 +19,8 @@ import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import type { WalletProvider } from '../wallet/wallet-provider.interface';
 import { PasskeyInUseError } from './account.errors';
 import {
+  ABOVE_LIMIT_POLICY_SEED,
+  CHECKOUT_SWAP_POLICY_SEED,
   SPENDING_LIMIT_POLICY_SEED,
   type ProposalState,
   type ProvisioningChain,
@@ -133,6 +135,13 @@ function fakeEvents() {
   return { events, recorded };
 }
 
+function policyAt(row: SquadsAccountRow, seed: bigint): PublicKey {
+  return derivePolicyAddress(
+    deriveAccountAddresses(row.settingsSeed).settings,
+    seed,
+  );
+}
+
 function setUp(opts: {
   row?: SquadsAccountRow;
   frozen?: boolean;
@@ -146,12 +155,18 @@ function setUp(opts: {
   checkoutSwap?: boolean;
   /** Proposals by index, where a test needs more than one. */
   proposals?: Record<string, ProposalState>;
+  /** The seed the Spending Limit sits at, or null once it was removed. */
+  limitSeed?: bigint | null;
+  /** A change every signer has approved and whose time lock has run. */
+  readyToExecute?: boolean;
 }) {
   const row = opts.row ?? account();
-  const compiled: TransactionInstruction[][] = [];
   const { store, patches, read } = fakeStore(row);
   const { db, rebinds } = fakeDb(opts.boundElsewhere ?? false);
   const { events, recorded } = fakeEvents();
+  const limitSeed =
+    opts.limitSeed === undefined ? SPENDING_LIMIT_POLICY_SEED : opts.limitSeed;
+  const compiled: TransactionInstruction[][] = [];
 
   const chain = {
     rentPayer: Keypair.generate().publicKey.toBase58(),
@@ -165,32 +180,45 @@ function setUp(opts: {
           permissions: { mask: 7 },
         })),
       }),
-    readSpendingLimit: () =>
-      Promise.resolve({
-        policy: derivePolicyAddress(
-          deriveAccountAddresses(row.settingsSeed).settings,
-          SPENDING_LIMIT_POLICY_SEED,
-        ),
+    policyExists: (_settings: string, seed: bigint) =>
+      Promise.resolve(
+        seed === limitSeed ||
+          seed === ABOVE_LIMIT_POLICY_SEED ||
+          (seed === CHECKOUT_SWAP_POLICY_SEED && (opts.checkoutSwap ?? false)),
+      ),
+    readSpendingLimit: (_settings: string, seed: bigint) => {
+      if (seed !== limitSeed) {
+        return Promise.reject(new Error(`No policy account at seed ${seed}`));
+      }
+      return Promise.resolve({
+        policy: policyAt(row, seed),
         mint: new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'),
         maxPerUse: 100_000_000n,
         maxPerPeriod: 500_000_000n,
         remainingInPeriod: 500_000_000n,
         period: 'Daily',
         destinations: [],
-      }),
-    policyExists: () => Promise.resolve(opts.checkoutSwap ?? false),
+      });
+    },
     readProposal: (_settings: string, index: bigint) =>
       Promise.resolve(
         opts.proposals
           ? (opts.proposals[index.toString()] ?? null)
-          : opts.proposalStatus
+          : opts.readyToExecute
             ? {
-                settled: true,
-                status: opts.proposalStatus,
-                approved: [],
+                settled: false,
+                status: 'Approved',
+                approved: [APPROVAL, RECOVERY],
                 statusTimestamp: 0n,
               }
-            : null,
+            : opts.proposalStatus
+              ? {
+                  settled: true,
+                  status: opts.proposalStatus,
+                  approved: [],
+                  statusTimestamp: 0n,
+                }
+              : null,
       ),
     compile: ({ instructions }: { instructions: TransactionInstruction[] }) => {
       compiled.push(instructions);
@@ -496,5 +524,73 @@ describe('PrimaryRotationService with the checkout-swap policy', () => {
     expect(plan.step).toBe('execute');
     expect(plan.checkoutChangeIndex).toBeUndefined();
     expect(compiled.at(-1)).toHaveLength(1);
+  });
+});
+
+describe('PrimaryRotationService across Spending Limit states', () => {
+  const ready = (patch: Partial<SquadsAccountRow> = {}) =>
+    account({
+      pendingPrimarySigner: NEW_PRIMARY,
+      pendingPrimaryProviderId: NEW_DID,
+      pendingPrimaryChangeIndex: '7',
+      ...patch,
+    });
+
+  /** The policies a step names, in the order the program consumes them. */
+  function policiesIn(
+    row: SquadsAccountRow,
+    instructions: TransactionInstruction[],
+  ): bigint[] {
+    const keys = instructions.flatMap((ix) =>
+      ix.keys.map((key) => key.pubkey.toBase58()),
+    );
+    return [1n, 2n, 3n]
+      .map((seed) => ({
+        seed,
+        at: keys.indexOf(policyAt(row, seed).toBase58()),
+      }))
+      .filter(({ at }) => at !== -1)
+      .sort((a, b) => a.at - b.at)
+      .map(({ seed }) => seed);
+  }
+
+  it('stages a replacement once the Spending Limit was removed', async () => {
+    const { service, read } = setUp({ limitSeed: null });
+
+    const plan = await service.start(USER, 'grant-1', 'token');
+
+    expect(plan.step).toBe('propose');
+    expect(read().pendingPrimarySigner).toBe(NEW_PRIMARY);
+  });
+
+  it('stages a replacement for a limit set again at a later seed', async () => {
+    const { service } = setUp({
+      row: account({ spendingLimitPolicySeed: 3n }),
+      limitSeed: 3n,
+    });
+
+    const plan = await service.start(USER, 'grant-1', 'token');
+
+    expect(plan.step).toBe('propose');
+    // The policy at that seed is the limit, not permission to pay from tokens.
+    expect(plan.checkoutChangeIndex).toBeUndefined();
+  });
+
+  it.each([
+    { name: 'the original limit', seed: 1n, policies: [1n, 2n] },
+    { name: 'no limit', seed: null, policies: [2n] },
+    { name: 'a limit at a later seed', seed: 3n, policies: [3n, 2n] },
+  ])('executes against the policies of $name', async ({ seed, policies }) => {
+    const row = ready(seed === 3n ? { spendingLimitPolicySeed: 3n } : {});
+    const { service, compiled } = setUp({
+      row,
+      limitSeed: seed,
+      readyToExecute: true,
+    });
+
+    const plan = await service.next(USER);
+
+    expect(plan.step).toBe('execute');
+    expect(policiesIn(row, compiled[0])).toEqual(policies);
   });
 });
