@@ -333,6 +333,7 @@ export class PajFiatProvider implements FiatProvider {
           externalUserId: input.externalUserId,
         }),
       'Our naira partner could not take this transfer. Nothing was sent.',
+      'Bank transfers are paused right now. Nothing was sent. Try again later.',
     );
     const address = placed.address?.trim() ?? '';
     const deposit =
@@ -403,6 +404,7 @@ export class PajFiatProvider implements FiatProvider {
   private async call<T>(
     work: () => Promise<T>,
     refused = 'Our naira partner could not take this deposit. Nothing was charged.',
+    paused = 'Naira deposits are paused right now. Nothing was charged. Try again later.',
   ): Promise<T> {
     try {
       return await work();
@@ -420,11 +422,24 @@ export class PajFiatProvider implements FiatProvider {
           error.status === 403 ? 403 : 422,
         );
       }
+      if (isPause(error)) {
+        this.logger.warn(`paj paused: ${error.message}`);
+        throw new FiatError('PROVIDER_PAUSED', paused, 422);
+      }
       // A timeout or 5xx may have created the order; the service records that
       // as needs_attention instead of offering a second set of details.
       throw error;
     }
   }
+}
+
+/** PAJ answers 503 while a ramp is switched off, before it opens any order. */
+function isPause(error: unknown): error is PajRequestError {
+  return (
+    error instanceof PajRequestError &&
+    error.status === 503 &&
+    /\b(on|off)-?ramp is paused\b/i.test(error.message)
+  );
 }
 
 function maxDrift(usdc: bigint): bigint {

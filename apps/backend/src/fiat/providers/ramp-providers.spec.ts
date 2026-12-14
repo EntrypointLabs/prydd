@@ -142,6 +142,30 @@ describe('PAJ naira deposits', () => {
     const timeout = new Error('aborted');
     client.createOnramp.mockRejectedValueOnce(timeout);
     await expect(create()).rejects.toBe(timeout);
+    const outage = new PajRequestError(503, 'Service Unavailable');
+    client.createOnramp.mockRejectedValueOnce(outage);
+    await expect(create()).rejects.toBe(outage);
+  });
+
+  it('treats a paused ramp as a refusal, since PAJ opened no order', async () => {
+    const quote = await provider.quote(route, '5000000');
+    client.createOnramp.mockRejectedValueOnce(
+      new PajRequestError(
+        503,
+        'paj /pub/v2/onramp failed status=503 Onramp is paused right now. Try again later.',
+      ),
+    );
+    const refusal = await provider
+      .createOrder({
+        idempotencyKey: 'o',
+        route,
+        quote,
+        fields: {},
+        destinationAddress: VAULT,
+      })
+      .catch((error: unknown) => error);
+    expect(refusal).toEqual(errorCode('PROVIDER_PAUSED'));
+    expect((refusal as FiatError).getStatus()).toBe(422);
   });
 
   describe('buying another token', () => {
