@@ -86,7 +86,7 @@ function makeDb(cfg: {
               tbl === payments && cfg.payment
                 ? [cfg.payment]
                 : tbl === paymentAttempts && cfg.attemptRoute
-                  ? [{ route: cfg.attemptRoute }]
+                  ? [{ route: cfg.attemptRoute, payWithMint: 'BONK' }]
                   : [],
             ),
         }),

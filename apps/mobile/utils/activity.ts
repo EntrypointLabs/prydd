@@ -46,6 +46,8 @@ export interface ActivityEntry {
    * is then the lent token moved and the receipt token is never shown.
    */
   earn?: EarnMovement;
+  /** The token a Payment was paid from, when it was not USDC. */
+  paidWithMint?: string;
   /** Set only on `security` entries: what changed on the Account. */
   securityLabel?: string;
   /**
@@ -188,6 +190,7 @@ export function mapTransferRowToActivityEntry(
     status: row.status.toLowerCase() as ActivityEntry["status"],
     kind: row.kind === "payment" ? "payment" : "transfer",
     isSwap: row.swap === true,
+    paidWithMint: row.paidWithMint,
     merchantName: row.merchantName,
     merchantLogoUrl:
       row.kind === "payment" ? (row.merchantLogoUrl ?? null) : null,
@@ -220,7 +223,8 @@ const KNOWN_DECIMALS: Record<string, number> = { [WRAPPED_SOL_MINT]: 9 };
 const USDC_DECIMALS = 6;
 
 /**
- * Transfer rows as Activity entries, with each swap as one entry.
+ * Transfer rows as Activity entries, with each swap, and each Payment made
+ * from a held token, as one entry.
  *
  * The chain reports a swap as separate movements, and not reliably: the paid
  * side can arrive twice and the received side not at all. Shown as they come,
@@ -233,6 +237,7 @@ export function mapTransferRowsToActivityEntries(
   const entries: ActivityEntry[] = [];
   const swaps = new Map<string, TransferRow[]>();
   const earns = new Map<string, TransferRow[]>();
+  const paidWith = new Map<string, TransferRow>();
 
   for (const row of rows) {
     if (isSwapRentRefund(row)) continue;
@@ -240,6 +245,16 @@ export function mapTransferRowsToActivityEntries(
       const legs = earns.get(row.signature);
       if (legs) legs.push(row);
       else earns.set(row.signature, [row]);
+      continue;
+    }
+    if (row.paidWithMint && row.signature) {
+      if (row.direction !== "SEND") continue;
+      // The USDC paid on is the Payment. The token sold stands in only while
+      // nothing else of the transaction has been loaded.
+      const sold = row.mint === row.paidWithMint;
+      if (!sold || !paidWith.has(row.signature)) {
+        paidWith.set(row.signature, row);
+      }
       continue;
     }
     if (!row.swapDetails || !row.signature) {
@@ -314,6 +329,10 @@ export function mapTransferRowsToActivityEntries(
       entry.direction = "send";
     }
     entries.push(entry);
+  }
+
+  for (const row of paidWith.values()) {
+    entries.push(mapTransferRowToActivityEntry(row, ctx));
   }
 
   for (const legs of earns.values()) entries.push(earnEntry(legs, ctx));

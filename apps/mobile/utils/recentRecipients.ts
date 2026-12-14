@@ -11,7 +11,14 @@ export interface RecentRecipient {
 /** The fields of a feed row this needs, so a caller can pass a lighter shape. */
 export type SendRow = Pick<
   TransferRow,
-  "direction" | "kind" | "toAddress" | "createdAt" | "swap" | "earn" | "fee"
+  | "direction"
+  | "kind"
+  | "toAddress"
+  | "createdAt"
+  | "swap"
+  | "earn"
+  | "paidWithMint"
+  | "fee"
 >;
 
 /**
@@ -36,6 +43,8 @@ export function recentRecipientsFrom(
     if (row.swap) continue;
     // An Earn deposit pays a lending vault, not a person.
     if (row.earn) continue;
+    // A Payment from a held token pays a trading venue and Prydd's pool.
+    if (row.paidWithMint) continue;
     if (row.fee) continue;
     if (excluded.has(row.toAddress)) continue;
 

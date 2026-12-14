@@ -87,6 +87,8 @@ function makeFakeDb(
   ownedVaults: SmartAccountRow[] = [],
   /** What the upsert's RETURNING says: a fresh row, or a conflict update. */
   insertedRows = true,
+  /** The held token the correlated Payment was made from. */
+  payWithMint: string | null = null,
 ): {
   db: DbService;
   calls: FakeDbCall[];
@@ -111,7 +113,9 @@ function makeFakeDb(
     }
     if (str.includes('JOIN payments')) {
       return Promise.resolve({
-        rows: correlatedPaymentId ? [{ payment_id: correlatedPaymentId }] : [],
+        rows: correlatedPaymentId
+          ? [{ payment_id: correlatedPaymentId, pay_with_mint: payWithMint }]
+          : [],
         rowCount: correlatedPaymentId ? 1 : 0,
       });
     }
@@ -230,7 +234,7 @@ describe('TailerService.upsertConfirmedTransfer', () => {
 
     expect(direction).toBe('RECEIVE');
     // 2 executes: transfers UPSERT, tailer_state UPSERT.
-    expect(calls).toHaveLength(2);
+    expect(calls.filter((c) => /ON CONFLICT/.test(c.sql))).toHaveLength(2);
     expect(calls[0].sql).toMatch(/INSERT INTO transfers/);
     expect(calls[0].sql).toMatch(/ON CONFLICT/);
     expect(calls[0].sql).toMatch(/CASE/);
@@ -264,6 +268,41 @@ describe('TailerService.upsertConfirmedTransfer', () => {
     expect(calls[0].sql).toMatch(/JOIN payments/);
     // The transfers INSERT carries the payment linkage param.
     expect(calls[1].sql).toContain('pay_123');
+  });
+
+  it('links only the USDC paid on when a Payment was made from a held token', async () => {
+    const leg = async (mint: string, inbound: boolean) => {
+      const { db, calls } = makeFakeDb([], 'pay_123', [], true, 'BONK');
+      const notifications = fakeNotifications();
+      await new TailerService(
+        db,
+        fakePriceProvider(),
+        notifications,
+        fakeNamer(),
+      ).upsertConfirmedTransfer(
+        {
+          signature: 'sig-pay',
+          legIndex: 0,
+          slot: 42n,
+          mint,
+          amountRaw: 1_000_000n,
+          decimals: 6,
+          fromAddress: inbound ? SENDER_WALLET : OWNED_WALLET,
+          toAddress: inbound ? OWNED_WALLET : SENDER_WALLET,
+          confirmedAt: new Date(),
+        },
+        'sa_test',
+        OWNED_WALLET,
+      );
+      const insert = calls.find((c) => c.sql.includes('INSERT INTO transfers'));
+      return { insert: insert?.sql, notifications };
+    };
+
+    expect((await leg('USDC', false)).insert).toContain('pay_123');
+    expect((await leg('BONK', false)).insert).not.toContain('pay_123');
+    const arrival = await leg('USDC', true);
+    expect(arrival.insert).not.toContain('pay_123');
+    expect(arrival.notifications.notifyArrival).not.toHaveBeenCalled();
   });
 
   it("leaves a transfer with no matching payment as kind='transfer'", async () => {
@@ -928,7 +967,7 @@ describe('WebhookController POST /webhooks/helius', () => {
     expect(res.processed).toBe(1);
     expect(res.skipped).toBe(0);
     // 2 execute() calls: transfers UPSERT, tailer_state UPSERT.
-    expect(calls).toHaveLength(2);
+    expect(calls.filter((c) => /ON CONFLICT/.test(c.sql))).toHaveLength(2);
     expect(calls[0].sql).toMatch(/INSERT INTO transfers/);
     expect(calls[0].sql).toMatch(/CASE/);
   });
@@ -1135,7 +1174,6 @@ describe('WebhookController POST /webhooks/helius', () => {
     // 2 deliveries × 2 statements each (transfers UPSERT
     // + tailer_state UPSERT) = 4 calls. The two UPSERTs per delivery carry the
     // ON CONFLICT clause, so a real DB collapses them to a single row.
-    expect(calls).toHaveLength(4);
     expect(calls.filter((c) => /ON CONFLICT/.test(c.sql))).toHaveLength(4);
   });
 

@@ -710,6 +710,11 @@ export const TransferRowSchema = z.object({
   merchantName: z.string().nullable(),
   /** One side of the Consumer's own swap, so the other party is a venue. */
   swap: z.boolean().optional(),
+  /**
+   * The token a Payment was paid from, when it was not USDC, on every row of
+   * that transaction.
+   */
+  paidWithMint: z.string().optional(),
   /** The fee leg of a send, which pays Prydd rather than anyone. */
   fee: z.boolean().optional(),
   /** On the payment a fee travelled with: what that fee was. */

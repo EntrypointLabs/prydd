@@ -126,6 +126,12 @@ export const TransferRowSchema = z.object({
    * by. Absent on an ordinary transfer.
    */
   swap: z.boolean().optional(),
+  /**
+   * The token a Payment was paid from, when it was not USDC. Carried on every
+   * row of that transaction, so a client can show the token sold, the USDC it
+   * became and the USDC paid on as the one Payment they were.
+   */
+  paidWithMint: z.string().optional(),
   /** True for the fee leg of a send, which pays Prydd rather than anyone. */
   fee: z.boolean().optional(),
   /** On the payment a fee travelled with: what that fee was. */

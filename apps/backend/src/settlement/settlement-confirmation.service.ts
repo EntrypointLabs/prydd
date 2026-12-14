@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import {
   merchants,
@@ -183,11 +183,10 @@ export class SettlementConfirmationService implements OnModuleInit {
     // Merchant's endpoint. Pay it on before anything says it succeeded; if
     // the leg is still landing this throws, no payments row is written, and
     // the sweep reruns this whole step.
-    const forwardSignature = await this.forwardFromPool(
-      intent,
-      signature,
-      address,
-    );
+    const payWithMint = await this.soldTokenMint(signature);
+    const forwardSignature = payWithMint
+      ? await this.forwardFromPool(intent, address)
+      : null;
 
     // (c) provider completion signal (reached at most once per signature).
     const providerCompletion = await this.router
@@ -240,6 +239,9 @@ export class SettlementConfirmationService implements OnModuleInit {
             eq(transfers.signature, signature),
             eq(transfers.direction, 'SEND'),
             eq(transfers.kind, 'transfer'),
+            // The token sold to fund the Payment left in the same
+            // transaction, and is not the Payment itself.
+            payWithMint ? ne(transfers.mint, payWithMint) : undefined,
           ),
         );
     }
@@ -257,18 +259,27 @@ export class SettlementConfirmationService implements OnModuleInit {
     }
   }
 
-  /** The forward's signature for a checkout-swap Payment, else null. */
-  private async forwardFromPool(
-    intent: IntentRow,
-    signature: string,
-    endpointAddress: string,
-  ): Promise<string | null> {
+  /** The token a checkout-swap Payment was paid from, else null. */
+  private async soldTokenMint(signature: string): Promise<string | null> {
     const [attempt] = await this.db.client
-      .select({ route: paymentAttempts.route })
+      .select({
+        route: paymentAttempts.route,
+        payWithMint: paymentAttempts.payWithMint,
+      })
       .from(paymentAttempts)
       .where(eq(paymentAttempts.txSignature, signature))
       .limit(1);
     if (attempt?.route !== 'checkout-swap') return null;
+    if (!attempt.payWithMint) {
+      throw new Error(`checkout swap ${signature} names no token`);
+    }
+    return attempt.payWithMint;
+  }
+
+  private async forwardFromPool(
+    intent: IntentRow,
+    endpointAddress: string,
+  ): Promise<string> {
     if (!this.checkoutSwap) {
       throw new Error(
         `intent ${intent.id} paid into the pool but forwarding is not wired`,

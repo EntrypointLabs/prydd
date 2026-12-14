@@ -90,8 +90,13 @@ export class TailerService {
     // runs once both rows exist writes the same linkage.
     // Only the payer's row: a Merchant settling to their own Account received
     // money, they did not pay themselves.
-    const paymentId =
+    const payment =
       direction === 'SEND' ? await this.paymentFor(evt.signature) : null;
+    // A Payment made from a held token also sells that token and takes in the
+    // USDC it became, in the same transaction. Only the USDC paid on is the
+    // Payment.
+    const paymentId =
+      payment && evt.mint !== payment.payWithMint ? payment.paymentId : null;
     const kind: 'transfer' | 'payment' = paymentId ? 'payment' : 'transfer';
 
     const usdValue = await this.usdValueAt(
@@ -184,7 +189,11 @@ export class TailerService {
 
     // Only a genuinely new arrival is announced, and only an inbound one: a
     // Consumer knows about money they sent themselves.
-    if (isNewRow && direction === 'RECEIVE') {
+    if (
+      isNewRow &&
+      direction === 'RECEIVE' &&
+      !(await this.paymentFor(evt.signature))?.payWithMint
+    ) {
       // Caught here as well as inside the service. The transfer is already
       // written and the balance already moved; failing to mention it must not
       // turn a recorded arrival into a failed one.
@@ -217,16 +226,23 @@ export class TailerService {
     return direction;
   }
 
-  private async paymentFor(signature: string): Promise<string | null> {
+  /** `paymentId` is null until the attempt has settled. */
+  private async paymentFor(
+    signature: string,
+  ): Promise<{ paymentId: string | null; payWithMint: string | null } | null> {
     const correlation = (await this.db.client.execute(sql`
-      SELECT pay.id AS payment_id
+      SELECT pay.id AS payment_id, pa.pay_with_mint
       FROM payment_attempts pa
-      JOIN payment_intents pi ON pi.id = pa.intent_id
-      JOIN payments pay ON pay.intent_id = pi.id
+      LEFT JOIN payments pay ON pay.intent_id = pa.intent_id
       WHERE pa.tx_signature = ${signature}
       LIMIT 1
-    `)) as unknown as { rows: { payment_id: string }[] };
-    return correlation.rows[0]?.payment_id ?? null;
+    `)) as unknown as {
+      rows: { payment_id: string | null; pay_with_mint?: string | null }[];
+    };
+    const row = correlation.rows[0];
+    return row
+      ? { paymentId: row.payment_id, payWithMint: row.pay_with_mint ?? null }
+      : null;
   }
 
   /**

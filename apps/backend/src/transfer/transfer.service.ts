@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createId } from '@paralleldrive/cuid2';
-import { eq, and, inArray, lt, or, desc, sql } from 'drizzle-orm';
+import { eq, and, inArray, isNotNull, lt, or, desc, sql } from 'drizzle-orm';
 import {
   PublicKey,
   TransactionInstruction,
@@ -39,6 +39,7 @@ import {
   merchantLogos,
   swaps,
   earnOperations,
+  paymentAttempts,
 } from '../db/schema';
 import { merchantLogoUrl } from '../merchant/merchant-logo.url';
 import { PREPARED_TX_STORE } from '../prepared/prepared-tx.interface';
@@ -877,6 +878,32 @@ export class TransferService {
     return new Map(rows.map((row) => [row.signature, row]));
   }
 
+  /** The token sold in each of these that was a Payment from a held token. */
+  private async paidWithAmong(
+    signatures: string[],
+  ): Promise<Map<string, string>> {
+    if (signatures.length === 0) return new Map();
+    const rows = await this.db.client
+      .select({
+        txSignature: paymentAttempts.txSignature,
+        payWithMint: paymentAttempts.payWithMint,
+      })
+      .from(paymentAttempts)
+      .where(
+        and(
+          inArray(paymentAttempts.txSignature, signatures),
+          isNotNull(paymentAttempts.payWithMint),
+        ),
+      );
+    return new Map(
+      rows.flatMap((row) =>
+        row.txSignature && row.payWithMint
+          ? [[row.txSignature, row.payWithMint] as const]
+          : [],
+      ),
+    );
+  }
+
   /**
    * The fee paid in each of these transactions, by signature. Read apart from
    * the page, which can end between a payment and its fee.
@@ -1213,6 +1240,13 @@ export class TransferService {
       const earn = signature ? earned.get(signature) : undefined;
       return earn ? { earn } : {};
     };
+    const paidWith = await this.paidWithAmong(
+      page.flatMap((r) => (r.signature ? [r.signature] : [])),
+    );
+    const paidWithFor = (signature: string | null) => {
+      const paidWithMint = signature ? paidWith.get(signature) : undefined;
+      return paidWithMint ? { paidWithMint } : {};
+    };
     const fees = await this.feesAmong(
       account.id,
       page.flatMap((r) => (r.signature ? [r.signature] : [])),
@@ -1279,6 +1313,7 @@ export class TransferService {
           merchantName: r.merchantName ?? null,
           ...swapDetailsFor(r.signature),
           ...earnFor(r.signature),
+          ...paidWithFor(r.signature),
           ...feeFor(r),
           merchantCategory: r.merchantCategory ?? null,
           merchantLogoUrl: r.merchantId

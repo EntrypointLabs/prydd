@@ -44,7 +44,13 @@ function signPrepared(unsignedTxBase64: string): string {
   tx.signatures = tx.signatures.map(() => new Uint8Array(64).fill(7));
   return Buffer.from(tx.serialize()).toString('base64');
 }
-import { earnOperations, smartAccounts, swaps, transfers } from '../db/schema';
+import {
+  earnOperations,
+  paymentAttempts,
+  smartAccounts,
+  swaps,
+  transfers,
+} from '../db/schema';
 
 /**
  * Integration tests for TransferService (prepare / submit / list):
@@ -73,9 +79,15 @@ interface FakeStore {
   swaps?: Partial<typeof swaps.$inferSelect>[];
   /** Earn deposits and withdrawals this backend broadcast. */
   earnOperations?: Partial<typeof earnOperations.$inferSelect>[];
+  paymentAttempts?: Partial<typeof paymentAttempts.$inferSelect>[];
 }
 
-type Collection = 'smartAccounts' | 'transfers' | 'swaps' | 'earnOperations';
+type Collection =
+  | 'smartAccounts'
+  | 'transfers'
+  | 'swaps'
+  | 'earnOperations'
+  | 'paymentAttempts';
 
 function makeFakeDb(store: FakeStore): DbService {
   const collectionFor = (tbl: unknown): Collection => {
@@ -83,6 +95,7 @@ function makeFakeDb(store: FakeStore): DbService {
     if (tbl === transfers) return 'transfers';
     if (tbl === swaps) return 'swaps';
     if (tbl === earnOperations) return 'earnOperations';
+    if (tbl === paymentAttempts) return 'paymentAttempts';
     throw new Error('unknown table');
   };
 
@@ -1471,6 +1484,48 @@ describe('TransferService.list', () => {
 
     expect(out.transfers).toEqual([
       expect.objectContaining({ id: 't_2', feeRaw: '100000' }),
+    ]);
+  });
+
+  it('marks every row of a Payment made from a held token with that token', async () => {
+    const account = makeAccount();
+    const leg = (id: string, signature: string, mint: string) => ({
+      id,
+      smartAccountId: account.id,
+      signature,
+      direction: 'SEND',
+      mint,
+      amountRaw: '1000000',
+      fromAddress: account.walletAddress,
+      toAddress: Keypair.generate().publicKey.toBase58(),
+      status: 'CONFIRMED',
+      createdAt: new Date(2026, 0, 1),
+      confirmedAt: null,
+      kind: 'transfer',
+      decimals: 6,
+      usdValue: null,
+    });
+    const store = {
+      smartAccounts: [account],
+      transfers: [
+        leg('t_3', 'sig_paid', bonkMint),
+        leg('t_2', 'sig_paid', usdcMint),
+        leg('t_1', 'sig_plain', usdcMint),
+      ],
+      paymentAttempts: [{ txSignature: 'sig_paid', payWithMint: bonkMint }],
+    } as unknown as FakeStore;
+    const { service } = makeService({
+      solana: makeSolana({}),
+      account,
+      store,
+    });
+
+    const { transfers: rows } = await service.list('u_test');
+
+    expect(rows.map((r) => [r.id, r.paidWithMint])).toEqual([
+      ['t_3', bonkMint],
+      ['t_2', bonkMint],
+      ['t_1', undefined],
     ]);
   });
 

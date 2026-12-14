@@ -60,6 +60,16 @@ describe("recentRecipientsFrom", () => {
     ]);
   });
 
+  it("leaves out what a Payment from a held token paid along the way", () => {
+    const rows = [
+      { ...send("pool", "2026-08-29T10:00:00.000Z"), paidWithMint: "BONK" },
+      send("alice", "2026-08-28T10:00:00.000Z"),
+    ];
+    expect(recentRecipientsFrom(rows, NONE, 5).map((r) => r.address)).toEqual([
+      "alice",
+    ]);
+  });
+
   it("orders by the most recent send, not by how often", () => {
     const rows = [
       send("bob", "2026-08-29T10:00:00.000Z"),
