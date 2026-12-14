@@ -128,4 +128,35 @@ describe('streamConfirmedTransfersViaConnection with a lookback', () => {
     expect((await replay(history, ['delivered'])).emitted).toEqual([]);
     expect((await replay(history, [])).emitted).toEqual(['delivered']);
   });
+
+  it('takes a turn before every RPC request, and stops when refused one', async () => {
+    const { conn, read } = fakeConnection({
+      owner: [
+        { signature: 'first', slot: 120, blockTime: now },
+        { signature: 'second', slot: 130, blockTime: now },
+      ],
+      tokenAccount: [],
+    });
+    // The wallet's history, its accounts under each token program, the history
+    // of the account each lists, then the first transaction.
+    let turns = 6;
+    const events = streamConfirmedTransfersViaConnection(
+      conn,
+      owner.toBase58(),
+      100n,
+      {
+        since: new Date((now - 3600) * 1000),
+        hasLeg: () => Promise.resolve(false),
+        beforeRead: () =>
+          turns-- > 0 ? Promise.resolve() : Promise.reject(new Error('stop')),
+      },
+    );
+
+    await expect(
+      (async () => {
+        for await (const event of events) void event;
+      })(),
+    ).rejects.toThrow('stop');
+    expect(read).toEqual(['first']);
+  });
 });

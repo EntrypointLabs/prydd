@@ -185,7 +185,7 @@ export async function accountExistsViaConnection(
  * JSON-RPC parsed shape, not Helius's enhanced-transactions endpoint,
  * which gives automatic public-RPC fallback.
  *
- * Used by the boot-time replay in ReconcilerService.onModuleInit and as
+ * Used by the boot-time replay ReconcilerService starts and as
  * the dropped-webhook safety net. NOT used on the webhook hot path — the
  * webhook delivers the same data with sub-second latency.
  */
@@ -202,6 +202,7 @@ export async function* streamConfirmedTransfersViaConnection(
     recent,
   )) {
     let tx: ParsedTransactionWithMeta | null = null;
+    await recent?.beforeRead?.();
     try {
       tx = await conn.getParsedTransaction(signature, {
         commitment: 'confirmed',
@@ -243,7 +244,7 @@ async function signaturesToReplay(
   // one (whose webhook was lost) must still be re-examined on replay.
   // Re-emitting already-indexed same-slot signatures is harmless — the
   // UPSERT's ON CONFLICT collapses the duplicate.
-  for (const entry of await signaturesFor(conn, owner, wanted)) {
+  for (const entry of await signaturesFor(conn, owner, wanted, recent)) {
     const into = BigInt(entry.slot) >= sinceSlot ? replay : tokenAccountOnly;
     into.set(entry.signature, entry.slot);
   }
@@ -252,8 +253,8 @@ async function signaturesToReplay(
     // A webhook states amounts in whole tokens, so reading a delivery it
     // already recorded could land a second row a rounding apart. Whatever
     // only a token account shows is read, but only its missing legs are kept.
-    for (const account of await tokenAccountsOf(conn, owner)) {
-      for (const entry of await signaturesFor(conn, account, wanted)) {
+    for (const account of await tokenAccountsOf(conn, owner, recent)) {
+      for (const entry of await signaturesFor(conn, account, wanted, recent)) {
         if (entry.err || replay.has(entry.signature)) continue;
         tokenAccountOnly.set(entry.signature, entry.slot);
       }
@@ -283,11 +284,13 @@ async function signaturesFor(
   conn: Connection,
   address: PublicKey,
   wanted: (entry: ConfirmedSignatureInfo) => boolean,
+  recent?: ReplayRecent,
 ): Promise<ConfirmedSignatureInfo[]> {
   const PAGE = 1000;
   let before: string | undefined = undefined;
   const collected: ConfirmedSignatureInfo[] = [];
   for (;;) {
+    await recent?.beforeRead?.();
     const page: ConfirmedSignatureInfo[] = await conn.getSignaturesForAddress(
       address,
       { before, limit: PAGE },
@@ -303,11 +306,17 @@ async function signaturesFor(
 async function tokenAccountsOf(
   conn: Connection,
   owner: PublicKey,
+  recent?: ReplayRecent,
 ): Promise<PublicKey[]> {
   const found = await Promise.all(
-    [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map((programId) =>
-      conn.getParsedTokenAccountsByOwner(owner, { programId }, 'confirmed'),
-    ),
+    [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map(async (programId) => {
+      await recent?.beforeRead?.();
+      return conn.getParsedTokenAccountsByOwner(
+        owner,
+        { programId },
+        'confirmed',
+      );
+    }),
   );
   return found.flatMap(({ value }) => value.map(({ pubkey }) => pubkey));
 }

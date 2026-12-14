@@ -225,6 +225,17 @@ function makeFakeSolana(overrides: Partial<SolanaRpc> = {}): SolanaRpc {
   };
 }
 
+/** Starts the service and waits for the work it left running to finish. */
+async function boot(reconciler: ReconcilerService): Promise<void> {
+  await reconciler.onModuleInit();
+  await (reconciler as unknown as { bootRun: Promise<void> }).bootRun;
+}
+
+const upserts = (calls: FakeDbCall[]) =>
+  calls.filter(
+    (c) => c.kind === 'execute' && String(c.payload).includes('ON CONFLICT'),
+  );
+
 // ── tick() ───────────────────────────────────────────────────────────
 
 describe('ReconcilerService.tick', () => {
@@ -642,12 +653,12 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
     );
     const reconciler = new ReconcilerService(db, solana, tailer);
 
-    await reconciler.replayAllWallets();
+    await boot(reconciler);
 
     expect(streamFn).toHaveBeenCalledWith(wallet, 100n, expect.anything());
     // The single replayed event triggered UPSERTs on transfers and
     // tailer_state.
-    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(2);
+    expect(upserts(calls)).toHaveLength(2);
   });
 
   it('replays a vault under its owner smart account, not the squads row', async () => {
@@ -684,7 +695,7 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
     const upsert = jest.spyOn(tailer, 'upsertConfirmedTransfer');
     const reconciler = new ReconcilerService(db, solana, tailer);
 
-    await reconciler.onModuleInit();
+    await boot(reconciler);
 
     // transfers.smart_account_id is a foreign key into smart_accounts, so
     // passing the squads_accounts id here failed the constraint and aborted
@@ -720,11 +731,11 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
       const solana = makeFakeSolana({ getSignatureStatuses: statuses });
       const reconciler = new ReconcilerService(db, solana, makeTailer(db));
 
-      await reconciler.onModuleInit();
+      await boot(reconciler);
 
       expect(statuses).toHaveBeenCalledTimes(1);
       expect(reconciler.isPendingCheckArmed()).toBe(true);
-      reconciler.onModuleDestroy();
+      await reconciler.onModuleDestroy();
     } finally {
       jest.useRealTimers();
     }
@@ -738,7 +749,7 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
       makeTailer(db),
     );
 
-    await reconciler.onModuleInit();
+    await boot(reconciler);
 
     expect(reconciler.isPendingCheckArmed()).toBe(false);
   });
@@ -753,8 +764,8 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
     );
     const reconciler = new ReconcilerService(db, solana, tailer);
 
-    await reconciler.replayAllWallets();
-    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(0);
+    await boot(reconciler);
+    expect(upserts(calls)).toHaveLength(0);
     expect(solana.streamConfirmedTransfers).not.toHaveBeenCalled();
   });
 
@@ -793,11 +804,199 @@ describe('ReconcilerService.onModuleInit (boot replay)', () => {
     );
     const reconciler = new ReconcilerService(db, solana, tailer);
 
-    await reconciler.replayAllWallets();
+    await boot(reconciler);
     expect(streamFn).toHaveBeenCalledTimes(2);
     // wallet2 replay produced an event: 2 executes (transfers UPSERT +
     // tailer_state UPSERT).
-    expect(calls.filter((c) => c.kind === 'execute')).toHaveLength(2);
+    expect(upserts(calls)).toHaveLength(2);
+  });
+
+  it('lets the server start while the replay is still running', async () => {
+    const { db } = makeFakeDb({
+      smartAccounts: [{ id: 'sa1', walletAddress: 'slow-wallet' }],
+    });
+    const streamFn = jest.fn().mockImplementation(() => ({
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }),
+    }));
+    const reconciler = new ReconcilerService(
+      db,
+      makeFakeSolana({ streamConfirmedTransfers: streamFn }),
+      makeTailer(db),
+    );
+
+    await reconciler.onModuleInit();
+    await new Promise(setImmediate);
+
+    expect(streamFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks sends a restart left PENDING before the long replay', async () => {
+    const order: string[] = [];
+    const { db } = makeFakeDb({
+      smartAccounts: [{ id: 'sa1', walletAddress: 'wallet' }],
+      outstanding: [
+        {
+          signature: 'sig-left-pending',
+          smartAccountId: 'sa1',
+          submittedAt: new Date(Date.now() - 60_000),
+        },
+      ],
+    });
+    const reconciler = new ReconcilerService(
+      db,
+      makeFakeSolana({
+        getSignatureStatuses: jest.fn().mockImplementation(async () => {
+          order.push('pending');
+          return [];
+        }),
+        streamConfirmedTransfers: jest
+          .fn()
+          .mockImplementation(async function* () {
+            order.push('replay');
+            yield* [];
+          }),
+      }),
+      makeTailer(db),
+    );
+
+    await boot(reconciler);
+    await reconciler.onModuleDestroy();
+
+    expect(order).toEqual(['pending', 'replay']);
+  });
+
+  it('replays from the bookmark it booted with, not one a webhook has since moved', async () => {
+    const bookmark = { walletAddress: 'wallet-2', lastIndexedSlot: 100n };
+    const { db } = makeFakeDb({
+      smartAccounts: [
+        { id: 'sa1', walletAddress: 'wallet-1' },
+        { id: 'sa2', walletAddress: 'wallet-2' },
+      ],
+      bookmark,
+    });
+    const streamFn = jest.fn().mockImplementation(async function* (
+      owner: string,
+    ) {
+      // A webhook for the second wallet lands while the first is replayed.
+      if (owner === 'wallet-1') bookmark.lastIndexedSlot = 900n;
+      yield* [];
+    });
+    const reconciler = new ReconcilerService(
+      db,
+      makeFakeSolana({ streamConfirmedTransfers: streamFn }),
+      makeTailer(db),
+    );
+
+    await boot(reconciler);
+
+    expect(streamFn).toHaveBeenLastCalledWith(
+      'wallet-2',
+      100n,
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ['skips a transfer a webhook recorded a rounding apart', 1, 0, 0],
+    ['rewrites one recorded exactly, which changes nothing', 1, 1, 1],
+    ['writes one nobody recorded', 0, 0, 1],
+  ])('%s', async (_name, near, exact, written) => {
+    const { db } = makeFakeDb({
+      smartAccounts: [{ id: 'sa1', walletAddress: 'wallet' }],
+      // What the count of matching transfers answers with.
+      outstanding: [{ near, exact } as unknown as OutstandingRow],
+    });
+    const upsertConfirmedTransfer = jest.fn().mockResolvedValue('RECEIVE');
+    const reconciler = new ReconcilerService(
+      db,
+      makeFakeSolana({
+        streamConfirmedTransfers: jest
+          .fn()
+          .mockImplementation(async function* () {
+            yield { signature: 'sig', slot: 5n, amountRaw: 10n, legIndex: 0 };
+          }),
+      }),
+      { upsertConfirmedTransfer } as unknown as TailerService,
+    );
+
+    await boot(reconciler);
+    await reconciler.onModuleDestroy();
+
+    expect(upsertConfirmedTransfer).toHaveBeenCalledTimes(written);
+  });
+
+  it('spaces out its RPC requests, and stops at the next one on shutdown', async () => {
+    jest.useFakeTimers();
+    try {
+      const { db } = makeFakeDb({
+        smartAccounts: [
+          { id: 'sa1', walletAddress: 'wallet-1' },
+          { id: 'sa2', walletAddress: 'wallet-2' },
+        ],
+      });
+      const start = Date.now();
+      const readAt: number[] = [];
+      const streamFn = jest.fn().mockImplementation(async function* (
+        _owner: string,
+        _since: bigint,
+        recent: { beforeRead(): Promise<void> },
+      ) {
+        for (;;) {
+          await recent.beforeRead();
+          readAt.push(Date.now() - start);
+          yield* [];
+        }
+      });
+      const reconciler = new ReconcilerService(
+        db,
+        makeFakeSolana({ streamConfirmedTransfers: streamFn }),
+        makeTailer(db),
+      );
+
+      await reconciler.onModuleInit();
+      await jest.advanceTimersByTimeAsync(450);
+      expect(readAt).toEqual([0, 200, 400]);
+
+      const stopped = reconciler.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(200);
+      await stopped;
+
+      expect(readAt).toHaveLength(3);
+      expect(streamFn).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not let a hung RPC hold up shutdown', async () => {
+    jest.useFakeTimers();
+    try {
+      const { db } = makeFakeDb({
+        smartAccounts: [{ id: 'sa1', walletAddress: 'wallet' }],
+      });
+      const reconciler = new ReconcilerService(
+        db,
+        makeFakeSolana({
+          streamConfirmedTransfers: jest.fn().mockImplementation(() => ({
+            [Symbol.asyncIterator]: () => ({
+              next: () => new Promise(() => {}),
+            }),
+          })),
+        }),
+        makeTailer(db),
+      );
+      await reconciler.onModuleInit();
+
+      let stopped = false;
+      void reconciler.onModuleDestroy().then(() => {
+        stopped = true;
+      });
+      await jest.advanceTimersByTimeAsync(5_000);
+
+      expect(stopped).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -937,7 +1136,7 @@ describe('ReconcilerService pending check', () => {
 
     expect(statuses).toHaveBeenCalledTimes(3);
     expect(reconciler.isPendingCheckArmed()).toBe(true);
-    reconciler.onModuleDestroy();
+    await reconciler.onModuleDestroy();
   });
 
   it('keeps checking a send past the horizon, every ten minutes', async () => {
@@ -972,7 +1171,7 @@ describe('ReconcilerService pending check', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     expect(statuses).toHaveBeenCalledTimes(2);
     expect(reconciler.isPendingCheckArmed()).toBe(true);
-    reconciler.onModuleDestroy();
+    await reconciler.onModuleDestroy();
   });
 
   it('stops once a send past the horizon finally settles', async () => {
@@ -1045,7 +1244,7 @@ describe('ReconcilerService pending check', () => {
     await jest.advanceTimersByTimeAsync(30_000);
 
     expect(reconciler.isPendingCheckArmed()).toBe(true);
-    reconciler.onModuleDestroy();
+    await reconciler.onModuleDestroy();
   });
 });
 
