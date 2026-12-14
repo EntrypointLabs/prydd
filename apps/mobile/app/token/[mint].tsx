@@ -150,6 +150,7 @@ export function TokenDetail({
     }).filter(
       (entry) =>
         entry.mint === mint ||
+        entry.paidWithMint === mint ||
         entry.swap?.pay.mint === mint ||
         entry.swap?.receive.mint === mint
     );

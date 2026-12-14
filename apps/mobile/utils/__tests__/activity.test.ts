@@ -1443,3 +1443,47 @@ describe("a token sold to a bank", () => {
     expect(pendingSwapEntries([pending], [], SELF)).toEqual([]);
   });
 });
+
+describe("a Payment made from a held token", () => {
+  const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+  const ctx = { selfAddress: SELF, decimalsByMint: {} };
+  const leg = (overrides: Partial<TransferRow>) =>
+    makeRow({ paidWithMint: BONK, ...overrides });
+  const sold = leg({ id: "sold", mint: BONK, amountRaw: "4200000000" });
+  const bought = leg({ id: "bought", direction: "RECEIVE" });
+  const paid = leg({ id: "paid", kind: "payment", merchantName: "Acme" });
+
+  it("is one entry, the USDC the Merchant was paid, in any order", () => {
+    for (const rows of [
+      [sold, bought, paid],
+      [paid, bought, sold],
+    ]) {
+      const entries = mapTransferRowsToActivityEntries(rows, ctx);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        id: "paid",
+        kind: "payment",
+        merchantName: "Acme",
+        mint: USDC_MINT,
+        paidWithMint: BONK,
+      });
+    }
+  });
+
+  it("keeps two such Payments apart, and other rows as they were", () => {
+    const entries = mapTransferRowsToActivityEntries(
+      [
+        paid,
+        sold,
+        leg({ id: "paid-2", signature: "sig-2" }),
+        makeRow({ id: "plain", signature: "sig-3" }),
+      ],
+      ctx
+    );
+    expect(entries.map((e) => e.id).sort()).toEqual([
+      "paid",
+      "paid-2",
+      "plain",
+    ]);
+  });
+});

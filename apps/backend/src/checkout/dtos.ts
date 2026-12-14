@@ -8,6 +8,16 @@ import { z } from 'zod';
 export const AuthorizeBodySchema = z.object({
   reference: z.string().min(1),
   providerToken: z.string().min(1).optional(),
+  /** The mint to pay from, picked off a needs_choice list. */
+  payWith: z
+    .string()
+    .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/)
+    .optional(),
+  /** The amount of `payWith` the shopper was shown, in base units. */
+  payWithMaxRaw: z
+    .string()
+    .regex(/^[1-9]\d{0,19}$/)
+    .optional(),
 });
 export type AuthorizeBody = z.infer<typeof AuthorizeBodySchema>;
 
@@ -75,6 +85,23 @@ export type SettleBody = z.infer<typeof SettleBodySchema>;
  * X-Prydd-Checkout-Session header, which is how a framed surface persists a
  * rotation it cannot read off a cookie. A cookie-borne request never sees it.
  */
+export const PayOptionSchema = z.object({
+  mint: z.string(),
+  label: z.string(),
+  iconUrl: z.string().nullable(),
+  verdict: z.enum([
+    'payable',
+    'not_enough',
+    'thin_market',
+    'unsafe',
+    'unpriced',
+  ]),
+  reason: z.string().nullable(),
+  amountDisplay: z.string().nullable(),
+  amountRaw: z.string().nullable(),
+  holdingDisplay: z.string().nullable(),
+});
+
 export const AuthorizeResponseSchema = z.union([
   z.object({
     status: z.literal('needs_signature'),
@@ -83,6 +110,25 @@ export const AuthorizeResponseSchema = z.union([
     signerAddress: z.string(),
     executionCluster: z.enum(['devnet', 'testnet', 'mainnet-beta']),
     sessionToken: z.string().optional(),
+    /** Present while paying from held tokens is switched on. */
+    route: z.enum(['spending-limit', 'checkout-swap']).optional(),
+    payWith: z
+      .object({
+        mint: z.string(),
+        label: z.string(),
+        amountRaw: z.string(),
+        decimals: z.number(),
+      })
+      .optional(),
+  }),
+  /**
+   * More than one asset can pay. The follow-up authorize names one in
+   * `payWith`, carrying this Session the way a recognised Session is carried.
+   */
+  z.object({
+    status: z.literal('needs_choice'),
+    sessionToken: z.string(),
+    options: z.array(PayOptionSchema),
   }),
   z.object({
     status: z.enum(['succeeded', 'failed']),
@@ -94,6 +140,11 @@ export const AuthorizeResponseSchema = z.union([
 export type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
 
 /** The terminal half of {@link AuthorizeResponseSchema}, which settle returns. */
+export type NeedsSignatureResponse = Extract<
+  AuthorizeResponse,
+  { status: 'needs_signature' }
+>;
+
 export type SettleResponse = Extract<
   AuthorizeResponse,
   { status: 'succeeded' | 'failed' }

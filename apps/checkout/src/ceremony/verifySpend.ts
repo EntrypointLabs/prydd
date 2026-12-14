@@ -6,12 +6,7 @@ import {
   TOKEN_PROGRAM_ID,
 } from '@prydd/smart-account';
 import { PublicKey, VersionedTransaction } from '@solana/web3.js';
-
-const USDC_MINT: Record<string, string> = {
-  devnet: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
-  mainnet: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-  'mainnet-beta': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-};
+import { USDC_MINT } from '../lib/usdc';
 
 export interface ExpectedCheckoutSpend {
   /** The key asked to sign, which must be the only one the Spend counts. */

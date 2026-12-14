@@ -17,6 +17,7 @@ import {
   buildAddRecoverySigner,
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
+  buildMoveCheckoutSwapPolicy,
   buildProvisionAccount,
   buildRejectSettingsChange,
   buildRemoveRecoverySigner,
@@ -837,6 +838,125 @@ describe("describeTransaction: settings changes", () => {
       newPrimary.toBase58(),
       approval.toBase58(),
     ]);
+  });
+
+  it("reads the change that moves the checkout-swap policy to a new passkey", () => {
+    const newPrimary = key();
+    const guard = key();
+    const settlementAccount = key();
+    const vaultSettlementAccount = associatedTokenAddress(
+      addresses.vault,
+      USDC,
+      TOKEN_PROGRAM_ID,
+    );
+    const { propose, policies } = buildMoveCheckoutSwapPolicy({
+      addresses,
+      seed: 3n,
+      guard,
+      terms: {
+        settlementMint: USDC,
+        settlementAccount,
+        vaultSettlementAccount,
+      },
+      newPrimary,
+      proposer: approval,
+      rentPayer: feePayer,
+      transactionIndex: 7n,
+    });
+    const checkoutSwapPolicy = derivePolicyAddress(addresses.settings, 3n);
+    expect(policies.map((p) => p.toBase58())).toEqual([
+      checkoutSwapPolicy.toBase58(),
+    ]);
+
+    const described = describeTransaction(
+      compile([
+        ...propose,
+        buildApproveSettingsChange({
+          addresses,
+          transactionIndex: 7n,
+          signer: approval,
+        }),
+      ]),
+      context,
+    );
+    if (described.kind !== "settings") throw new Error("not a settings change");
+    expect(described.transactionIndex).toBe(7n);
+    expect(described.votes.map((v) => v.kind)).toEqual(["approve"]);
+    const [update] = described.actions;
+    if (
+      described.actions.length !== 1 ||
+      update?.kind !== "policy-update" ||
+      update.terms.kind !== "program-interaction" ||
+      !update.terms.checkoutSwap
+    ) {
+      throw new Error("not the checkout-swap update");
+    }
+    expect(update.policy.equals(checkoutSwapPolicy)).toBe(true);
+    expect(update.terms.signers.map((s) => s.toBase58())).toEqual([
+      newPrimary.toBase58(),
+      guard.toBase58(),
+    ]);
+    expect(update.terms.threshold).toBe(2);
+    expect(update.terms.timeLock).toBe(0);
+    expect(update.terms.expires).toBe(false);
+    expect(
+      update.terms.checkoutSwap.settlementAccount.equals(settlementAccount),
+    ).toBe(true);
+  });
+
+  describe("executing two changes in one message", () => {
+    const execute = (transactionIndex: bigint, signer = approval) =>
+      buildExecuteSettingsChange({
+        addresses,
+        transactionIndex,
+        signer,
+        rentPayer: feePayer,
+      });
+
+    it("reads both, in order, as one paired execute", () => {
+      const described = describeTransaction(
+        compile([execute(7n), execute(8n)]),
+        context,
+      );
+      if (described.kind !== "paired-execute") {
+        throw new Error(`not a paired execute: ${described.kind}`);
+      }
+      expect(described.proposals.map((p) => p.toBase58())).toEqual([
+        deriveProposalAddress(addresses.settings, 7n).toBase58(),
+        deriveProposalAddress(addresses.settings, 8n).toBase58(),
+      ]);
+      expect(described.signer.equals(approval)).toBe(true);
+    });
+
+    it("refuses an approval riding beside an execute of another change", () => {
+      const described = describeTransaction(
+        compile([
+          buildApproveSettingsChange({
+            addresses,
+            transactionIndex: 7n,
+            signer: approval,
+          }),
+          execute(8n),
+        ]),
+        context,
+      );
+      expect(described.kind).toBe("unknown");
+    });
+
+    it("refuses two executes by different signers or three changes", () => {
+      expect(
+        describeTransaction(
+          compile([execute(7n), execute(8n, primary)]),
+          context,
+        ).kind,
+      ).toBe("unknown");
+      expect(
+        describeTransaction(
+          compile([execute(6n), execute(7n), execute(8n)]),
+          context,
+        ).kind,
+      ).toBe("unknown");
+    });
   });
 
   it("refuses a change against a Settings that is not this Account's", () => {

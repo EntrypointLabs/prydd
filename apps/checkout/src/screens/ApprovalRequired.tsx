@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getIntent, type IntentStatus, type IntentView } from '../lib/api';
 import { formatMoney } from '../lib/money';
-import { MerchantLine } from './PaymentSheet';
 import { PayShell } from './StatusSheet';
 import { CancelButton } from './PayButton';
 import { PhoneGlyph } from './glyphs';
@@ -77,8 +76,7 @@ export function ApprovalRequired({
   }, [intent.reference, opener, onOutcome]);
 
   return (
-    <PayShell labelledBy="approval-title">
-      <MerchantLine intent={intent} />
+    <PayShell intent={intent} labelledBy="approval-title">
       <div className="approval" role="status" aria-live="polite">
         <PhoneGlyph />
         <h1 id="approval-title" className="state-title">

@@ -759,6 +759,9 @@ export const squadsAccounts = pgTable('squads_accounts', {
   pendingPrimarySigner: text('pending_primary_signer'),
   pendingPrimaryProviderId: text('pending_primary_provider_id'),
   pendingPrimaryChangeIndex: text('pending_primary_change_index'),
+  pendingPrimaryCheckoutChangeIndex: text(
+    'pending_primary_checkout_change_index',
+  ),
   /**
    * The seed of the policy holding this Account's Spending Limit.
    *
@@ -1328,6 +1331,14 @@ export const paymentAttempts = pgTable(
     txSignature: text('tx_signature').unique(),
     blockhash: text('blockhash'),
     failureReason: text('failure_reason'),
+    /**
+     * 'checkout-swap' when the Consumer pays from a held token: the pinned
+     * message then needs Prydd's guard signature too, and the Payment's USDC
+     * lands in Prydd's pool and is forwarded to the Merchant on confirmation.
+     */
+    route: text('route').notNull().default('spending-limit'),
+    payWithMint: text('pay_with_mint'),
+    payWithAmountRaw: text('pay_with_amount_raw'),
     // Pinned from the app, where the Consumer's signature asks for nothing, so
     // whichever route submits it must first see the phone's device key.
     requiresPresence: boolean('requires_presence').notNull().default(false),
@@ -1350,6 +1361,26 @@ export const paymentAttempts = pgTable(
     ),
   }),
 );
+
+/**
+ * The pool-to-Merchant leg of a Payment made from a held token, one per
+ * Payment. The signed transaction is recorded before it is broadcast, so a
+ * retry rebroadcasts the same bytes or, once its blockhash has lapsed unseen,
+ * builds a new one: the Merchant is paid once however often the leg is rerun.
+ */
+export const checkoutSwapForwards = pgTable('checkout_swap_forwards', {
+  intentId: text('intent_id')
+    .primaryKey()
+    .references(() => paymentIntents.id),
+  amountRaw: text('amount_raw').notNull(),
+  destination: text('destination').notNull(),
+  signature: text('signature').unique(),
+  signedTxBase64: text('signed_tx_base64'),
+  lastValidBlockHeight: bigint('last_valid_block_height', { mode: 'number' }),
+  confirmedAt: timestamp('confirmed_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
 
 /**
  * payments — a completed Payment. refund_of_payment_id is a self-FK that

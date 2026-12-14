@@ -313,6 +313,7 @@ export const ProvisioningStepSchema = z.object({
   change: z.enum(["provision"]).optional(),
   step: z
     .enum([
+      "write",
       "propose",
       "approve-primary",
       "approve-approval",
@@ -321,6 +322,7 @@ export const ProvisioningStepSchema = z.object({
     ])
     .optional(),
   unsignedTxBase64: z.string().optional(),
+  transactionIndex: z.string().optional(),
   needsApprovalSignature: z.boolean(),
 });
 export type ProvisioningStep = z.infer<typeof ProvisioningStepSchema>;
@@ -432,6 +434,7 @@ export const PrimaryRotationStepSchema = z.object({
   done: z.boolean(),
   step: z
     .enum([
+      "propose-checkout",
       "propose",
       "approve-approval",
       "approve-recovery",
@@ -444,6 +447,7 @@ export const PrimaryRotationStepSchema = z.object({
   needsApprovalSignature: z.boolean().optional(),
   executableAt: z.string().optional(),
   newPrimarySigner: z.string().optional(),
+  checkoutChangeIndex: z.string().optional(),
 });
 export type PrimaryRotationStep = z.infer<typeof PrimaryRotationStepSchema>;
 
@@ -706,6 +710,11 @@ export const TransferRowSchema = z.object({
   merchantName: z.string().nullable(),
   /** One side of the Consumer's own swap, so the other party is a venue. */
   swap: z.boolean().optional(),
+  /**
+   * The token a Payment was paid from, when it was not USDC, on every row of
+   * that transaction.
+   */
+  paidWithMint: z.string().optional(),
   /** The fee leg of a send, which pays Prydd rather than anyone. */
   fee: z.boolean().optional(),
   /** On the payment a fee travelled with: what that fee was. */

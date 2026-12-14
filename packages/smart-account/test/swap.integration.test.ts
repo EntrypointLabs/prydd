@@ -24,7 +24,7 @@ import {
   type Connection,
 } from "@solana/web3.js";
 import { accounts, instructions, utils } from "@sqds/smart-account";
-import { LiteSVM } from "litesvm";
+import { LiteSVM } from "./litesvm.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -137,7 +137,7 @@ function setUp(
   allowedPrograms: readonly PublicKey[] = ABOVE_LIMIT_PROGRAM_ALLOWLIST,
 ): Harness {
   const snapshot = JSON.parse(readFileSync(path, "utf8")) as Snapshot;
-  const svm = new LiteSVM();
+  const svm = new LiteSVM().withLegacyRent();
   svm.addProgramFromFile(SQUADS, PROGRAM_SO);
 
   const raw = JSON.parse(readFileSync(PROGRAM_CONFIG, "utf8"));

@@ -11,8 +11,16 @@ import { ACCOUNT_QUERY_KEY, useAccount } from "@/hooks/useAccount";
 import { PENDING_CHANGE_KEY } from "@/hooks/usePendingAccountChange";
 import { useInitiatedChanges } from "@/hooks/useInitiatedChange";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
-import { assertSettings } from "@/utils/verifyTransaction";
-import { ROLE_PERMISSIONS } from "@prydd/smart-account";
+import { getSolanaConnection } from "@/utils/chainReads";
+import {
+  assertSettings,
+  checkoutSwapConfig,
+  pairedProposals,
+} from "@/utils/verifyTransaction";
+import {
+  fetchStagedSettingsChange,
+  ROLE_PERMISSIONS,
+} from "@prydd/smart-account";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { apiClient, type AccountResponse } from "@/utils/apiClient";
 import { trackFlow } from "@/utils/analytics";
@@ -57,18 +65,40 @@ export async function runPrimaryRotation(
       );
     }
 
-    assertSettings(plan.unsignedTxBase64, {
-      vault: account.address,
-      signers: {
-        primary: plan.newPrimarySigner ?? account.signers.primary,
-        approval: account.signers.approval,
-      },
-      addSigners: plan.newPrimarySigner ? [plan.newPrimarySigner] : [],
-      addSignerPermissions: ROLE_PERMISSIONS.primary,
-      removeSigners: [account.signers.primary],
-      policyUpdates: 2,
-      transactionIndex: plan.changeIndex,
-    });
+    const signers = {
+      primary: plan.newPrimarySigner ?? account.signers.primary,
+      approval: account.signers.approval,
+    };
+    if (plan.step === "propose-checkout") {
+      assertSettings(plan.unsignedTxBase64, {
+        vault: account.address,
+        signers,
+        transactionIndex: plan.checkoutChangeIndex,
+        checkoutSwapMove: checkoutSwapConfig() ?? undefined,
+      });
+    } else {
+      // Only the execute may land the move, and only beside the swap.
+      const paired =
+        plan.step === "execute" && plan.checkoutChangeIndex
+          ? plan.checkoutChangeIndex
+          : null;
+      assertSettings(plan.unsignedTxBase64, {
+        vault: account.address,
+        signers,
+        addSigners: plan.newPrimarySigner ? [plan.newPrimarySigner] : [],
+        addSignerPermissions: ROLE_PERMISSIONS.primary,
+        removeSigners: [account.signers.primary],
+        policyUpdates: 2,
+        transactionIndex: plan.changeIndex,
+        ...(paired && {
+          checkoutSwapMove: checkoutSwapConfig() ?? undefined,
+          pairedMove: {
+            transactionIndex: paired,
+            staged: await readMove(plan.unsignedTxBase64, account.address),
+          },
+        }),
+      });
+    }
 
     const signedHex = await signWithApprovalSigner({
       organizationId: account.approvalSubOrgId,
@@ -83,6 +113,20 @@ export async function runPrimaryRotation(
       signedTxBase64: fromByteArray(Buffer.from(signedHex, "hex")),
     });
   }
+}
+
+/**
+ * The move an execute lands beside the swap, read from this phone's own RPC:
+ * the backend is the party being checked and cannot also describe it.
+ */
+async function readMove(unsignedTxBase64: string, vault: string) {
+  const paired = pairedProposals(unsignedTxBase64, vault);
+  if (!paired) return null;
+  return fetchStagedSettingsChange(
+    getSolanaConnection(),
+    paired.settings,
+    paired.proposals[0]
+  );
 }
 
 function invalidateAfterReplacement(queryClient: QueryClient) {
@@ -106,7 +150,11 @@ export function useReplacePasskey() {
       if (staged.done) return { waitingUntil: null, finished: true };
       // Written down before a step is signed, so the pending-change alarm
       // stays quiet on the phone that asked for this.
-      if (staged.changeIndex) recordStarted(staged.changeIndex);
+      recordStarted(
+        ...[staged.checkoutChangeIndex, staged.changeIndex].filter(
+          (index): index is string => !!index
+        )
+      );
 
       return runPrimaryRotation(account, input.grantId);
     },

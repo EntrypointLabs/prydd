@@ -24,6 +24,7 @@ import {
   SettlementAccountNotProvisionedError,
   SettlementMessageMismatchError,
 } from './settlement.errors';
+import type { CheckoutSwapSettlement } from './checkout-swap-settlement';
 
 const USDC = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 const FEE_PAYER = Keypair.generate().publicKey.toBase58();
@@ -60,6 +61,7 @@ interface AttemptRow {
   status: 'authorized' | 'settling';
   messageBase64: string | null;
   txSignature: string | null;
+  route?: string;
   requiresPresence?: boolean;
 }
 
@@ -209,6 +211,7 @@ function makeService(deps: {
   provisioning: SettlementProvisioningService;
   spends: SpendService;
   confirmation?: SettlementConfirmationService;
+  checkoutSwap?: CheckoutSwapSettlement;
 }): SettlementService {
   const service = new SettlementService(
     deps.db,
@@ -219,6 +222,7 @@ function makeService(deps: {
     deps.spends,
     deps.confirmation ?? makeConfirmation(),
     { reserve: () => Promise.resolve() } as unknown as SendLimitsService,
+    deps.checkoutSwap,
   );
   service.onModuleInit();
   return service;
@@ -821,6 +825,148 @@ describe('SettlementService', () => {
       });
 
       await expect(service.resolveInFlight('pi_1')).resolves.toBe('failed');
+    });
+  });
+
+  describe('checkout-swap attempts', () => {
+    const GUARD = Keypair.generate();
+
+    /** Fee payer, passkey and guard: the guard signs only at broadcast. */
+    function swapWire() {
+      const tx = new VersionedTransaction(
+        new TransactionMessage({
+          payerKey: new PublicKey(FEE_PAYER),
+          recentBlockhash: BLOCKHASH,
+          instructions: [
+            {
+              programId: SystemProgram.programId,
+              keys: [
+                {
+                  pubkey: PRIMARY_KEY.publicKey,
+                  isSigner: true,
+                  isWritable: false,
+                },
+                { pubkey: GUARD.publicKey, isSigner: true, isWritable: false },
+              ],
+              data: Buffer.alloc(0),
+            },
+          ],
+        }).compileToV0Message(),
+      );
+      tx.sign([PRIMARY_KEY]);
+      return {
+        wire: Buffer.from(tx.serialize()).toString('base64'),
+        messageBase64: Buffer.from(tx.message.serialize()).toString('base64'),
+      };
+    }
+
+    function swapSettlement() {
+      const submit = jest.fn().mockResolvedValue('sig-swap');
+      return {
+        checkoutSwap: {
+          guardAddress: GUARD.publicKey.toBase58(),
+          submit,
+        } as unknown as CheckoutSwapSettlement,
+        submit,
+      };
+    }
+
+    it('completes with the guard and fee payer instead of the Spend path', async () => {
+      const { wire, messageBase64 } = swapWire();
+      const { intents } = makeIntents({
+        id: 'pi_1',
+        status: 'authorized',
+        consumerId: 'u_1',
+        merchantId: 'm_1',
+        usdcSettlementRaw: '1000000',
+      });
+      const { spends, submit: spendSubmit } = makeSpends();
+      const { checkoutSwap, submit } = swapSettlement();
+      const service = makeService({
+        db: makeDb({
+          attempt: {
+            id: 'att_1',
+            status: 'authorized',
+            messageBase64,
+            txSignature: null,
+            route: 'checkout-swap',
+          },
+          updateReturning: [[{ id: 'att_1' }]],
+        }),
+        solana: makeSolana(),
+        intents,
+        provisioning: makeProvisioning(ENDPOINT).provisioning,
+        spends,
+        checkoutSwap,
+      });
+
+      const out = await service.submitSettlement('pi_1', wire);
+
+      expect(out.signature).toBe('sig-swap');
+      expect(submit).toHaveBeenCalledWith(wire, messageBase64);
+      expect(spendSubmit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a checkout-swap attempt when the feature is not wired', async () => {
+      const { wire, messageBase64 } = swapWire();
+      const { intents } = makeIntents({
+        id: 'pi_1',
+        status: 'authorized',
+        consumerId: 'u_1',
+        merchantId: 'm_1',
+      });
+      const { spends, submit } = makeSpends();
+      const service = makeService({
+        db: makeDb({
+          attempt: {
+            id: 'att_1',
+            status: 'authorized',
+            messageBase64,
+            txSignature: null,
+            route: 'checkout-swap',
+          },
+        }),
+        solana: makeSolana(),
+        intents,
+        provisioning: makeProvisioning(ENDPOINT).provisioning,
+        spends,
+      });
+      await expect(service.submitSettlement('pi_1', wire)).rejects.toThrow(
+        IntentNotSettleableError,
+      );
+      expect(submit).not.toHaveBeenCalled();
+    });
+
+    it("accepts the shopper's signed bytes as proof without the guard's signature", async () => {
+      const { wire, messageBase64 } = swapWire();
+      const attempt = {
+        id: 'att_1',
+        status: 'settling' as const,
+        messageBase64,
+        txSignature: 'sig-swap',
+        route: 'checkout-swap',
+      };
+      const { checkoutSwap } = swapSettlement();
+      const deps = {
+        solana: makeSolana(),
+        intents: makeIntents({ id: 'pi_1' }).intents,
+        provisioning: makeProvisioning(ENDPOINT).provisioning,
+        spends: makeSpends().spends,
+      };
+      await expect(
+        makeService({
+          ...deps,
+          db: makeDb({ attempt }),
+          checkoutSwap,
+        }).verifySettlementProof('pi_1', wire),
+      ).resolves.toBeUndefined();
+      await expect(
+        makeService({
+          ...deps,
+          db: makeDb({ attempt: { ...attempt, route: 'spending-limit' } }),
+          checkoutSwap,
+        }).verifySettlementProof('pi_1', wire),
+      ).rejects.toThrow(SettlementMessageMismatchError);
     });
   });
 });

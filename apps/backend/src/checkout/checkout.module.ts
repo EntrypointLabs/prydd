@@ -4,6 +4,7 @@ import { CapabilityModule } from '../capability/capability.module';
 import { SessionModule } from '../session/session.module';
 import { SettlementModule } from '../settlement/settlement.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { CheckoutSwapModule } from '../checkout-swap/checkout-swap.module';
 import { CheckoutController } from './checkout.controller';
 
 /**
@@ -21,6 +22,7 @@ import { CheckoutController } from './checkout.controller';
     SessionModule,
     SettlementModule,
     NotificationsModule,
+    CheckoutSwapModule,
   ],
   controllers: [CheckoutController],
 })

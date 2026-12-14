@@ -14,7 +14,16 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "passThroughEnv": [
+        "MAINNET_DRYRUN",
+        "HELIUS_RPC_URL",
+        "SQUADS_FIXTURES",
+        "JUPITER_SWAP_API_URL",
+        "JUPITER_API_KEY",
+        "DRYRUN_REPORT",
+        "DRYRUN_VENUES"
+      ]
     },
     "size": {
       "dependsOn": ["build"]

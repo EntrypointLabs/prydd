@@ -8,12 +8,15 @@ import {
   CheckoutApiError,
   settle,
   settleUntilTerminal,
+  type AuthorizeResult,
   type IntentView,
+  type PayOption,
   type TerminalResult,
 } from '../lib/api';
 import { ConfirmSheet } from './ConfirmSheet';
 import { CancelButton, ExpiredNotice, PayButton } from './PayButton';
 import { PaymentSheet } from './PaymentSheet';
+import { PayWithSheet } from './PayWithSheet';
 import { quoteExpired, useQuoteExpired } from '../lib/useQuoteExpired';
 import { analytics, intentAmountBucket } from '../lib/analytics';
 import { fetchPayoutWallet, payingStoreOrigin } from '../lib/payoutWallet';
@@ -36,10 +39,17 @@ function PaymentFlowInner({
   waitForTerminal = false,
   opener = null,
 }: PaymentFlowProps) {
-  const { runCeremony, signSpend, forgetIdentity } = usePasskeyCeremony();
+  const { runCeremony, signSpend, signCheckoutSwap, forgetIdentity } =
+    usePasskeyCeremony();
   const [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState<{
+    options: PayOption[];
+    sessionToken: string;
+  } | null>(null);
+  const [choiceUnavailable, setChoiceUnavailable] = useState(false);
   const [failed, setFailed] = useState(false);
   const [wrongPasskey, setWrongPasskey] = useState(false);
+  const confirmed = useRef<PayOption | null>(null);
   const inFlight = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const expired = useQuoteExpired(intent.expiresAt);
@@ -54,6 +64,108 @@ function PaymentFlowInner({
   useEffect(() => {
     if (expired) analytics.track('checkout_quote_expired', {});
   }, [expired]);
+
+  /**
+   * Everything after authorize: a choice of asset to show, an outcome to
+   * report, or a payment to check, sign and hand back.
+   */
+  const complete = useCallback(
+    async (result: AuthorizeResult, controller: AbortController) => {
+      if (result.status === 'needs_choice') {
+        setChoice({
+          options: result.options,
+          sessionToken: result.sessionToken,
+        });
+        return;
+      }
+      if (result.status !== 'needs_signature') {
+        onTerminal(result);
+        return;
+      }
+      let signedTxBase64: string;
+      if (result.route === 'checkout-swap') {
+        if (!result.payWith) {
+          throw new Error('a payment from another asset names no asset');
+        }
+        const shown = confirmed.current;
+        if (
+          shown?.amountRaw &&
+          (shown.mint !== result.payWith.mint ||
+            BigInt(result.payWith.amountRaw) > BigInt(shown.amountRaw))
+        ) {
+          throw new Error('the payment sells more than the shopper confirmed');
+        }
+        signedTxBase64 = await signCheckoutSwap(
+          result.unsignedTxBase64,
+          result.signerAddress,
+          result.executionCluster,
+          intent.usdcSettlementRaw,
+          result.payWith,
+        );
+      } else {
+        const payoutWallet = await fetchPayoutWallet(
+          payingStoreOrigin(intent.merchantOrigin, opener),
+          result.executionCluster,
+          { signal: controller.signal },
+        );
+        signedTxBase64 = await signSpend(
+          result.unsignedTxBase64,
+          result.signerAddress,
+          result.executionCluster,
+          intent.usdcSettlementRaw,
+          payoutWallet,
+        );
+      }
+      const input = { reference: intent.reference, signedTxBase64 };
+      onTerminal(
+        waitForTerminal
+          ? await settleUntilTerminal(input, { signal: controller.signal })
+          : await settle(input, controller.signal),
+      );
+    },
+    [intent, opener, signSpend, signCheckoutSwap, onTerminal, waitForTerminal],
+  );
+
+  const track = useCallback(
+    (authorized: Promise<AuthorizeResult>, controller: AbortController) => {
+      authorized
+        .then((result) => complete(result, controller))
+        .catch(async (err: unknown) => {
+          if (controller.signal.aborted) return;
+          if (
+            err instanceof CheckoutApiError &&
+            err.code === 'UNKNOWN_CONSUMER'
+          ) {
+            // Nothing was charged and the intent is still payable: let the
+            // shopper pick another passkey here instead of ending the checkout.
+            analytics.track('checkout_failed', {
+              reason: 'unknown_consumer',
+              stage: 'sign_in',
+            });
+            await forgetIdentity().catch(() => undefined);
+            setWrongPasskey(true);
+            return;
+          }
+          if (
+            err instanceof CheckoutApiError &&
+            (err.code === 'PAY_WITH_UNAVAILABLE' ||
+              err.code === 'CHECKOUT_SWAP_UNAVAILABLE')
+          ) {
+            // Nothing was authorized: the shopper can pick something else.
+            setChoiceUnavailable(true);
+            return;
+          }
+          setFailed(true);
+          onError(err);
+        })
+        .finally(() => {
+          if (abort.current === controller) abort.current = null;
+          inFlight.current = false;
+          setBusy(false);
+        });
+    },
+    [complete, forgetIdentity, onError],
+  );
 
   /**
    * The whole Payment, in the order the security model requires: prove who the
@@ -72,6 +184,8 @@ function PaymentFlowInner({
     setBusy(true);
     setFailed(false);
     setWrongPasskey(false);
+    setChoiceUnavailable(false);
+    confirmed.current = null;
     analytics.track('checkout_confirmed', {
       amount_bucket: intentAmountBucket(intent),
     });
@@ -85,68 +199,36 @@ function PaymentFlowInner({
       return result.providerToken;
     });
 
-    credential
-      .then((providerToken) =>
+    track(
+      credential.then((providerToken) =>
         authorize({ reference: intent.reference, providerToken }),
-      )
-      .then(async (result) => {
-        if (result.status !== 'needs_signature') {
-          onTerminal(result);
-          return;
-        }
-        const payoutWallet = await fetchPayoutWallet(
-          payingStoreOrigin(intent.merchantOrigin, opener),
-          result.executionCluster,
-          { signal: controller.signal },
-        );
-        const signedTxBase64 = await signSpend(
-          result.unsignedTxBase64,
-          result.signerAddress,
-          result.executionCluster,
-          intent.usdcSettlementRaw,
-          payoutWallet,
-        );
-        const input = { reference: intent.reference, signedTxBase64 };
-        onTerminal(
-          waitForTerminal
-            ? await settleUntilTerminal(input, { signal: controller.signal })
-            : await settle(input, controller.signal),
-        );
-      })
-      .catch(async (err: unknown) => {
-        if (controller.signal.aborted) return;
-        if (
-          err instanceof CheckoutApiError &&
-          err.code === 'UNKNOWN_CONSUMER'
-        ) {
-          // Nothing was charged and the intent is still payable: let the
-          // shopper pick another passkey here instead of ending the checkout.
-          analytics.track('checkout_failed', {
-            reason: 'unknown_consumer',
-            stage: 'sign_in',
-          });
-          await forgetIdentity().catch(() => undefined);
-          setWrongPasskey(true);
-          return;
-        }
-        setFailed(true);
-        onError(err);
-      })
-      .finally(() => {
-        if (abort.current === controller) abort.current = null;
-        inFlight.current = false;
-        setBusy(false);
-      });
-  }, [
-    intent,
-    runCeremony,
-    signSpend,
-    forgetIdentity,
-    onTerminal,
-    onError,
-    waitForTerminal,
-    opener,
-  ]);
+      ),
+      controller,
+    );
+  }, [intent, runCeremony, track]);
+
+  const payWith = useCallback(
+    (mint: string) => {
+      if (!choice || inFlight.current || quoteExpired(intent.expiresAt)) return;
+      const option = choice.options.find((o) => o.mint === mint) ?? null;
+      confirmed.current = option;
+      inFlight.current = true;
+      const controller = new AbortController();
+      abort.current = controller;
+      setBusy(true);
+      setChoiceUnavailable(false);
+      track(
+        authorize({
+          reference: intent.reference,
+          payWith: mint,
+          payWithMaxRaw: option?.amountRaw ?? undefined,
+          sessionToken: choice.sessionToken,
+        }),
+        controller,
+      );
+    },
+    [choice, intent, track],
+  );
 
   const wrongPasskeyNotice = wrongPasskey ? (
     <p role="alert" className="notice">
@@ -155,6 +237,33 @@ function PaymentFlowInner({
     </p>
   ) : null;
 
+  // With one payable asset no list was shown, so the refusal lands here.
+  const unavailableNotice =
+    choiceUnavailable && !choice ? (
+      <p role="alert" className="notice">
+        Your balance can&rsquo;t pay for this right now. Try again in a moment.
+      </p>
+    ) : null;
+
+  if (choice) {
+    return (
+      <PayWithSheet
+        intent={intent}
+        options={choice.options}
+        onConfirm={payWith}
+        onCancel={onCancel}
+        busy={busy}
+        notice={
+          choiceUnavailable ? (
+            <p role="alert" className="notice">
+              That can&rsquo;t pay for this right now. Choose another.
+            </p>
+          ) : null
+        }
+      />
+    );
+  }
+
   if (intent.sessionRecognized) {
     return (
       <ConfirmSheet
@@ -162,7 +271,7 @@ function PaymentFlowInner({
         onConfirm={run}
         onCancel={onCancel}
         busy={busy}
-        notice={wrongPasskeyNotice}
+        notice={wrongPasskeyNotice ?? unavailableNotice}
       />
     );
   }
@@ -170,7 +279,7 @@ function PaymentFlowInner({
   return (
     <PaymentSheet intent={intent}>
       {expired && !busy && <ExpiredNotice />}
-      {!busy && wrongPasskeyNotice}
+      {!busy && (wrongPasskeyNotice ?? unavailableNotice)}
       {failed ? (
         <>
           <p role="alert" className="notice">

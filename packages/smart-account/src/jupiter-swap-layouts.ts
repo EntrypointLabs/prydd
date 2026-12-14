@@ -290,4 +290,14 @@ export const JUPITER_SWAP_LAYOUTS: readonly Layout[] = [
   [1], // TesseraVV3
   [1], // QuantumV3
   [["v", 2]], // MeteoraDlmmPro
+  [], // HyloRouterV2
+  [], // BinaryFiV3
+  [1], // HadronV2
+  [], // ObsidianV2
+  [1], // RiptideV2
+  [], // BinaryFiV4
+  [], // LendReferralDepositUnderlying
+  [], // LendReferralRedeemToUnderlying
+  [], // LendReferralDepositFToken
+  [], // LendReferralRedeemToFToken
 ];

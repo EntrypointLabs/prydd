@@ -1,23 +1,17 @@
 import type { ReactNode } from 'react';
-import { LockGlyph, PassageMark } from './glyphs';
+import type { IntentView } from '../lib/api';
+import { MerchantLine } from './PaymentSheet';
+import { PassageMark } from './glyphs';
 
-function SheetHead() {
+function SheetHead({ intent }: { intent?: IntentView }) {
   return (
     <header className="sheet-head">
-      <span className="brand">
+      <span className="brand" role="img" aria-label="Prydd">
         <PassageMark className="brand-mark" />
-        Prydd
+        <span aria-hidden="true">PRYDD</span>
       </span>
+      {intent && <MerchantLine intent={intent} />}
     </header>
-  );
-}
-
-export function SheetFoot() {
-  return (
-    <footer className="sheet-foot">
-      <LockGlyph className="h-3 w-3" />
-      Your passkey never leaves your device
-    </footer>
   );
 }
 
@@ -34,18 +28,19 @@ export function StatusSheet({ children }: { children: ReactNode }) {
 }
 
 export function PayShell({
+  intent,
   labelledBy,
   children,
 }: {
+  intent: IntentView;
   labelledBy: string;
   children: ReactNode;
 }) {
   return (
     <main className="payment-stage">
       <section className="payment-sheet" aria-labelledby={labelledBy}>
-        <SheetHead />
+        <SheetHead intent={intent} />
         {children}
-        <SheetFoot />
       </section>
     </main>
   );

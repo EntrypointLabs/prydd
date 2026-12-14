@@ -16,6 +16,11 @@ import {
   IntentNotFoundError,
 } from '../payment/payment.errors';
 import { CapacityExceededError } from '../capability/capability.errors';
+import type { PayWithService } from '../checkout-swap/pay-with.service';
+import type { CheckoutSwapService } from '../checkout-swap/checkout-swap.service';
+import { PayWithUnavailableError } from '../checkout-swap/checkout-swap.errors';
+import { InsufficientBalanceError } from '../capability/capability.errors';
+import { FiatSettlementDisabledError } from '../settlement/settlement.errors';
 import { CheckoutController } from './checkout.controller';
 import { verifyReturnUrl } from './return-url';
 
@@ -174,11 +179,19 @@ interface Fakes {
   };
   notifications: { notifyPaymentNeedsApproval: jest.Mock };
   settlement: {
+    assertSettleable?: jest.Mock;
     buildSettlement: jest.Mock;
     pinSettlement: jest.Mock;
     verifySettlementProof: jest.Mock;
     submitSettlement: jest.Mock;
   };
+  payWith?: {
+    enabled: boolean;
+    usdcMint: string;
+    options: jest.Mock;
+    decide: jest.Mock;
+  };
+  checkoutSwap?: { build: jest.Mock };
 }
 
 /** What buildSettlement hands back for a Payment inside the one-signature band. */
@@ -228,6 +241,7 @@ function makeController(
     notifyPaymentNeedsApproval: jest.fn().mockResolvedValue(undefined),
   };
   const settlement = fakes.settlement ?? {
+    assertSettleable: jest.fn().mockResolvedValue(undefined),
     buildSettlement: jest.fn().mockResolvedValue(builtSettlement()),
     pinSettlement: jest.fn().mockResolvedValue({ attemptId: 'att_1' }),
     verifySettlementProof: jest.fn().mockResolvedValue(undefined),
@@ -248,6 +262,8 @@ function makeController(
     settlement as unknown as SettlementService,
     notifications as unknown as NotificationsService,
     confirmation as unknown as SettlementConfirmationService,
+    fakes.payWith as unknown as PayWithService | undefined,
+    fakes.checkoutSwap as unknown as CheckoutSwapService | undefined,
   );
   controller.authorizeWaitMs = 60;
   controller.authorizePollMs = 10;
@@ -1263,5 +1279,312 @@ describe('Checkout execution network review regressions', () => {
     await expect(
       controller.settle({ reference: 'pi_1', signedTxBase64: 'garbage' }),
     ).rejects.toThrow('invalid proof');
+  });
+});
+
+describe('Pay with any token', () => {
+  const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+  const dollars = {
+    mint: USDC,
+    label: 'Dollars',
+    iconUrl: null,
+    verdict: 'payable',
+    reason: null,
+    amountDisplay: '$1.00',
+    holdingDisplay: '$50.00',
+    holdingUsd: 50,
+    decimals: 6,
+    holdingRaw: 50_000_000n,
+    amountNeededRaw: 1_000_000n,
+    symbol: 'USDC',
+  };
+  const bonk = {
+    ...dollars,
+    mint: BONK,
+    label: 'Bonk',
+    amountDisplay: '51.5K BONK',
+    decimals: 5,
+    symbol: 'BONK',
+  };
+
+  function payWithFake(decide: jest.Mock) {
+    return {
+      enabled: true,
+      usdcMint: USDC,
+      options: jest.fn().mockResolvedValue([dollars, bonk]),
+      decide,
+    };
+  }
+
+  function swapFake() {
+    return {
+      build: jest.fn().mockResolvedValue({
+        unsignedTxBase64: 'UNSIGNED_SWAP',
+        messageBase64: 'SWAP_MESSAGE',
+        blockhash: 'Hash',
+        signerAddress: 'Signer1111',
+        payWith: {
+          mint: BONK,
+          label: 'Bonk',
+          amountRaw: '5150000000',
+          decimals: 5,
+        },
+      }),
+    };
+  }
+
+  function liveIntent() {
+    return intentRow({ status: 'created' });
+  }
+
+  it('asks the shopper to choose, on a Session the follow-up can carry', async () => {
+    const payWith = payWithFake(
+      jest.fn().mockReturnValue({ kind: 'choice', options: [dollars, bonk] }),
+    );
+    const checkoutSwap = swapFake();
+    const sessions = {
+      ...liveSessions(),
+      issue: jest.fn().mockResolvedValue({ token: 'fresh-token' }),
+    };
+    const { controller, intents, auth, capacity, settlement } = makeController(
+      merchantRow(),
+      {
+        sessions,
+        payWith,
+        checkoutSwap,
+        identity: {
+          resolveByProviderToken: jest
+            .fn()
+            .mockResolvedValue({ consumerId: 'c1' }),
+        },
+      },
+    );
+    intents.findById.mockResolvedValue(liveIntent());
+    const { res, cookie } = makeRes();
+
+    const response = await controller.authorize(makeReq(), res, {
+      reference: 'pi_1',
+      providerToken: 'privy-token',
+    });
+
+    expect(response).toEqual({
+      status: 'needs_choice',
+      sessionToken: 'fresh-token',
+      options: [
+        {
+          mint: USDC,
+          label: 'Dollars',
+          iconUrl: null,
+          verdict: 'payable',
+          reason: null,
+          amountDisplay: '$1.00',
+          amountRaw: '1000000',
+          holdingDisplay: '$50.00',
+        },
+        expect.objectContaining({ mint: BONK, label: 'Bonk' }),
+      ],
+    });
+    expect(capacity.checkCapacity).toHaveBeenCalledWith('c1', '1000000', {
+      requireBalance: false,
+    });
+    expect(cookie).toHaveBeenCalledWith(
+      COOKIE,
+      'fresh-token',
+      expect.objectContaining({ httpOnly: true }),
+    );
+    expect(auth.authorize).not.toHaveBeenCalled();
+    expect(settlement.buildSettlement).not.toHaveBeenCalled();
+    expect(checkoutSwap.build).not.toHaveBeenCalled();
+  });
+
+  it('builds a checkout-swap for a picked token and authorizes without a USDC balance', async () => {
+    const decide = jest.fn().mockReturnValue({ kind: 'pay', option: bonk });
+    const checkoutSwap = swapFake();
+    const { controller, intents, auth, settlement } = makeController(
+      merchantRow(),
+      {
+        sessions: liveSessions(),
+        payWith: payWithFake(decide),
+        checkoutSwap,
+      },
+    );
+    intents.findById.mockResolvedValue(liveIntent());
+    auth.authorize.mockResolvedValue({ rotatedSessionToken: 'rotated' });
+
+    const response = await controller.authorize(
+      makeReq('session-token'),
+      makeRes().res,
+      { reference: 'pi_1', payWith: BONK },
+    );
+
+    expect(decide).toHaveBeenCalledWith(expect.any(Array), BONK);
+    expect(response).toEqual({
+      status: 'needs_signature',
+      unsignedTxBase64: 'UNSIGNED_SWAP',
+      signerAddress: 'Signer1111',
+      executionCluster: 'devnet',
+      route: 'checkout-swap',
+      payWith: {
+        mint: BONK,
+        label: 'Bonk',
+        amountRaw: '5150000000',
+        decimals: 5,
+      },
+    });
+    expect(auth.authorize).toHaveBeenCalledWith({
+      intentId: 'pi_1',
+      sessionToken: 'session-token',
+      requireUsdcBalance: false,
+    });
+    expect(settlement.pinSettlement).toHaveBeenCalledWith(
+      'pi_1',
+      expect.objectContaining({ messageBase64: 'SWAP_MESSAGE' }),
+      { swap: { payWithMint: BONK, payWithAmountRaw: '5150000000' } },
+    );
+    expect(settlement.buildSettlement).not.toHaveBeenCalled();
+  });
+
+  it('caps the swap at the amount the shopper was shown', async () => {
+    const decide = jest.fn().mockReturnValue({ kind: 'pay', option: bonk });
+    const checkoutSwap = swapFake();
+    const { controller, intents, auth } = makeController(merchantRow(), {
+      sessions: liveSessions(),
+      payWith: payWithFake(decide),
+      checkoutSwap,
+    });
+    intents.findById.mockResolvedValue(liveIntent());
+    auth.authorize.mockResolvedValue({ rotatedSessionToken: 'rotated' });
+
+    await controller.authorize(makeReq('session-token'), makeRes().res, {
+      reference: 'pi_1',
+      payWith: BONK,
+      payWithMaxRaw: '5200000000',
+    });
+
+    expect(checkoutSwap.build).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reference: 'pi_1',
+        maxAmountInRaw: 5_200_000_000n,
+      }),
+    );
+  });
+
+  it('refuses a merchant that cannot receive before building or authorizing a swap', async () => {
+    const decide = jest.fn().mockReturnValue({ kind: 'pay', option: bonk });
+    const checkoutSwap = swapFake();
+    const { controller, intents, auth, settlement } = makeController(
+      merchantRow(),
+      {
+        sessions: liveSessions(),
+        payWith: payWithFake(decide),
+        checkoutSwap,
+      },
+    );
+    intents.findById.mockResolvedValue(liveIntent());
+    settlement.assertSettleable!.mockRejectedValue(
+      new FiatSettlementDisabledError(),
+    );
+
+    await expect(
+      controller.authorize(makeReq('session-token'), makeRes().res, {
+        reference: 'pi_1',
+        payWith: BONK,
+      }),
+    ).rejects.toBeDefined();
+    expect(settlement.assertSettleable).toHaveBeenCalledWith('pi_1');
+    expect(checkoutSwap.build).not.toHaveBeenCalled();
+    expect(auth.authorize).not.toHaveBeenCalled();
+  });
+
+  it('pays from Dollars on the spending-limit route when that is the one asset', async () => {
+    const checkoutSwap = swapFake();
+    const { controller, intents, auth, settlement } = makeController(
+      merchantRow(),
+      {
+        sessions: liveSessions(),
+        payWith: payWithFake(
+          jest.fn().mockReturnValue({ kind: 'pay', option: dollars }),
+        ),
+        checkoutSwap,
+      },
+    );
+    intents.findById.mockResolvedValue(liveIntent());
+    auth.authorize.mockResolvedValue({});
+
+    const response = await controller.authorize(
+      makeReq('session-token'),
+      makeRes().res,
+      { reference: 'pi_1' },
+    );
+
+    expect(response).toEqual({
+      status: 'needs_signature',
+      unsignedTxBase64: 'UNSIGNED_SPEND',
+      signerAddress: 'Signer1111',
+      executionCluster: 'devnet',
+      route: 'spending-limit',
+    });
+    expect(auth.authorize).toHaveBeenCalledWith({
+      intentId: 'pi_1',
+      sessionToken: 'session-token',
+    });
+    expect(settlement.pinSettlement).toHaveBeenCalledWith(
+      'pi_1',
+      expect.objectContaining({ messageBase64: 'PINNED' }),
+    );
+    expect(checkoutSwap.build).not.toHaveBeenCalled();
+  });
+
+  it('maps an unpayable pick and an empty wallet to 409s with their codes', async () => {
+    for (const [error, code] of [
+      [new PayWithUnavailableError('no'), 'PAY_WITH_UNAVAILABLE'],
+      [new InsufficientBalanceError('none'), 'INSUFFICIENT_BALANCE'],
+    ] as const) {
+      const { controller, intents, auth } = makeController(merchantRow(), {
+        sessions: liveSessions(),
+        payWith: payWithFake(
+          jest.fn().mockImplementation(() => {
+            throw error;
+          }),
+        ),
+        checkoutSwap: swapFake(),
+      });
+      intents.findById.mockResolvedValue(liveIntent());
+      await expectRejectHttp(
+        controller.authorize(makeReq('session-token'), makeRes().res, {
+          reference: 'pi_1',
+          payWith: BONK,
+        }),
+        409,
+        code,
+      );
+      expect(auth.authorize).not.toHaveBeenCalled();
+    }
+  });
+
+  it('ignores payWith and lists nothing while the feature is off', async () => {
+    const payWith = { ...payWithFake(jest.fn()), enabled: false };
+    const { controller, intents, auth, capacity } = makeController(
+      merchantRow(),
+      { sessions: liveSessions(), payWith, checkoutSwap: swapFake() },
+    );
+    intents.findById.mockResolvedValue(liveIntent());
+    auth.authorize.mockResolvedValue({});
+
+    const response = await controller.authorize(
+      makeReq('session-token'),
+      makeRes().res,
+      { reference: 'pi_1', payWith: BONK },
+    );
+
+    expect(response).toEqual({
+      status: 'needs_signature',
+      unsignedTxBase64: 'UNSIGNED_SPEND',
+      signerAddress: 'Signer1111',
+      executionCluster: 'devnet',
+    });
+    expect(capacity.checkCapacity).toHaveBeenCalledWith('c1', '1000000');
+    expect(payWith.options).not.toHaveBeenCalled();
   });
 });

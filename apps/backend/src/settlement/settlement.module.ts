@@ -20,6 +20,8 @@ import { RelayerClient } from './relayer.client';
 import { SettlementService } from './settlement.service';
 import { SettlementConfirmationService } from './settlement-confirmation.service';
 import { CapabilityModule } from '../capability/capability.module';
+import { CheckoutGuardModule } from './checkout-guard.module';
+import { CheckoutSwapSettlement } from './checkout-swap-settlement';
 
 /**
  * Read from the raw environment because module metadata is evaluated at
@@ -52,6 +54,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     SettlementAuthorityModule,
     SpendModule,
     CapabilityModule,
+    CheckoutGuardModule,
     SendLimitsModule,
   ],
   controllers: [
@@ -82,6 +85,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     SettlementService,
     SettlementConfirmationService,
     OfframpReconcilerService,
+    CheckoutSwapSettlement,
   ],
   exports: [
     SettlementProvisioningService,

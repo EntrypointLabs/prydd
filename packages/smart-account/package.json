@@ -42,7 +42,7 @@
     "@prydd/eslint-config": "*",
     "@prydd/typescript-config": "*",
     "eslint": "^9.39.1",
-    "litesvm": "^0.8.0",
+    "litesvm": "^1.6.3",
     "tsdown": "^0.22.5",
     "typescript": "5.9.2",
     "vitest": "^4.1.10"

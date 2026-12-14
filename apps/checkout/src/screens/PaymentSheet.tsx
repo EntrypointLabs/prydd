@@ -18,14 +18,41 @@ export function MerchantLine({ intent }: { intent: IntentView }) {
   const host = hostOf(intent.merchantOrigin);
   return (
     <div className="merchant">
-      <span className="merchant-mark" aria-hidden="true">
-        {intent.merchantDisplayName.slice(0, 1).toUpperCase()}
-      </span>
       <span className="merchant-text">
         <span className="merchant-name">{intent.merchantDisplayName}</span>
         {host && <span className="merchant-host">{host}</span>}
       </span>
+      <span className="merchant-mark" aria-hidden="true">
+        {intent.merchantDisplayName.slice(0, 1).toUpperCase()}
+      </span>
     </div>
+  );
+}
+
+export function OrderTotal({
+  intent,
+  titleId,
+}: {
+  intent: IntentView;
+  titleId: string;
+}) {
+  return (
+    <div className="total">
+      <h1 id={titleId} className="sr-only">
+        Pay {intent.merchantDisplayName}
+      </h1>
+      <p className="total-value">
+        {formatMoney(intent.displayCurrency, intent.displayAmountMinor)}
+      </p>
+    </div>
+  );
+}
+
+export function CashChip() {
+  return (
+    <span className="cash-chip" aria-hidden="true">
+      <PassageMark className="h-2.5 w-2.5" />
+    </span>
   );
 }
 
@@ -38,24 +65,13 @@ export function PaymentSheet({
   children: ReactNode;
 }) {
   return (
-    <PayShell labelledBy="payment-title">
-      <MerchantLine intent={intent} />
-      <div className="total">
-        <h1 id="payment-title" className="total-label">
-          <span aria-hidden="true">Total</span>
-          <span className="sr-only">Pay {intent.merchantDisplayName}</span>
-        </h1>
-        <p className="total-value">
-          {formatMoney(intent.displayCurrency, intent.displayAmountMinor)}
-        </p>
-      </div>
+    <PayShell intent={intent} labelledBy="payment-title">
+      <OrderTotal intent={intent} titleId="payment-title" />
       <dl className="payment-more-info">
         <div className="row">
           <dt>Pay with</dt>
           <dd>
-            <span className="cash-chip" aria-hidden="true">
-              <PassageMark className="h-2.5 w-2.5" />
-            </span>
+            <CashChip />
             Prydd Cash
           </dd>
         </div>

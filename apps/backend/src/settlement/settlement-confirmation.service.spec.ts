@@ -17,6 +17,7 @@ import type {
   SettlementProvider,
 } from './settlement-provider.interface';
 import { SettlementConfirmationService } from './settlement-confirmation.service';
+import type { CheckoutSwapSettlement } from './checkout-swap-settlement';
 
 const PAYMENT_ROW = {
   id: 'pay_1',
@@ -49,6 +50,7 @@ function makeDb(cfg: {
   inserts?: unknown[];
   /** The payments row already existed, so the insert wrote nothing. */
   insertConflict?: boolean;
+  attemptRoute?: string;
 }): DbService {
   const claims = [...(cfg.claim ?? [])];
   const thenableWhere = (returningResult: unknown[]) => {
@@ -81,7 +83,11 @@ function makeDb(cfg: {
         where: () => ({
           limit: () =>
             Promise.resolve(
-              tbl === payments && cfg.payment ? [cfg.payment] : [],
+              tbl === payments && cfg.payment
+                ? [cfg.payment]
+                : tbl === paymentAttempts && cfg.attemptRoute
+                  ? [{ route: cfg.attemptRoute, payWithMint: 'BONK' }]
+                  : [],
             ),
         }),
       }),
@@ -193,6 +199,7 @@ function makeService(deps: {
   publisher: EventPublisher;
   budgetMs?: number;
   notifications?: NotificationsService;
+  checkoutSwap?: CheckoutSwapSettlement;
 }): SettlementConfirmationService {
   const service = new SettlementConfirmationService(
     deps.db,
@@ -206,6 +213,7 @@ function makeService(deps: {
       ({
         notifyPaymentMade: jest.fn().mockResolvedValue(undefined),
       } as unknown as NotificationsService),
+    deps.checkoutSwap,
   );
   service.onModuleInit();
   return service;
@@ -281,6 +289,45 @@ describe('SettlementConfirmationService', () => {
         code: 'CHAIN_ERROR',
         err: { InstructionError: [0, 'Custom'] },
       });
+    });
+
+    it('waits out an error seen before it is confirmed, and succeeds if the payment lands', async () => {
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents } = makeIntents();
+      const { publisher } = makePublisher();
+      const seen = { signature: 'sig-1', slot: 1n };
+      const service = makeService({
+        db: makeDb({}),
+        solana: {
+          getSignatureStatuses: jest
+            .fn()
+            .mockResolvedValueOnce([
+              {
+                ...seen,
+                confirmationStatus: 'processed',
+                err: { InstructionError: [0, 'Custom'] },
+              },
+            ])
+            .mockResolvedValue([
+              { ...seen, confirmationStatus: 'confirmed', err: null },
+            ]),
+        } as unknown as SolanaRpc,
+        intents,
+        provider,
+        publisher,
+        budgetMs: 5000,
+      });
+      const succeeded = jest
+        .spyOn(service, 'finalizeSucceeded')
+        .mockResolvedValue(undefined);
+      const failed = jest
+        .spyOn(service, 'finalizeFailed')
+        .mockResolvedValue(undefined);
+
+      await service.awaitConfirmation('pi_1', 'sig-1');
+
+      expect(failed).not.toHaveBeenCalled();
+      expect(succeeded).toHaveBeenCalledWith('pi_1', 'sig-1');
     });
 
     it('does not force-fail on budget exhaustion (statuses stay null)', async () => {
@@ -544,6 +591,40 @@ describe('SettlementConfirmationService', () => {
         code: 'BLOCKHASH_EXPIRED',
       });
     });
+
+    it.each([null, { InsufficientFundsForFee: {} }])(
+      'settling leg leaves a payment seen but not confirmed alone, even past expiry (err %j)',
+      async (err) => {
+        const { provider } = makeProvider({ status: 'complete' });
+        const { intents } = makeIntents();
+        const { publisher } = makePublisher();
+        const service = makeService({
+          db: makeExecDb({
+            settling: [
+              { txSignature: 'sig-x', intentId: 'pi_1', expired: true },
+            ],
+          }),
+          solana: makeSolana([
+            {
+              signature: 'sig-x',
+              slot: 5n,
+              confirmationStatus: 'processed',
+              err,
+            },
+          ]),
+          intents,
+          provider,
+          publisher,
+        });
+        const failed = jest
+          .spyOn(service, 'finalizeFailed')
+          .mockResolvedValue(undefined);
+
+        await service.reconcileSettling();
+
+        expect(failed).not.toHaveBeenCalled();
+      },
+    );
 
     it('settling leg fails a confirmed attempt whose transaction errored instead of succeeding it', async () => {
       const { provider } = makeProvider({ status: 'complete' });
@@ -923,5 +1004,88 @@ describe('SettlementConfirmationService.settleTestMode', () => {
     expect(paymentInserts).toEqual([]);
     expect(transition).not.toHaveBeenCalled();
     expect(events).toEqual([]);
+  });
+
+  describe('a Payment made from a held token', () => {
+    it('forwards from the pool before it reports the Payment succeeded', async () => {
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents, transition } = makeIntents();
+      const { publisher, events } = makePublisher();
+      const forward = jest.fn().mockResolvedValue('sig-forward');
+      const service = makeService({
+        db: makeDb({
+          claim: [[{ intentId: 'pi_1' }]],
+          payment: PAYMENT_ROW,
+          attemptRoute: 'checkout-swap',
+        }),
+        intents,
+        provider,
+        publisher,
+        checkoutSwap: { forward } as unknown as CheckoutSwapSettlement,
+      });
+
+      await service.finalizeSucceeded('pi_1', 'sig-1');
+
+      expect(forward).toHaveBeenCalledWith('pi_1', '1000000', 'ENDPOINT');
+      expect(transition).toHaveBeenCalledWith(
+        'pi_1',
+        'settling',
+        'succeeded',
+        {},
+      );
+      expect(
+        events.find((e) => e.topic === 'payment.succeeded')?.payload,
+      ).toMatchObject({
+        signature: 'sig-1',
+        providerTxRef: 'sig-forward',
+      });
+    });
+
+    it('writes nothing and leaves the Payment settling while the forward is pending', async () => {
+      const { provider, handleIncomingSettlement } = makeProvider({
+        status: 'complete',
+      });
+      const { intents, transition } = makeIntents();
+      const { publisher, publish } = makePublisher();
+      const inserts: unknown[] = [];
+      const service = makeService({
+        db: makeDb({
+          claim: [[{ intentId: 'pi_1' }]],
+          payment: PAYMENT_ROW,
+          attemptRoute: 'checkout-swap',
+          inserts,
+        }),
+        intents,
+        provider,
+        publisher,
+        checkoutSwap: {
+          forward: jest.fn().mockRejectedValue(new Error('not confirmed yet')),
+        } as unknown as CheckoutSwapSettlement,
+      });
+
+      await expect(service.finalizeSucceeded('pi_1', 'sig-1')).rejects.toThrow(
+        'not confirmed yet',
+      );
+      expect(handleIncomingSettlement).not.toHaveBeenCalled();
+      expect(inserts).toHaveLength(0);
+      expect(transition).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+    });
+
+    it('does not forward a Payment made from Dollars', async () => {
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents } = makeIntents();
+      const { publisher } = makePublisher();
+      const forward = jest.fn();
+      const service = makeService({
+        db: makeDb({ claim: [[{ intentId: 'pi_1' }]], payment: PAYMENT_ROW }),
+        intents,
+        provider,
+        publisher,
+        checkoutSwap: { forward } as unknown as CheckoutSwapSettlement,
+      });
+      await service.finalizeSucceeded('pi_1', 'sig-1');
+      expect(forward).not.toHaveBeenCalled();
+    });
   });
 });

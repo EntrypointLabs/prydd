@@ -1,6 +1,12 @@
 import { SendLimitsService } from '../transfer/send-limits';
 import { createHash } from 'node:crypto';
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { createPublicKey, verify } from 'node:crypto';
 import { VersionedTransaction } from '@solana/web3.js';
 import { ConfigService } from '@nestjs/config';
@@ -13,12 +19,14 @@ import {
 import { DbService } from '../db/db.service';
 import { paymentAttempts } from '../db/schema';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
+import { signatureVerdict } from '../solana/signature-verdict';
 import { PaymentIntentService } from '../payment/payment-intent.service';
 import { IntentExpiredError } from '../payment/payment.errors';
 import { PresenceProofRequiredError } from '../transfer/transfer.errors';
 import { SpendService } from '../account/spend.service';
 import { SettlementProvisioningService } from './settlement-provisioning.service';
 import { SettlementConfirmationService } from './settlement-confirmation.service';
+import { CheckoutSwapSettlement } from './checkout-swap-settlement';
 import {
   AttemptAlreadyLiveError,
   FiatSettlementDisabledError,
@@ -83,6 +91,7 @@ export class SettlementService implements OnModuleInit {
     private readonly spends: SpendService,
     private readonly confirmation: SettlementConfirmationService,
     private readonly limits: SendLimitsService,
+    @Optional() private readonly checkoutSwap?: CheckoutSwapSettlement,
   ) {}
 
   onModuleInit(): void {
@@ -106,25 +115,7 @@ export class SettlementService implements OnModuleInit {
     intentId: string,
     consumerId: string,
   ): Promise<BuiltSettlement> {
-    const intent = await this.intents.findById(intentId);
-    this.assertExecutionCluster(intent.executionCluster);
-    if (intent.status !== 'created' && intent.status !== 'authorized') {
-      throw new IntentNotSettleableError(
-        `intent ${intentId} is ${intent.status}, not settleable`,
-      );
-    }
-    if (intent.expiresAt.getTime() <= Date.now()) {
-      throw new IntentExpiredError(
-        `intent ${intentId} expired; request a new quote`,
-      );
-    }
-
-    const endpoint = await this.provisioning.getSettlementAddressForSettlement(
-      intent.merchantId,
-    );
-    if (endpoint.provider !== 'direct_usdc') {
-      throw new FiatSettlementDisabledError();
-    }
+    const { intent, endpoint } = await this.assertSettleable(intentId);
 
     const spend = await this.spends.prepare({
       userId: consumerId,
@@ -151,14 +142,43 @@ export class SettlementService implements OnModuleInit {
   }
 
   /**
+   * Whether this intent can still be paid and its merchant can receive it,
+   * checked before anything is authorized or any capacity is spent.
+   */
+  async assertSettleable(intentId: string) {
+    const intent = await this.intents.findById(intentId);
+    this.assertExecutionCluster(intent.executionCluster);
+    if (intent.status !== 'created' && intent.status !== 'authorized') {
+      throw new IntentNotSettleableError(
+        `intent ${intentId} is ${intent.status}, not settleable`,
+      );
+    }
+    if (intent.expiresAt.getTime() <= Date.now()) {
+      throw new IntentExpiredError(
+        `intent ${intentId} expired; request a new quote`,
+      );
+    }
+    const endpoint = await this.provisioning.getSettlementAddressForSettlement(
+      intent.merchantId,
+    );
+    if (endpoint.provider !== 'direct_usdc') {
+      throw new FiatSettlementDisabledError();
+    }
+    return { intent, endpoint };
+  }
+
+  /**
    * Pins the built message on the live authorized attempt, which is what makes
    * it safe for the authority to complete later: submit refuses any bytes that
    * do not match, so the authority only ever signs what this service built.
    */
   async pinSettlement(
     intentId: string,
-    built: BuiltSettlement,
-    options: { requiresPresence?: boolean } = {},
+    built: Pick<BuiltSettlement, 'messageBase64' | 'blockhash'>,
+    options: {
+      requiresPresence?: boolean;
+      swap?: { payWithMint: string; payWithAmountRaw: string };
+    } = {},
   ): Promise<{ attemptId: string }> {
     const attempt = await this.loadLiveAttempt(intentId, ['authorized']);
     if (!attempt) {
@@ -173,6 +193,7 @@ export class SettlementService implements OnModuleInit {
         messageBase64: built.messageBase64,
         blockhash: built.blockhash,
         requiresPresence: options.requiresPresence ?? false,
+        ...(options.swap ? { route: 'checkout-swap', ...options.swap } : {}),
         updatedAt: new Date(),
       })
       .where(
@@ -211,6 +232,12 @@ export class SettlementService implements OnModuleInit {
       );
       const message = tx.message.serialize();
       const count = tx.message.header.numRequiredSignatures;
+      // A checkout-swap message also names Prydd's guard, whose signature is
+      // added only at broadcast and so is absent from what the Consumer holds.
+      const guard =
+        attempt?.route === 'checkout-swap'
+          ? (this.checkoutSwap?.guardAddress ?? null)
+          : null;
       if (
         !attempt?.messageBase64 ||
         Buffer.from(message).toString('base64') !== attempt.messageBase64 ||
@@ -218,6 +245,7 @@ export class SettlementService implements OnModuleInit {
       )
         throw new Error('No matching signed Spend');
       for (let index = 1; index < count; index++) {
+        if (tx.message.staticAccountKeys[index].toBase58() === guard) continue;
         const key = createPublicKey({
           key: Buffer.concat([
             Buffer.from('302a300506032b6570032100', 'hex'),
@@ -338,6 +366,12 @@ export class SettlementService implements OnModuleInit {
     if (endpoint.provider !== 'direct_usdc') {
       throw new FiatSettlementDisabledError();
     }
+    if (attempt.route === 'checkout-swap' && !this.checkoutSwap) {
+      throw new IntentNotSettleableError(
+        `intent ${intentId} pays from a held token, which is switched off`,
+      );
+    }
+    // Prydd pays the network costs on either route, so both count.
     await this.limits.reserve(intent.consumerId, {
       intentId: createHash('sha256')
         .update(submittedMessageBase64)
@@ -345,7 +379,13 @@ export class SettlementService implements OnModuleInit {
       destination: '',
       opensAccount: false,
     });
-    const signature = await this.spends.submit(consumerSignedTxBase64);
+    const signature =
+      attempt.route === 'checkout-swap' && this.checkoutSwap
+        ? await this.checkoutSwap.submit(
+            consumerSignedTxBase64,
+            submittedMessageBase64,
+          )
+        : await this.spends.submit(consumerSignedTxBase64);
 
     // Record the signature and move the attempt live, then transition the
     // intent. Keep these two writes adjacent with nothing awaited between
@@ -411,15 +451,9 @@ export class SettlementService implements OnModuleInit {
     const [status] = await this.solana.getSignatureStatuses([
       attempt.txSignature,
     ]);
-    if (status?.err) {
-      return 'failed';
-    }
-    if (
-      status?.confirmationStatus === 'confirmed' ||
-      status?.confirmationStatus === 'finalized'
-    ) {
-      return 'succeeded';
-    }
+    const verdict = signatureVerdict(status);
+    if (verdict === 'failed') return 'failed';
+    if (verdict === 'confirmed') return 'succeeded';
     return 'still_settling';
   }
 

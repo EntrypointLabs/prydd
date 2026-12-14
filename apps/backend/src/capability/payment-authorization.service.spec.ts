@@ -127,6 +127,36 @@ function makeSessions(opts: { consumerId?: string; rotated?: string } = {}) {
 }
 
 describe('PaymentAuthorizationService.authorize (consumer path)', () => {
+  it('reserves a held-token Payment against the tier caps only', async () => {
+    const { intents } = makeIntents(
+      intentRow({ usdcSettlementRaw: '2000000' }),
+    );
+    const { capacity, reserveCapacity } = makeCapacity();
+    const { sessions } = makeSessions();
+    const { publisher } = makePublisher();
+    const { db } = makeDb({ attemptId: 'att_9' });
+    const service = new PaymentAuthorizationService(
+      db,
+      capacity,
+      intents,
+      sessions,
+      publisher,
+    );
+
+    await service.authorize({
+      intentId: 'pi_1',
+      consumerId: 'c1',
+      requireUsdcBalance: false,
+    });
+
+    expect(reserveCapacity).toHaveBeenCalledWith(
+      'c1',
+      '2000000',
+      expect.any(Date),
+      { requireBalance: false },
+    );
+  });
+
   it('authorizes and returns no rotated token, making no session calls', async () => {
     const intent = intentRow({ usdcSettlementRaw: '2000000' });
     const { intents, transition } = makeIntents(intent);

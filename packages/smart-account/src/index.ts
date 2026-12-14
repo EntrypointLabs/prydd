@@ -11,7 +11,9 @@ export {
   deriveVaultAddress,
   describeTransaction,
   fetchStagedSettingsChange,
+  type CheckoutSwapDescription,
   type DescribeContext,
+  type DescribedCheckoutSwapPayment,
   type DescribedSwapPayment,
   type DescribedSpendRoute,
   type PolicyTerms,
@@ -25,6 +27,7 @@ export {
   type UnknownDescription,
   type Vote,
   type VoteDescription,
+  type PairedExecuteDescription,
 } from "./describe.js";
 
 export {
@@ -167,3 +170,24 @@ export {
 } from "./earn-state.js";
 export { checkEarnMessage } from "./earn-verify.js";
 export { readEarnForwarderCode, reviewedCodeHashes } from "./earn-code.js";
+
+export {
+  buildAddCheckoutSwapPolicy,
+  buildMoveCheckoutSwapPolicy,
+  type AddCheckoutSwapPolicyParams,
+  type MoveCheckoutSwapPolicyParams,
+  type CheckoutSwapProvision,
+} from "./policy.js";
+
+export {
+  CHECKOUT_SWAP_CONSTRAINTS,
+  JUPITER_SHARED_ROUTE_DISCRIMINATOR,
+  readCheckoutSwapPolicy,
+  type CheckoutSwapPolicyTerms,
+  buildCheckoutSwap,
+  checkoutSwapPolicyAction,
+  checkoutSwapPolicyUpdateAction,
+  underCheckoutSwapPolicy,
+  type BuildCheckoutSwapParams,
+  type CheckoutSwapTerms,
+} from "./checkout-swap.js";

@@ -1,16 +1,23 @@
 import { ConfigService } from '@nestjs/config';
+import { getBase58Decoder } from '@solana/kit';
 import {
+  ComputeBudgetProgram,
+  Keypair,
   PublicKey,
+  TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
 import {
+  associatedTokenAddress,
   deriveAccountAddresses,
   derivePolicyAddress,
+  TOKEN_PROGRAM_ID,
 } from '@prydd/smart-account';
 
 import {
   ABOVE_LIMIT_POLICY_SEED,
+  CHECKOUT_SWAP_POLICY_SEED,
   SPENDING_LIMIT_POLICY_SEED,
 } from './account.interface';
 import type {
@@ -61,7 +68,28 @@ const store: SquadsAccountStore = {
 };
 
 const config = {
+  get: () => undefined,
   getOrThrow: () => USDC,
+} as unknown as ConfigService;
+
+const GUARD = Keypair.generate();
+const SETTLEMENT_OWNER = Keypair.generate();
+const CHECKOUT_POLICY = derivePolicyAddress(
+  ADDRESSES.settings,
+  CHECKOUT_SWAP_POLICY_SEED,
+).toBase58();
+
+const checkoutConfig = {
+  get: (key: string) => (key === 'CHECKOUT_SWAP_ENABLED' ? true : undefined),
+  getOrThrow: (key: string) => {
+    if (key === 'CHECKOUT_GUARD_SECRET_KEY') {
+      return getBase58Decoder().decode(GUARD.secretKey);
+    }
+    if (key === 'CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY') {
+      return getBase58Decoder().decode(SETTLEMENT_OWNER.secretKey);
+    }
+    return USDC;
+  },
 } as unknown as ConfigService;
 
 interface ChainState {
@@ -120,11 +148,11 @@ function fakeChain(state: ChainState = {}, messageBase64 = 'message') {
   return { chain, compiled, submitted };
 }
 
-function service(chain: ProvisioningChain) {
+function service(chain: ProvisioningChain, settings = config) {
   return new ProvisioningService(
     store,
     chain,
-    config,
+    settings,
     new InMemoryPreparedTxStore(),
   );
 }
@@ -152,6 +180,7 @@ describe('ProvisioningService.prepareNext', () => {
     // the lock ride inside the first, and the approvals and execution ride
     // beside them: one transaction, one prompt from the approval signer.
     expect(compiled[0].instructions).toHaveLength(5);
+    expect(plan).not.toHaveProperty('transactionIndex');
   });
 
   it('keeps working while the lock is still open, even with both policies', async () => {
@@ -404,5 +433,121 @@ describe('ProvisioningService.submit', () => {
     await expect(service(chain).submit(USER, tx.base64)).rejects.toThrow(
       /No provisioning step is awaiting/,
     );
+  });
+});
+
+describe('ProvisioningService.prepareNext with pay with any token on', () => {
+  const instructionsOf = (compiled: { instructions: unknown[] }) =>
+    compiled.instructions as TransactionInstruction[];
+  const carries = (ix: TransactionInstruction, key: PublicKey) =>
+    ix.data.includes(key.toBuffer());
+
+  it('writes the change on its own first, with no approval prompt', async () => {
+    const { chain, compiled } = fakeChain();
+
+    const plan = await service(chain, checkoutConfig).prepareNext(USER);
+
+    expect(plan).toMatchObject({
+      done: false,
+      step: 'write',
+      transactionIndex: '1',
+      needsApprovalSignature: false,
+    });
+    const [write] = instructionsOf(compiled[0]);
+    expect(instructionsOf(compiled[0])).toHaveLength(1);
+    // The third policy names the guard and pays only Prydd's settlement
+    // account, both derived from the configured secrets.
+    expect(carries(write, GUARD.publicKey)).toBe(true);
+    expect(
+      carries(
+        write,
+        associatedTokenAddress(
+          SETTLEMENT_OWNER.publicKey,
+          new PublicKey(USDC),
+          TOKEN_PROGRAM_ID,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      write.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58()),
+    ).not.toContain(APPROVAL);
+  });
+
+  it('proposes, approves and executes the written change in one more transaction', async () => {
+    const { chain, compiled } = fakeChain({ transactionIndex: 1n });
+
+    const plan = await service(chain, checkoutConfig).prepareNext(USER);
+
+    expect(plan).toMatchObject({
+      step: 'provision',
+      transactionIndex: '1',
+      needsApprovalSignature: true,
+    });
+    const instructions = instructionsOf(compiled[0]);
+    // Heap frame, proposal, two approvals, execute.
+    expect(instructions).toHaveLength(5);
+    expect(
+      instructions[0].programId.equals(ComputeBudgetProgram.programId),
+    ).toBe(true);
+    const keys = keysOf(compiled[0]);
+    expect(keys.indexOf(CHECKOUT_POLICY)).toBeGreaterThan(
+      keys.indexOf(ABOVE_POLICY),
+    );
+    expect(keys.indexOf(ABOVE_POLICY)).toBeGreaterThan(
+      keys.indexOf(LIMIT_POLICY),
+    );
+  });
+
+  it('writes a fresh change once the last one settled', async () => {
+    const { chain } = fakeChain({
+      transactionIndex: 3n,
+      proposal: { approved: [PRIMARY, APPROVAL], settled: true },
+    });
+
+    const plan = await service(chain, checkoutConfig).prepareNext(USER);
+
+    expect(plan).toMatchObject({ step: 'write', transactionIndex: '4' });
+  });
+
+  it('hands all three policies to a resumed execute, with room on the heap', async () => {
+    const { chain, compiled } = fakeChain({
+      transactionIndex: 3n,
+      proposal: { approved: [PRIMARY, APPROVAL], settled: false },
+    });
+
+    const plan = await service(chain, checkoutConfig).prepareNext(USER);
+
+    expect(plan.step).toBe('execute');
+    const instructions = instructionsOf(compiled[0]);
+    expect(
+      instructions[0].programId.equals(ComputeBudgetProgram.programId),
+    ).toBe(true);
+    expect(keysOf(compiled[0])).toContain(CHECKOUT_POLICY);
+  });
+
+  it('leaves an Account made before the checkout-swap policy as done', async () => {
+    const { chain } = fakeChain({
+      policies: [SPENDING_LIMIT_POLICY_SEED, ABOVE_LIMIT_POLICY_SEED],
+      timeLockSeconds: 86400,
+    });
+
+    await expect(
+      service(chain, checkoutConfig).prepareNext(USER),
+    ).resolves.toEqual({ done: true, needsApprovalSignature: false });
+  });
+
+  it('is done once all three policies exist and the lock is on', async () => {
+    const { chain } = fakeChain({
+      policies: [
+        SPENDING_LIMIT_POLICY_SEED,
+        ABOVE_LIMIT_POLICY_SEED,
+        CHECKOUT_SWAP_POLICY_SEED,
+      ],
+      timeLockSeconds: 86400,
+    });
+
+    await expect(
+      service(chain, checkoutConfig).prepareNext(USER),
+    ).resolves.toEqual({ done: true, needsApprovalSignature: false });
   });
 });

@@ -44,11 +44,11 @@ export function useInitiatedChanges() {
   });
 
   const write = useMutation({
-    mutationFn: async (index: string) => {
-      const next = [index, ...(indexes ?? []).filter((i) => i !== index)].slice(
-        0,
-        KEEP
-      );
+    mutationFn: async (started: string[]) => {
+      const next = [
+        ...started,
+        ...(indexes ?? []).filter((i) => !started.includes(i)),
+      ].slice(0, KEEP);
       await AsyncStorage.setItem(INITIATED_STORE, JSON.stringify(next));
       return next;
     },
@@ -60,6 +60,6 @@ export function useInitiatedChanges() {
     isPending,
     startedHere: (index: string) => (indexes ?? []).includes(index),
     /** Called by whichever flow staged the change, as it stages it. */
-    recordStarted: (index: string) => write.mutate(index),
+    recordStarted: (...indexes: string[]) => write.mutate(indexes),
   };
 }

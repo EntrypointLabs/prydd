@@ -568,6 +568,13 @@
       "when": 1797189074302,
       "tag": "0081_sponsored_sends",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797211775173,
+      "tag": "0082_checkout_swap",
+      "breakpoints": true
     }
   ]
 }

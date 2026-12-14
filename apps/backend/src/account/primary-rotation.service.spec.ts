@@ -1,3 +1,5 @@
+import type { ConfigService } from '@nestjs/config';
+import { getBase58Decoder } from '@solana/kit';
 import {
   Keypair,
   PublicKey,
@@ -18,7 +20,9 @@ import type { WalletProvider } from '../wallet/wallet-provider.interface';
 import { PasskeyInUseError } from './account.errors';
 import {
   ABOVE_LIMIT_POLICY_SEED,
+  CHECKOUT_SWAP_POLICY_SEED,
   SPENDING_LIMIT_POLICY_SEED,
+  type ProposalState,
   type ProvisioningChain,
   type SquadsAccountRow,
   type SquadsAccountStore,
@@ -36,8 +40,19 @@ const USER = 'user-1';
 const OLD_PRIMARY = Keypair.generate().publicKey.toBase58();
 const NEW_PRIMARY = Keypair.generate().publicKey.toBase58();
 const APPROVAL = Keypair.generate().publicKey.toBase58();
-const RECOVERY = Keypair.generate().publicKey.toBase58();
 const NEW_DID = 'did:privy:new';
+const RECOVERY = Keypair.generate().publicKey.toBase58();
+
+const secret = () => getBase58Decoder().decode(Keypair.generate().secretKey);
+const CONFIG: Record<string, string> = {
+  CHECKOUT_GUARD_SECRET_KEY: secret(),
+  CHECKOUT_SETTLEMENT_OWNER_SECRET_KEY: secret(),
+  EXPO_PUBLIC_USDC_MINT_ADDRESS: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+};
+const config = {
+  get: (key: string) => CONFIG[key],
+  getOrThrow: (key: string) => CONFIG[key],
+} as unknown as ConfigService;
 
 function account(patch: Partial<SquadsAccountRow> = {}): SquadsAccountRow {
   return {
@@ -134,6 +149,12 @@ function setUp(opts: {
   proposalStatus?: 'Executed' | 'Rejected';
   /** The Settings signer set as the chain reports it. */
   signers?: string[];
+  /** The Settings index as the chain reports it. */
+  transactionIndex?: bigint;
+  /** Whether the Account carries the checkout-swap policy. */
+  checkoutSwap?: boolean;
+  /** Proposals by index, where a test needs more than one. */
+  proposals?: Record<string, ProposalState>;
   /** The seed the Spending Limit sits at, or null once it was removed. */
   limitSeed?: bigint | null;
   /** A change every signer has approved and whose time lock has run. */
@@ -152,7 +173,7 @@ function setUp(opts: {
     readSettings: () =>
       Promise.resolve({
         timeLockSeconds: 86_400,
-        transactionIndex: 7n,
+        transactionIndex: opts.transactionIndex ?? 7n,
         policySeed: null,
         signers: (opts.signers ?? [OLD_PRIMARY, APPROVAL]).map((key) => ({
           key: new PublicKey(key),
@@ -160,7 +181,11 @@ function setUp(opts: {
         })),
       }),
     policyExists: (_settings: string, seed: bigint) =>
-      Promise.resolve(seed === limitSeed || seed === ABOVE_LIMIT_POLICY_SEED),
+      Promise.resolve(
+        seed === limitSeed ||
+          seed === ABOVE_LIMIT_POLICY_SEED ||
+          (seed === CHECKOUT_SWAP_POLICY_SEED && (opts.checkoutSwap ?? false)),
+      ),
     readSpendingLimit: (_settings: string, seed: bigint) => {
       if (seed !== limitSeed) {
         return Promise.reject(new Error(`No policy account at seed ${seed}`));
@@ -175,23 +200,25 @@ function setUp(opts: {
         destinations: [],
       });
     },
-    readProposal: () =>
+    readProposal: (_settings: string, index: bigint) =>
       Promise.resolve(
-        opts.readyToExecute
-          ? {
-              settled: false,
-              status: 'Approved',
-              approved: [APPROVAL, RECOVERY],
-              statusTimestamp: 0n,
-            }
-          : opts.proposalStatus
+        opts.proposals
+          ? (opts.proposals[index.toString()] ?? null)
+          : opts.readyToExecute
             ? {
-                settled: true,
-                status: opts.proposalStatus,
-                approved: [],
+                settled: false,
+                status: 'Approved',
+                approved: [APPROVAL, RECOVERY],
                 statusTimestamp: 0n,
               }
-            : null,
+            : opts.proposalStatus
+              ? {
+                  settled: true,
+                  status: opts.proposalStatus,
+                  approved: [],
+                  statusTimestamp: 0n,
+                }
+              : null,
       ),
     compile: ({ instructions }: { instructions: TransactionInstruction[] }) => {
       compiled.push(instructions);
@@ -233,6 +260,7 @@ function setUp(opts: {
     } as unknown as RecoveryChallengeService,
     events,
     db,
+    config,
     { registerWebhookAddress: () => Promise.resolve() } as never,
     new InMemoryPreparedTxStore(),
   );
@@ -416,6 +444,89 @@ describe('PrimaryRotationService against a signer set that disagrees', () => {
   });
 });
 
+describe('PrimaryRotationService with the checkout-swap policy', () => {
+  const proposal = (patch: Partial<ProposalState> = {}): ProposalState => ({
+    approved: [APPROVAL, RECOVERY],
+    rejected: [],
+    settled: false,
+    status: 'Approved',
+    statusTimestamp: 0n,
+    ...patch,
+  });
+  const paired = () =>
+    account({
+      pendingPrimarySigner: NEW_PRIMARY,
+      pendingPrimaryProviderId: NEW_DID,
+      pendingPrimaryCheckoutChangeIndex: '8',
+      pendingPrimaryChangeIndex: '9',
+    });
+
+  it('stages the move one index below the swap, voting as it proposes', async () => {
+    const { service, read, compiled } = setUp({ checkoutSwap: true });
+    const plan = await service.start(USER, 'grant-1', 'token');
+
+    expect(plan.step).toBe('propose-checkout');
+    expect(plan.checkoutChangeIndex).toBe('8');
+    expect(plan.changeIndex).toBe('9');
+    expect(read().pendingPrimaryCheckoutChangeIndex).toBe('8');
+    expect(read().pendingPrimaryChangeIndex).toBe('9');
+    // Write, proposal, and the Device Key's approval.
+    expect(compiled.at(-1)).toHaveLength(3);
+  });
+
+  it('stages the swap once the move is proposed', async () => {
+    const { service } = setUp({
+      row: paired(),
+      checkoutSwap: true,
+      transactionIndex: 8n,
+      proposals: { '8': proposal({ status: 'Active', approved: [APPROVAL] }) },
+    });
+    const plan = await service.next(USER);
+    expect(plan.step).toBe('propose');
+    expect(plan.checkoutChangeIndex).toBeUndefined();
+  });
+
+  it('refuses to stage the swap when the index below was taken by something else', async () => {
+    const { service, read } = setUp({
+      row: paired(),
+      checkoutSwap: true,
+      transactionIndex: 8n,
+      proposals: {},
+    });
+    const plan = await service.next(USER);
+    expect(plan).toEqual({ done: true });
+    expect(read().pendingPrimaryChangeIndex).toBeNull();
+    expect(read().pendingPrimaryCheckoutChangeIndex).toBeNull();
+  });
+
+  it('executes the move just before the swap, in one transaction', async () => {
+    const { service, compiled } = setUp({
+      row: paired(),
+      checkoutSwap: true,
+      proposals: { '8': proposal(), '9': proposal() },
+    });
+    const plan = await service.next(USER);
+    expect(plan.step).toBe('execute');
+    expect(plan.checkoutChangeIndex).toBe('8');
+    expect(compiled.at(-1)).toHaveLength(2);
+  });
+
+  it('lands the swap alone when the move was rejected', async () => {
+    const { service, compiled } = setUp({
+      row: paired(),
+      checkoutSwap: true,
+      proposals: {
+        '8': proposal({ settled: true, status: 'Rejected' }),
+        '9': proposal(),
+      },
+    });
+    const plan = await service.next(USER);
+    expect(plan.step).toBe('execute');
+    expect(plan.checkoutChangeIndex).toBeUndefined();
+    expect(compiled.at(-1)).toHaveLength(1);
+  });
+});
+
 describe('PrimaryRotationService across Spending Limit states', () => {
   const ready = (patch: Partial<SquadsAccountRow> = {}) =>
     account({
@@ -461,6 +572,8 @@ describe('PrimaryRotationService across Spending Limit states', () => {
     const plan = await service.start(USER, 'grant-1', 'token');
 
     expect(plan.step).toBe('propose');
+    // The policy at that seed is the limit, not permission to pay from tokens.
+    expect(plan.checkoutChangeIndex).toBeUndefined();
   });
 
   it.each([

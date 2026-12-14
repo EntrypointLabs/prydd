@@ -3,6 +3,11 @@ import { instructions, types } from "@sqds/smart-account";
 import type { generated } from "@sqds/smart-account";
 
 import { ROLE_PERMISSIONS } from "./account.js";
+import {
+  checkoutSwapPolicyAction,
+  checkoutSwapPolicyUpdateAction,
+  type CheckoutSwapTerms,
+} from "./checkout-swap.js";
 import { derivePolicyAddress } from "./pda.js";
 import { ABOVE_LIMIT_PROGRAM_ALLOWLIST } from "./programs.js";
 import type { SpendingLimit } from "./spend.js";
@@ -660,6 +665,8 @@ export interface RotatePrimarySignerResult {
  * above-limit policy names primary and approval, so leaving that one strands
  * everything above the limit. Both are rewritten beside the signer swap. An
  * Account without a spending limit has only the above-limit policy to move.
+ * The checkout-swap policy names the primary too, and is moved by
+ * {@link buildMoveCheckoutSwapPolicy} in a change staged just below this one.
  *
  * The pair meeting the threshold is the approval signer on the phone and the
  * recovery signer in the vault, which is why the proposer here is the approval
@@ -940,6 +947,14 @@ export interface ProvisionAccountParams {
    * {@link ABOVE_LIMIT_PROGRAM_ALLOWLIST}.
    */
   allowedPrograms?: readonly PublicKey[];
+  /** Lets Checkout pay from any held token. See {@link checkoutSwapPolicyAction}. */
+  checkoutSwap?: CheckoutSwapProvision;
+}
+
+export interface CheckoutSwapProvision {
+  seed: bigint;
+  guard: PublicKey;
+  terms: CheckoutSwapTerms;
 }
 
 export interface ProvisionAccountResult {
@@ -978,15 +993,26 @@ export function buildProvisionAccount({
   transactionIndex,
   timeLockSeconds,
   allowedPrograms = ABOVE_LIMIT_PROGRAM_ALLOWLIST,
+  checkoutSwap,
 }: ProvisionAccountParams): ProvisionAccountResult {
   if (spendingLimitSeed === aboveLimitSeed) {
     throw new Error("the two policies must take distinct seeds");
+  }
+  if (
+    checkoutSwap &&
+    (checkoutSwap.seed === spendingLimitSeed ||
+      checkoutSwap.seed === aboveLimitSeed)
+  ) {
+    throw new Error("the checkout-swap policy needs a seed of its own");
   }
 
   return {
     policies: [
       derivePolicyAddress(addresses.settings, spendingLimitSeed),
       derivePolicyAddress(addresses.settings, aboveLimitSeed),
+      ...(checkoutSwap
+        ? [derivePolicyAddress(addresses.settings, checkoutSwap.seed)]
+        : []),
     ],
     propose: proposeSettingsChange({
       addresses,
@@ -1005,6 +1031,16 @@ export function buildProvisionAccount({
           approval,
           allowedPrograms,
         }),
+        ...(checkoutSwap
+          ? [
+              checkoutSwapPolicyAction({
+                policySeed: checkoutSwap.seed,
+                primary,
+                guard: checkoutSwap.guard,
+                terms: checkoutSwap.terms,
+              }),
+            ]
+          : []),
         setTimeLockAction(timeLockSeconds),
       ],
     }),
@@ -1324,4 +1360,91 @@ function proposeSettingsChange({
       rentPayer,
     }),
   ];
+}
+
+export interface AddCheckoutSwapPolicyParams extends CheckoutSwapProvision {
+  addresses: AccountAddresses;
+  primary: PublicKey;
+  proposer: PublicKey;
+  rentPayer?: PublicKey;
+  transactionIndex: bigint;
+}
+
+/**
+ * Proposes the checkout-swap policy on an Account provisioned before it
+ * existed. It waits out the Settings time lock like any settings change;
+ * nothing else on the Account pauses meanwhile.
+ */
+export function buildAddCheckoutSwapPolicy({
+  addresses,
+  seed,
+  guard,
+  terms,
+  primary,
+  proposer,
+  rentPayer,
+  transactionIndex,
+}: AddCheckoutSwapPolicyParams): CreateSpendingLimitPolicyResult {
+  return {
+    policy: derivePolicyAddress(addresses.settings, seed),
+    propose: proposeSettingsChange({
+      addresses,
+      transactionIndex,
+      proposer,
+      rentPayer,
+      actions: [
+        checkoutSwapPolicyAction({ policySeed: seed, primary, guard, terms }),
+      ],
+    }),
+  };
+}
+
+export interface MoveCheckoutSwapPolicyParams extends CheckoutSwapProvision {
+  addresses: AccountAddresses;
+  /** The passkey the policy is moving to. */
+  newPrimary: PublicKey;
+  /** Proposes the change. Must hold `Initiate`, which is the approval signer. */
+  proposer: PublicKey;
+  rentPayer?: PublicKey;
+  /** One below the primary rotation's index. */
+  transactionIndex: bigint;
+}
+
+/**
+ * Moves the checkout-swap policy to the passkey a primary rotation installs.
+ *
+ * It travels beside the rotation as a change of its own, because the five
+ * actions together do not fit in one transaction. It takes the index below
+ * the rotation's and executes first: a change to the signer set marks every
+ * change still pending as stale, so the rotation landing first would strand
+ * it. Both wait out the same time lock, so recovery waits no longer for it.
+ */
+export function buildMoveCheckoutSwapPolicy({
+  addresses,
+  seed,
+  guard,
+  terms,
+  newPrimary,
+  proposer,
+  rentPayer,
+  transactionIndex,
+}: MoveCheckoutSwapPolicyParams): SpendingLimitChangeResult {
+  const policy = derivePolicyAddress(addresses.settings, seed);
+  return {
+    policies: [policy],
+    propose: proposeSettingsChange({
+      addresses,
+      transactionIndex,
+      proposer,
+      rentPayer,
+      actions: [
+        checkoutSwapPolicyUpdateAction({
+          policy,
+          primary: newPrimary,
+          guard,
+          terms,
+        }),
+      ],
+    }),
+  };
 }

@@ -470,7 +470,7 @@ export const VENUE_TAKES_VAULT_SIGNATURE =
 /** Why a route through a venue this build cannot measure is refused. */
 export const ROUTE_TERMS_UNREADABLE = "the route's terms could not be read";
 
-function assertVaultRoute(
+export function assertVaultRoute(
   route: TransactionInstruction,
   vault: PublicKey,
 ): JupiterRouteTerms {

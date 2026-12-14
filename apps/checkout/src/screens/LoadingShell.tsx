@@ -14,8 +14,6 @@ export function LoadingShell() {
         aria-live="polite"
         aria-label="Preparing your Payment"
       >
-        <span className="sk sk-mark" />
-        <span className="sk sk-line" />
         <span className="sk sk-total" />
         <span className="sk sk-row" />
         <span className="sk sk-row" />

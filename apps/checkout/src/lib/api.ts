@@ -1,5 +1,7 @@
 import { API_BASE } from './config';
 import { isFramed } from './frame';
+import { formatMoney } from './money';
+import { USDC_MINT } from './usdc';
 
 /**
  * How a framed surface carries its merchant-scoped Session. The cookie is
@@ -77,6 +79,42 @@ export interface AuthorizeInput {
    * Session instead.
    */
   providerToken?: string;
+  /** The mint the shopper chose to pay from, after a `needs_choice`. */
+  payWith?: string;
+  /** The amount of it the shopper was shown, which a swap may not exceed. */
+  payWithMaxRaw?: string;
+  /** The Session a `needs_choice` handed back, carried on the follow-up call. */
+  sessionToken?: string;
+}
+
+export type PayVerdict =
+  | 'payable'
+  | 'not_enough'
+  | 'thin_market'
+  | 'unsafe'
+  | 'unpriced';
+
+/** One asset the shopper could pay from, as the backend lists it. */
+export interface PayOption {
+  /** USDC's mint for "Dollars". */
+  mint: string;
+  label: string;
+  iconUrl: string | null;
+  verdict: PayVerdict;
+  /** Plain words for a greyed option. */
+  reason: string | null;
+  /** What the order takes from this asset, e.g. "1.55M BONK"; null unless payable. */
+  amountDisplay: string | null;
+  /** `amountDisplay` in base units. Absent from older backends. */
+  amountRaw?: string | null;
+  holdingDisplay: string | null;
+}
+
+export interface PayWith {
+  mint: string;
+  label: string;
+  amountRaw: string;
+  decimals: number;
 }
 
 export interface TerminalResult {
@@ -100,6 +138,16 @@ export type AuthorizeResult = (
       /** Which of the Consumer's keys the Spend was compiled for. */
       signerAddress: string;
       executionCluster: 'devnet' | 'testnet' | 'mainnet-beta';
+      /** Absent from older backends, which only ever build a spend. */
+      route?: 'spending-limit' | 'checkout-swap';
+      /** The asset a `checkout-swap` sells, and at most how much of it. */
+      payWith?: PayWith;
+    }
+  | {
+      status: 'needs_choice';
+      sessionToken: string;
+      /** Payable first, then the rest, greyed. */
+      options: PayOption[];
     }
   | TerminalResult
 ) & {
@@ -135,6 +183,10 @@ export type CheckoutErrorCode =
   | 'APPROVAL_REQUIRED'
   /** The passkey belongs to an identity with no Prydd Account. */
   | 'UNKNOWN_CONSUMER'
+  /** The chosen asset cannot pay this order. */
+  | 'PAY_WITH_UNAVAILABLE'
+  /** The chosen asset could pay, but no price could be held for it right now. */
+  | 'CHECKOUT_SWAP_UNAVAILABLE'
   | 'UNKNOWN';
 
 export class CheckoutApiError extends Error {
@@ -148,13 +200,15 @@ export class CheckoutApiError extends Error {
   }
 }
 
-function toErrorCode(raw: unknown): CheckoutErrorCode {
+export function toErrorCode(raw: unknown): CheckoutErrorCode {
   switch (raw) {
     case 'INSUFFICIENT_BALANCE':
     case 'INTENT_EXPIRED':
     case 'PAYMENT_PROCESSING':
     case 'APPROVAL_REQUIRED':
     case 'UNKNOWN_CONSUMER':
+    case 'PAY_WITH_UNAVAILABLE':
+    case 'CHECKOUT_SWAP_UNAVAILABLE':
       return raw;
     default:
       return 'UNKNOWN';
@@ -167,9 +221,10 @@ const fixtureParams = () => new URLSearchParams(window.location.search);
 const FIXTURE_APPROVAL_KEY = 'prydd.fixture.approvalAt';
 
 /**
- * Local design fixture. `?amount=<cents>` prices the order in dollars and
+ * Local design fixture. `?amount=<cents>` prices the order in dollars,
  * `?approval=1` walks the above-limit path, approving on the "phone" a few
- * seconds after the request.
+ * seconds after the request, and `?choice=1` offers a choice of assets to pay
+ * from.
  */
 function fixtureStatus(): IntentStatus {
   const at = Number(sessionStorage.getItem(FIXTURE_APPROVAL_KEY));
@@ -203,13 +258,100 @@ function fixtureIntent(reference: string): IntentView {
   };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+const FIXTURE_USDC = USDC_MINT.devnet!;
+
+export const FIXTURE_PAY_OPTIONS: PayOption[] = [
+  {
+    mint: FIXTURE_USDC,
+    label: 'Dollars',
+    iconUrl: null,
+    verdict: 'payable',
+    reason: null,
+    amountDisplay: '$48.00',
+    holdingDisplay: '$61.20',
+  },
+  {
+    mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+    label: 'Jupiter',
+    iconUrl:
+      'https://coin-images.coingecko.com/coins/images/34188/large/jup.png?1704266489',
+    verdict: 'payable',
+    reason: null,
+    amountDisplay: '92.31 JUP',
+    holdingDisplay: '$212.40',
+  },
+  {
+    mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+    label: 'Bonk',
+    iconUrl:
+      'https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg?1696527587',
+    verdict: 'payable',
+    reason: null,
+    amountDisplay: '2.18M BONK',
+    holdingDisplay: '$96.75',
+  },
+  {
+    mint: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
+    label: 'dogwifhat',
+    iconUrl:
+      'https://coin-images.coingecko.com/coins/images/33566/large/dogwifhat.jpg?1702499428',
+    verdict: 'thin_market',
+    reason: 'Not enough trading to cover this',
+    amountDisplay: null,
+    holdingDisplay: '$140.10',
+  },
+];
+
+function fixtureAuthorize(input: AuthorizeInput): AuthorizeResult {
+  if (!input.payWith) {
+    return {
+      status: 'needs_choice',
+      sessionToken: 'fixture-session',
+      options: FIXTURE_PAY_OPTIONS.map((option) =>
+        option.mint === FIXTURE_USDC
+          ? {
+              ...option,
+              amountDisplay: formatMoney(
+                'USD',
+                fixtureParams().get('amount') ?? '4800',
+              ),
+            }
+          : option,
+      ),
+    };
+  }
+  const chosen = FIXTURE_PAY_OPTIONS.find((o) => o.mint === input.payWith);
+  if (!chosen || chosen.verdict !== 'payable') {
+    throw new CheckoutApiError('PAY_WITH_UNAVAILABLE', 'fixture', 409);
+  }
+  return {
+    status: 'needs_signature',
+    // Not a transaction: the fixture never reaches a signer.
+    unsignedTxBase64: '',
+    signerAddress: '11111111111111111111111111111111',
+    executionCluster: 'devnet',
+    route: 'checkout-swap',
+    payWith: {
+      mint: chosen.mint,
+      label: chosen.label,
+      amountRaw: '1',
+      decimals: 0,
+    },
+  };
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  sessionToken?: string,
+): Promise<T> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
   };
   // Sent even when empty: it is what tells the backend to hand a rotated or
   // freshly issued Session back in the body rather than only on a cookie.
   if (isFramed()) headers[SESSION_HEADER] = readStoredSession();
+  if (sessionToken) headers[SESSION_HEADER] = sessionToken;
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -279,12 +421,15 @@ export async function authorize(
       sessionStorage.setItem(FIXTURE_APPROVAL_KEY, String(Date.now()));
       throw new CheckoutApiError('APPROVAL_REQUIRED', 'fixture', 403);
     }
+    if (fixtureParams().has('choice')) return fixtureAuthorize(input);
     return { status: 'succeeded' };
   }
-  const result = await request<AuthorizeResult>('/checkout/authorize', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
+  const { sessionToken, ...body } = input;
+  const result = await request<AuthorizeResult>(
+    '/checkout/authorize',
+    { method: 'POST', body: JSON.stringify(body) },
+    sessionToken,
+  );
   if (result.sessionToken) writeStoredSession(result.sessionToken);
   return result;
 }

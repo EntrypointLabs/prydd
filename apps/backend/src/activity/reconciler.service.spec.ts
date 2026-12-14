@@ -406,7 +406,7 @@ describe('ReconcilerService.tick', () => {
         {
           signature: sig,
           slot: null,
-          confirmationStatus: null,
+          confirmationStatus: 'confirmed',
           err: { InstructionError: [0, 'Custom: 1'] },
         },
       ]),
