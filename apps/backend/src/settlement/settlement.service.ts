@@ -19,6 +19,7 @@ import {
 import { DbService } from '../db/db.service';
 import { paymentAttempts } from '../db/schema';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
+import { signatureVerdict } from '../solana/signature-verdict';
 import { PaymentIntentService } from '../payment/payment-intent.service';
 import { IntentExpiredError } from '../payment/payment.errors';
 import { PresenceProofRequiredError } from '../transfer/transfer.errors';
@@ -450,15 +451,9 @@ export class SettlementService implements OnModuleInit {
     const [status] = await this.solana.getSignatureStatuses([
       attempt.txSignature,
     ]);
-    if (status?.err) {
-      return 'failed';
-    }
-    if (
-      status?.confirmationStatus === 'confirmed' ||
-      status?.confirmationStatus === 'finalized'
-    ) {
-      return 'succeeded';
-    }
+    const verdict = signatureVerdict(status);
+    if (verdict === 'failed') return 'failed';
+    if (verdict === 'confirmed') return 'succeeded';
     return 'still_settling';
   }
 

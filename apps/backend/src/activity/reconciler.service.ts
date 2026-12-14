@@ -18,6 +18,7 @@ import {
   transfers,
 } from '../db/schema';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
+import { signatureVerdict } from '../solana/signature-verdict';
 import type {
   ConfirmedTransferEvent,
   SignatureStatus,
@@ -430,7 +431,8 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     let finalized = 0;
     let failed = 0;
     for (const status of statuses) {
-      if (status.err) {
+      const verdict = signatureVerdict(status);
+      if (verdict === 'failed') {
         // Cluster reports an error — finalize as FAILED.
         await this.finalize(
           status.signature,
@@ -441,10 +443,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
         );
         failed++;
         this.reconcileFinalizedCount++;
-      } else if (
-        status.confirmationStatus === 'confirmed' ||
-        status.confirmationStatus === 'finalized'
-      ) {
+      } else if (verdict === 'confirmed') {
         const slotStr = status.slot != null ? status.slot.toString() : null;
         await this.finalize(
           status.signature,
@@ -459,7 +458,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
         finalized++;
         this.reconcileFinalizedCount++;
       } else if (
-        status.confirmationStatus === null &&
+        verdict === 'unseen' &&
         expiredBySignature.get(status.signature) === true
       ) {
         // Cluster has never seen this signature (null status, no err) and

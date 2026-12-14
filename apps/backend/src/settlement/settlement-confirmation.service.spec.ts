@@ -291,6 +291,45 @@ describe('SettlementConfirmationService', () => {
       });
     });
 
+    it('waits out an error seen before it is confirmed, and succeeds if the payment lands', async () => {
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents } = makeIntents();
+      const { publisher } = makePublisher();
+      const seen = { signature: 'sig-1', slot: 1n };
+      const service = makeService({
+        db: makeDb({}),
+        solana: {
+          getSignatureStatuses: jest
+            .fn()
+            .mockResolvedValueOnce([
+              {
+                ...seen,
+                confirmationStatus: 'processed',
+                err: { InstructionError: [0, 'Custom'] },
+              },
+            ])
+            .mockResolvedValue([
+              { ...seen, confirmationStatus: 'confirmed', err: null },
+            ]),
+        } as unknown as SolanaRpc,
+        intents,
+        provider,
+        publisher,
+        budgetMs: 5000,
+      });
+      const succeeded = jest
+        .spyOn(service, 'finalizeSucceeded')
+        .mockResolvedValue(undefined);
+      const failed = jest
+        .spyOn(service, 'finalizeFailed')
+        .mockResolvedValue(undefined);
+
+      await service.awaitConfirmation('pi_1', 'sig-1');
+
+      expect(failed).not.toHaveBeenCalled();
+      expect(succeeded).toHaveBeenCalledWith('pi_1', 'sig-1');
+    });
+
     it('does not force-fail on budget exhaustion (statuses stay null)', async () => {
       const { provider } = makeProvider({ status: 'complete' });
       const { intents } = makeIntents();
@@ -552,6 +591,40 @@ describe('SettlementConfirmationService', () => {
         code: 'BLOCKHASH_EXPIRED',
       });
     });
+
+    it.each([null, { InsufficientFundsForFee: {} }])(
+      'settling leg leaves a payment seen but not confirmed alone, even past expiry (err %j)',
+      async (err) => {
+        const { provider } = makeProvider({ status: 'complete' });
+        const { intents } = makeIntents();
+        const { publisher } = makePublisher();
+        const service = makeService({
+          db: makeExecDb({
+            settling: [
+              { txSignature: 'sig-x', intentId: 'pi_1', expired: true },
+            ],
+          }),
+          solana: makeSolana([
+            {
+              signature: 'sig-x',
+              slot: 5n,
+              confirmationStatus: 'processed',
+              err,
+            },
+          ]),
+          intents,
+          provider,
+          publisher,
+        });
+        const failed = jest
+          .spyOn(service, 'finalizeFailed')
+          .mockResolvedValue(undefined);
+
+        await service.reconcileSettling();
+
+        expect(failed).not.toHaveBeenCalled();
+      },
+    );
 
     it('settling leg fails a confirmed attempt whose transaction errored instead of succeeding it', async () => {
       const { provider } = makeProvider({ status: 'complete' });

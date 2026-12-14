@@ -18,6 +18,7 @@ import {
 } from '../db/schema';
 import { LiveIntentOnSimulatedPathError } from '../capability/capability.errors';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
+import { signatureVerdict } from '../solana/signature-verdict';
 import { PaymentIntentService } from '../payment/payment-intent.service';
 import { IntentStateConflictError } from '../payment/payment.errors';
 import {
@@ -111,19 +112,15 @@ export class SettlementConfirmationService implements OnModuleInit {
     const deadline = Date.now() + this.budgetMs;
     while (Date.now() < deadline) {
       const [status] = await this.solana.getSignatureStatuses([signature]);
-      // A transaction that landed with an error is confirmed too, so the
-      // error is the verdict and must be read before the confirmation level.
-      if (status?.err) {
+      const verdict = signatureVerdict(status);
+      if (verdict === 'failed') {
         await this.finalizeFailed(intentId, signature, {
           code: 'CHAIN_ERROR',
           err: status.err,
         });
         return;
       }
-      if (
-        status?.confirmationStatus === 'confirmed' ||
-        status?.confirmationStatus === 'finalized'
-      ) {
+      if (verdict === 'confirmed') {
         await this.finalizeSucceeded(intentId, signature);
         return;
       }
@@ -622,17 +619,15 @@ export class SettlementConfirmationService implements OnModuleInit {
       const [status] = await this.solana.getSignatureStatuses([
         row.txSignature,
       ]);
-      if (status?.err) {
+      const verdict = signatureVerdict(status);
+      if (verdict === 'failed') {
         await this.finalizeFailed(row.intentId, row.txSignature, {
           code: 'CHAIN_ERROR',
           err: status.err,
         });
-      } else if (
-        status?.confirmationStatus === 'confirmed' ||
-        status?.confirmationStatus === 'finalized'
-      ) {
+      } else if (verdict === 'confirmed') {
         await this.finalizeSucceeded(row.intentId, row.txSignature);
-      } else if (row.expired) {
+      } else if (verdict === 'unseen' && row.expired) {
         await this.finalizeFailed(row.intentId, row.txSignature, {
           code: 'BLOCKHASH_EXPIRED',
         });
