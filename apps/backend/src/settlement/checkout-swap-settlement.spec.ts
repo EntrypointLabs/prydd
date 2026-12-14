@@ -334,6 +334,32 @@ describe('CheckoutSwapSettlement.forward', () => {
     expect(solana.getRecentBlockhash).toHaveBeenCalledTimes(1);
   });
 
+  it('replaces a failed forward only once the failure is confirmed', async () => {
+    const { settlement, solana, state, history } = setup({
+      statuses: [null],
+      height: 500,
+    });
+    (settlement as unknown as { awaitForward: unknown }).awaitForward = jest
+      .fn()
+      .mockRejectedValue(new CheckoutForwardPendingError('slow'));
+    const run = () =>
+      expect(settlement.forward('pi_1', '12000000', MERCHANT)).rejects.toThrow(
+        CheckoutForwardPendingError,
+      );
+    await run();
+    const recorded = state.row?.signature;
+
+    const err = { InstructionError: [0, 'Custom'] };
+    history.value = [{ confirmationStatus: 'processed', err }];
+    await run();
+    expect(state.row?.signature).toBe(recorded);
+    expect(solana.getRecentBlockhash).toHaveBeenCalledTimes(1);
+
+    history.value = [{ confirmationStatus: 'confirmed', err }];
+    await run();
+    expect(solana.getRecentBlockhash).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps paying the endpoint it first recorded', async () => {
     const { settlement, solana, state } = setup({
       statuses: [null],

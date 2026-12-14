@@ -122,8 +122,9 @@ export class CheckoutSwapSettlement implements OnModuleInit {
    *
    * Signed and recorded before it is broadcast. A rerun first asks the chain
    * about the recorded signature: confirmed is done, still inside its
-   * blockhash is sent again as the same bytes, and only a transaction that
-   * failed or can no longer land is replaced. Returns the confirmed signature.
+   * blockhash is sent again as the same bytes, and only a transaction whose
+   * failure is confirmed or that can no longer land is replaced. Returns the
+   * confirmed signature.
    */
   async forward(
     intentId: string,
@@ -168,17 +169,22 @@ export class CheckoutSwapSettlement implements OnModuleInit {
     };
 
     if (record.signature && record.signedTxBase64) {
+      // Height before status, so a transfer landing in its last valid block
+      // is not read as unseen and then as expired.
+      const height = await this.blockHeight();
       const status = await this.landedStatus(record.signature);
       if (isConfirmed(status) && !status?.err) {
         return this.markConfirmed(intentId, record.signature);
       }
-      // Seen but not yet confirmed is still landing; unseen is only given up
-      // on once its blockhash can no longer be accepted.
+      // Seen but not yet confirmed is still landing, even with an error: the
+      // fork that failed it may be dropped and the same bytes succeed on the
+      // one that survives. Unseen is only given up on once its blockhash can
+      // no longer be accepted.
       const canStillLand =
-        (status !== null && !status.err) ||
-        (status === null &&
-          record.lastValidBlockHeight !== null &&
-          (await this.blockHeight()) <= record.lastValidBlockHeight);
+        status === null
+          ? record.lastValidBlockHeight !== null &&
+            height <= record.lastValidBlockHeight
+          : !isConfirmed(status);
       if (canStillLand) {
         await this.broadcast(record.signedTxBase64, intentId);
         return this.awaitForward(intentId, record.signature);
@@ -278,7 +284,7 @@ export class CheckoutSwapSettlement implements OnModuleInit {
   ): Promise<string> {
     for (let poll = 0; poll < CONFIRM_POLLS; poll++) {
       const [status] = await this.solana.getSignatureStatuses([signature]);
-      if (status?.err) {
+      if (status?.err && isConfirmed(status)) {
         throw new CheckoutForwardPendingError(
           `forward ${signature} failed on chain: ${JSON.stringify(status.err)}`,
         );
