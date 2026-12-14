@@ -9,6 +9,7 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 
+import { Illustration } from "@/components/ui/feature/Illustration";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import {
   StatusIllustration,
@@ -21,7 +22,9 @@ const ART_WIDTH = 88;
 const CARD_HEIGHT = 90;
 
 /** Each scene's wash, light to deep, so pages read apart as they swipe past. */
-const WASH: Record<StatusScene, [string, string, string]> = {
+type StatusArt = StatusScene | "name" | "invite" | "convert";
+
+const WASH: Record<StatusArt, [string, string, string]> = {
   "empty-account": ["#E3E9ED", "#D3DDE3", "#C3D1D9"],
   earn: ["#E1F1E7", "#CBE6D6", "#B4D9C3"],
   bank: ["#E3E8F7", "#CDD6F0", "#B7C4E8"],
@@ -29,6 +32,9 @@ const WASH: Record<StatusScene, [string, string, string]> = {
   passkey: ["#F5E6DE", "#EED4C6", "#E5C0AD"],
   payment: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
   phone: ["#F4E2E6", "#EACCD3", "#DFB5BF"],
+  name: ["#F5E7DA", "#EEDAC6", "#E5C9AD"],
+  invite: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
+  convert: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
 };
 
 export interface StatusCardProps {
@@ -36,7 +42,7 @@ export interface StatusCardProps {
   title: string;
   /** One line; the card does not wrap it. */
   subtitle: string;
-  art: StatusScene;
+  art: StatusArt;
   onPress?: () => void;
 }
 
@@ -60,7 +66,11 @@ export function StatusCard({ title, subtitle, art, onPress }: StatusCardProps) {
           {subtitle}
         </Typography>
       </View>
-      <StatusIllustration scene={art} width={ART_WIDTH} />
+      {art === "name" || art === "invite" || art === "convert" ? (
+        <Illustration name={art} size={ART_WIDTH} />
+      ) : (
+        <StatusIllustration scene={art} width={ART_WIDTH} />
+      )}
     </>
   );
 
@@ -94,7 +104,7 @@ export function StatusCard({ title, subtitle, art, onPress }: StatusCardProps) {
 }
 
 /** A soft diagonal wash with a bloom of light behind the art. */
-export function Wash({ scene }: { scene: StatusScene }) {
+export function Wash({ scene }: { scene: StatusArt }) {
   const [light, mid, deep] = WASH[scene];
   const id = `wash-${scene}`;
   return (

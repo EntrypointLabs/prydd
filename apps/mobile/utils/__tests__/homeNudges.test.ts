@@ -2,6 +2,9 @@ import { homeNudges, type NudgeInputs } from "@/utils/homeNudges";
 
 const base: NudgeInputs = {
   tourPending: false,
+  canCreatePryddName: false,
+  canInviteFriends: false,
+  otherAssetsState: undefined,
   cashUsd: 120,
   earnUsd: 0,
   earnDepositsEnabled: true,
@@ -27,10 +30,32 @@ describe("homeNudges", () => {
     ]);
   });
 
-  it("offers nothing while there is nothing to put to work", () => {
-    expect(homeNudges({ ...base, cashUsd: 0 })).toEqual([]);
-    expect(homeNudges({ ...base, cashUsd: null })).toEqual([]);
+  it("keeps Earn available with an empty or unknown cash balance", () => {
+    const keys = (input: NudgeInputs) => homeNudges(input).map((n) => n.key);
+    expect(keys({ ...base, cashUsd: 0 })).toEqual(["earn"]);
+    expect(keys({ ...base, cashUsd: null })).toEqual(["earn"]);
   });
+
+  it("offers eligible account features even before adding cash", () => {
+    expect(
+      homeNudges({
+        ...base,
+        cashUsd: 0,
+        canCreatePryddName: true,
+        canInviteFriends: true,
+        otherAssetsState: "off",
+      }).map(({ key }) => key)
+    ).toEqual(["prydd-name", "pay-with-any-token", "invite-friends", "earn"]);
+  });
+
+  it.each(["unavailable", "pending", "ready", undefined] as const)(
+    "omits the pay nudge when the feature state is %s",
+    (otherAssetsState) => {
+      expect(
+        homeNudges({ ...base, otherAssetsState }).map(({ key }) => key)
+      ).not.toContain("pay-with-any-token");
+    }
+  );
 
   it("offers the tour first, and to an empty account too", () => {
     const keys = (input: NudgeInputs) => homeNudges(input).map((n) => n.key);
@@ -39,9 +64,13 @@ describe("homeNudges", () => {
       "earn",
       "bank-payout",
     ]);
-    expect(keys({ ...base, tourPending: true, cashUsd: 0 })).toEqual(["tour"]);
+    expect(keys({ ...base, tourPending: true, cashUsd: 0 })).toEqual([
+      "tour",
+      "earn",
+    ]);
     expect(keys({ ...base, tourPending: true, cashUsd: null })).toEqual([
       "tour",
+      "earn",
     ]);
   });
 

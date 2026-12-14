@@ -1,6 +1,13 @@
+import type { OtherAssetsStatus } from "@/utils/apiClient";
 import { formatRateLabel } from "@/utils/displayRates";
 
-export type NudgeKey = "tour" | "earn" | "bank-payout";
+export type NudgeKey =
+  | "tour"
+  | "prydd-name"
+  | "invite-friends"
+  | "pay-with-any-token"
+  | "earn"
+  | "bank-payout";
 
 export interface Nudge {
   key: NudgeKey;
@@ -11,6 +18,9 @@ export interface Nudge {
 export interface NudgeInputs {
   /** The Home tour is on offer and has not been taken on this install. */
   tourPending: boolean;
+  canCreatePryddName: boolean;
+  canInviteFriends: boolean;
+  otherAssetsState: OtherAssetsStatus["state"] | undefined;
   /** Spendable dollars. Null until the balance has loaded. */
   cashUsd: number | null;
   earnUsd: number | null;
@@ -23,25 +33,38 @@ export interface NudgeInputs {
   perUsd: number | undefined;
 }
 
-/**
- * What the slot under the balance offers once the balance has something in
- * it. Things the Consumer has not tried yet come first; Earn is always there
- * behind them, so the slot is never empty, the way Fuse keeps its own. The
- * tour is offered ahead of all of it, and to an empty Account too, since that
- * is who most needs showing around.
- */
+/** Account-wide nudges also apply before the Consumer adds cash. */
 export function homeNudges(input: NudgeInputs): Nudge[] {
   const { cashUsd } = input;
-  const nudges: Nudge[] = input.tourPending
-    ? [
-        {
-          key: "tour",
-          title: "New here? Take the tour",
-          subtitle: "Four quick stops around Home",
-        },
-      ]
-    : [];
-  if (cashUsd === null || cashUsd <= 0) return nudges;
+  const nudges: Nudge[] = [];
+  if (input.tourPending) {
+    nudges.push({
+      key: "tour",
+      title: "New here? Take the tour",
+      subtitle: "Four quick stops around Home",
+    });
+  }
+  if (input.canCreatePryddName) {
+    nudges.push({
+      key: "prydd-name",
+      title: "Create your Prydd name",
+      subtitle: "Get paid by name",
+    });
+  }
+  if (input.otherAssetsState === "off") {
+    nudges.push({
+      key: "pay-with-any-token",
+      title: "Pay with any token",
+      subtitle: "Turn it on for checkout",
+    });
+  }
+  if (input.canInviteFriends) {
+    nudges.push({
+      key: "invite-friends",
+      title: "Invite friends",
+      subtitle: "Share your invite link",
+    });
+  }
 
   const earn: Nudge | null = input.earnDepositsEnabled
     ? {
@@ -57,7 +80,13 @@ export function homeNudges(input: NudgeInputs): Nudge[] {
   if (earn && !triedEarn) nudges.push(earn);
 
   // Bank payouts go to Nigerian accounts only.
-  if (input.currency === "NGN" && input.symbol && input.perUsd) {
+  if (
+    cashUsd !== null &&
+    cashUsd > 0 &&
+    input.currency === "NGN" &&
+    input.symbol &&
+    input.perUsd
+  ) {
     nudges.push({
       key: "bank-payout",
       title: "Send to any bank",

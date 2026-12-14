@@ -219,8 +219,7 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     });
   }
 
-  // Nudges go ahead of the empty state: on an empty Account the only nudge is
-  // the tour, and that is what a newcomer should land on, not "No activity".
+  // Eligible nudges go ahead of the empty state, including on a new Account.
   banners.push(...nudges);
   if (empty) banners.push(empty);
 
