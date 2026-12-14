@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createId } from '@paralleldrive/cuid2';
 import { FiatProviderRegistry } from './fiat-provider.registry';
@@ -39,6 +40,12 @@ const TERMINAL: ReadonlySet<FiatStatus> = new Set([
   'failed',
   'returned',
 ]);
+const UNFINISHED: ReadonlySet<FiatStatus> = new Set([
+  'creating',
+  'processing',
+  'needs_attention',
+  'return_pending',
+]);
 const UNSUCCESSFUL: ReadonlySet<FiatStatus> = new Set([
   'failed',
   'expired',
@@ -49,6 +56,9 @@ const PROVIDER_WATCH_MS = 72 * 60 * 60 * 1000;
 const PROVIDER_POLL_MS = 10_000;
 // A bank send's deposit can be refunded after Paycrest's 72h order window.
 const SEND_WATCH_MS = 14 * 24 * 60 * 60 * 1000;
+// Orders finish within minutes, so only a new one is worth asking about often.
+const RECHECK_OFTEN_FOR_MS = 60 * 60 * 1000;
+const RECHECK_SLOW_MS = 55 * 60 * 1000;
 
 function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -57,6 +67,8 @@ function hash(value: unknown) {
 export class FiatService {
   private readonly logger = new Logger(FiatService.name);
   private readonly lastPolled = new Map<string, number>();
+  private lastRechecked = new Map<string, number>();
+  private rechecking = false;
 
   constructor(
     private readonly registry: FiatProviderRegistry,
@@ -395,6 +407,67 @@ export class FiatService {
         `fiat.poll failed order=${order.id} ${error instanceof Error ? error.message : ''}`,
       );
       return order;
+    }
+  }
+
+  /**
+   * Finishes orders nobody is looking at. A provider callback can be lost or
+   * never set up, and without one an order only moves when its Consumer opens
+   * the app.
+   */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async recheckOpenOrders(): Promise<void> {
+    if (this.rechecking) return;
+    this.rechecking = true;
+    try {
+      const now = Date.now();
+      const rows = await this.store.open(
+        new Date(now - PROVIDER_WATCH_MS),
+        new Date(now - SEND_WATCH_MS),
+      );
+      const open = new Map<string, number>();
+      for (const row of rows) {
+        const last = this.lastRechecked.get(row.order.id);
+        const recent =
+          Date.parse(row.order.createdAt) + RECHECK_OFTEN_FOR_MS > now;
+        if (recent || last === undefined || last + RECHECK_SLOW_MS <= now) {
+          await this.recheck(row, recent);
+          open.set(row.order.id, now);
+        } else {
+          open.set(row.order.id, last);
+        }
+      }
+      this.lastRechecked = open;
+    } catch (error) {
+      this.logger.error('fiat.recheck failed', error);
+    } finally {
+      this.rechecking = false;
+    }
+  }
+
+  private async recheck(row: StoredFiatOrder, recent: boolean) {
+    const { id, route, status: from, createdAt } = row.order;
+    let order = row.order;
+    let problem = '';
+    try {
+      order = await this.expireOrFlag(row.userId, order);
+      if (row.providerReference)
+        order = await this.applyProvider({ ...row, order });
+    } catch (error) {
+      problem = ` error=${error instanceof Error ? error.message : 'unknown'}`;
+    }
+    const details = `order=${id} provider=${route.provider} direction=${route.direction} reference=${row.providerReference ?? 'none'}`;
+    if (order.status !== from)
+      this.logger.log(
+        `fiat.recheck ${details} from=${from} to=${order.status}`,
+      );
+    if (problem || (!recent && UNFINISHED.has(order.status))) {
+      const hours = Math.floor(
+        (Date.now() - Date.parse(createdAt)) / 3_600_000,
+      );
+      this.logger.warn(
+        `fiat.unfinished ${details} status=${order.status} age_h=${hours}${problem}`,
+      );
     }
   }
 

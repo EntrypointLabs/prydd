@@ -15,6 +15,7 @@ import { DbModule } from '../db/db.module';
 import { DbService } from '../db/db.service';
 import { ConsumerAuthGuard } from '../auth/consumer-auth.guard';
 import { FiatModule } from './fiat.module';
+import { FIAT_STORE, type FiatStore } from './fiat.repository';
 import { SolanaModule } from '../solana/solana.module';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import * as schema from '../db/schema';
@@ -178,5 +179,67 @@ describePg('fiat HTTP + PostgreSQL', () => {
       .post(`/fiat/orders/${id}/simulate`)
       .send({ event: 'complete', idempotencyKey: 'late-completion-1' })
       .expect(409);
+  });
+
+  it('selects only the orders a provider can still change', async () => {
+    const day = 24 * 60 * 60_000;
+    const add = async (
+      id: string,
+      status: string,
+      ageDays: number,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const created = new Date(Date.now() - ageDays * day);
+      await pool.query(
+        'INSERT INTO fiat_quotes (id, user_id, payload) VALUES ($1, $2, $3)',
+        [`quote-${id}`, 'bob', {}],
+      );
+      await pool.query(
+        'INSERT INTO fiat_orders (id, user_id, quote_id, idempotency_key, request_hash, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [
+          id,
+          'bob',
+          `quote-${id}`,
+          `key-${id}`,
+          'hash',
+          { id, status, route: { direction: 'send' }, ...extra },
+          created,
+        ],
+      );
+    };
+    await add('old-processing', 'processing', 40);
+    await add('old-review', 'needs_attention', 40);
+    await add('old-returning', 'return_pending', 40);
+    await add('old-creating', 'creating', 40);
+    await add('new-unpaid', 'awaiting_payment', 1);
+    await add('new-expired', 'expired', 1);
+    await add('refund-unknown', 'returned', 5);
+    await add('simulated', 'processing', 1, { simulation: true });
+    await add('expired-send', 'expired', 4);
+    await add('old-expired-send', 'expired', 20);
+    await add('old-unpaid-deposit', 'awaiting_payment', 4, {
+      route: { direction: 'receive' },
+    });
+    await add('refund-known', 'returned', 5, { refundSignature: 'sig' });
+    await add('refund-too-old', 'returned', 20);
+    await add('deposit-returned', 'returned', 5, {
+      route: { direction: 'receive' },
+    });
+    await add('done', 'completed', 1);
+    await add('failed', 'failed', 1);
+
+    const rows = await app
+      .get<FiatStore>(FIAT_STORE)
+      .open(new Date(Date.now() - 3 * day), new Date(Date.now() - 14 * day));
+    expect(rows.map((row) => row.order.id).sort()).toEqual([
+      'expired-send',
+      'new-expired',
+      'new-unpaid',
+      'old-creating',
+      'old-processing',
+      'old-returning',
+      'old-review',
+      'refund-unknown',
+    ]);
   });
 });

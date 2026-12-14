@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/require-await -- The in-memory store implements an asynchronous persistence contract with atomic synchronous mutations. */
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FiatService } from './fiat.service';
 import { FiatProviderRegistry } from './fiat-provider.registry';
@@ -62,6 +63,32 @@ class MemoryStore implements FiatStore {
   async byId(orderId: string) {
     const row = this.orders.get(orderId);
     return row ? copy(row) : null;
+  }
+  async open(depositsSince: Date, sendsSince: Date) {
+    const live = [
+      'creating',
+      'processing',
+      'needs_attention',
+      'return_pending',
+    ];
+    return [...this.orders.values()]
+      .filter(({ order }) => {
+        if (order.simulation) return false;
+        if (live.includes(order.status)) return true;
+        const send = order.route.direction === 'send';
+        const watched =
+          Date.parse(order.createdAt) >=
+          (send ? sendsSince : depositsSince).getTime();
+        if (['awaiting_payment', 'expired'].includes(order.status))
+          return watched;
+        return (
+          order.status === 'returned' &&
+          send &&
+          !order.refundSignature &&
+          watched
+        );
+      })
+      .map((r) => copy(r));
   }
   async create(row: StoredFiatOrder) {
     if (
@@ -535,6 +562,77 @@ describe('FiatService real ramp orders', () => {
     expect(orders.find((o) => o.quote.id === refused.id)?.status).toBe(
       'failed',
     );
+  });
+
+  describe('rechecking open orders', () => {
+    const HOUR = 60 * 60_000;
+    const later = (ms: number) =>
+      jest.spyOn(Date, 'now').mockReturnValue(new Date().getTime() + ms);
+    beforeEach(() => ramp.getOrder.mockClear());
+    afterEach(() => jest.restoreAllMocks());
+
+    it('finishes an order whose callback never came', async () => {
+      const order = await create((await quote(1_000)).id, 'key-lost-hook');
+      reported = { status: 'processing' };
+      await service.recheckOpenOrders();
+      reported = { status: 'completed' };
+      await service.recheckOpenOrders();
+      const calls = ramp.getOrder.mock.calls.length;
+      await service.recheckOpenOrders();
+      expect(ramp.getOrder).toHaveBeenCalledTimes(calls);
+      const { orders } = await service.list('ada');
+      expect(orders.find((o) => o.id === order.id)?.status).toBe('completed');
+    });
+
+    it('asks about an old unfinished order once an hour and names it in the log', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const order = await create((await quote(1_000)).id, 'key-stuck-one');
+      reported = { status: 'processing' };
+      await service.recheckOpenOrders();
+      ramp.getOrder.mockClear();
+      const clock = later(30 * 24 * HOUR);
+      await service.recheckOpenOrders();
+      await service.recheckOpenOrders();
+      expect(ramp.getOrder).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `fiat.unfinished order=${order.id} provider=paj direction=receive reference=ref-${order.id} status=processing`,
+        ),
+      );
+      clock.mockRestore();
+      later(30 * 24 * HOUR + HOUR);
+      await service.recheckOpenOrders();
+      expect(ramp.getOrder).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps going when the provider cannot answer for one order', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const first = await create((await quote(1_000)).id, 'key-unreadable');
+      const second = await create((await quote(1_000)).id, 'key-readable-1');
+      reported = { status: 'completed' };
+      ramp.getOrder.mockClear();
+      ramp.getOrder.mockRejectedValueOnce(new Error('timeout'));
+      await service.recheckOpenOrders();
+      expect(ramp.getOrder).toHaveBeenCalledTimes(2);
+      await service.recheckOpenOrders();
+      expect(ramp.getOrder).toHaveBeenCalledTimes(3);
+      const { orders } = await service.list('ada');
+      expect(
+        orders
+          .filter((o) => [first.id, second.id].includes(o.id))
+          .map((o) => o.status),
+      ).toEqual(['completed', 'completed']);
+    });
+
+    it('never runs twice at once', async () => {
+      await create((await quote(1_000)).id, 'key-overlap-1');
+      ramp.getOrder.mockClear();
+      await Promise.all([
+        service.recheckOpenOrders(),
+        service.recheckOpenOrders(),
+      ]);
+      expect(ramp.getOrder).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('reports a deposit created and completed once each, in naira ranges', async () => {
