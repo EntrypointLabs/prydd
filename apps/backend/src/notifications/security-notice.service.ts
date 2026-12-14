@@ -15,7 +15,8 @@ export type StagedChangeKind =
   | 'contact_email'
   | 'passkey'
   | 'spending_limit'
-  | 'swap_access';
+  | 'swap_access'
+  | 'other_assets';
 
 export interface SecurityEvent {
   userId: string;
@@ -404,6 +405,12 @@ function staged(
           body: 'It is ready after a 24 hour delay. If this was not you, open Prydd and reject it.',
           kind,
         };
+      case 'other_assets':
+        return {
+          title: 'Paying with other assets is being turned on',
+          body: 'It is ready after a 24 hour delay. If this was not you, open Prydd and reject it.',
+          kind,
+        };
       default:
         return {
           title: 'Check your Prydd account',
@@ -433,6 +440,8 @@ function staged(
           : 'A change of your spending limit was started';
       case 'swap_access':
         return 'Turning on Swap for your account was started';
+      case 'other_assets':
+        return 'Turning on paying with other assets for your account was started';
       default:
         return 'Someone started a change to the security settings of your account';
     }

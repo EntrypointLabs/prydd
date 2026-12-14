@@ -7,6 +7,7 @@ import { PrimaryRotationRunner } from "@/components/PrimaryRotationRunner";
 import { PendingChangeNotice } from "@/components/PendingChangeNotice";
 import { RecoveryChangeRunner } from "@/components/RecoveryChangeRunner";
 import { SpendingLimitChangeRunner } from "@/components/SpendingLimitChangeRunner";
+import { OtherAssetsRunner } from "@/components/OtherAssetsRunner";
 import { SwapAccessRunner } from "@/components/SwapAccessRunner";
 import { HomeTour } from "@/components/tour/HomeTour";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -55,6 +56,7 @@ export default function TabLayout() {
       <RecoveryChangeRunner />
       <SpendingLimitChangeRunner />
       <SwapAccessRunner />
+      <OtherAssetsRunner />
     </ProtectedRoute>
   );
 }

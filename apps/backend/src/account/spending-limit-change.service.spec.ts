@@ -308,6 +308,32 @@ describe('SpendingLimitChangeService.start', () => {
     expect(plan).toMatchObject({ step: 'propose', changeIndex: '5' });
   });
 
+  it('changes a limit beside paying with other assets being turned on', async () => {
+    const { service } = build(
+      { others: { '4': { status: 'Approved' } } },
+      { ...ACCOUNT, pendingOtherAssetsChangeIndex: '4' },
+    );
+    await expect(
+      service.start(USER, { maxPerPeriod: '250000000' }),
+    ).resolves.toMatchObject({ step: 'propose', changeIndex: '5' });
+  });
+
+  it('refuses a first limit while other assets are being turned on', async () => {
+    const { service, calls } = build(
+      {
+        spendingLimit: null,
+        policySeed: 2n,
+        others: { '4': { status: 'Approved' } },
+      },
+      { ...ACCOUNT, pendingOtherAssetsChangeIndex: '4' },
+    );
+    // Each would create a policy, and the program hands both the same seed.
+    await expect(
+      service.start(USER, { maxPerPeriod: '250000000' }),
+    ).rejects.toThrow(/already waiting/);
+    expect(calls).toEqual([]);
+  });
+
   it('ignores a Swap change the chain has already settled', async () => {
     const { service } = build(
       { others: { '4': { status: 'Executed', settled: true } } },

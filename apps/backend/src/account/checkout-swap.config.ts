@@ -13,6 +13,17 @@ export function checkoutSwapEnabled(config: ConfigService): boolean {
   return config.get<boolean>('CHECKOUT_SWAP_ENABLED') === true;
 }
 
+/**
+ * Whether an Account can pay with other assets here: the venues and prices it
+ * depends on exist only on mainnet.
+ */
+export function otherAssetsAvailable(config: ConfigService): boolean {
+  return (
+    checkoutSwapEnabled(config) &&
+    config.get<string>('SOLANA_CLUSTER') === 'mainnet'
+  );
+}
+
 /** The public key of a base58 secret held in config. Never log the secret. */
 export function publicKeyOfSecret(
   config: ConfigService,
@@ -45,12 +56,13 @@ export function checkoutSwapProvision(
 export function checkoutSwapPolicyOf(
   config: ConfigService,
   vault: PublicKey,
+  seed: bigint = CHECKOUT_SWAP_POLICY_SEED,
 ): CheckoutSwapProvision {
   const usdc = new PublicKey(
     config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
   );
   return {
-    seed: CHECKOUT_SWAP_POLICY_SEED,
+    seed,
     guard: publicKeyOfSecret(config, 'CHECKOUT_GUARD_SECRET_KEY'),
     terms: {
       settlementMint: usdc,

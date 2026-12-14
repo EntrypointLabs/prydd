@@ -68,6 +68,7 @@ import {
   seedAccount,
   seedProvisioningStep,
   seedRecoveryKeys,
+  seedOtherAssets,
   seedPendingChange,
   seedBalances,
   seedPrepareTransfer,
@@ -566,7 +567,17 @@ export const SwapAccessStatusSchema = z.object({
 });
 export type SwapAccessStatus = z.infer<typeof SwapAccessStatusSchema>;
 
-export const SwapAccessStepSchema = z.object({
+/**
+ * Whether this Account can pay a merchant with assets other than Cash.
+ * `unavailable` while the server has the feature switched off.
+ */
+export const OtherAssetsStatusSchema = z.object({
+  state: z.enum(["unavailable", "ready", "off", "pending"]),
+  executableAt: z.string().optional(),
+});
+export type OtherAssetsStatus = z.infer<typeof OtherAssetsStatusSchema>;
+
+export const PolicyUpgradeStepSchema = z.object({
   done: z.boolean(),
   step: z.enum(["stage", "approve", "waiting", "execute"]).optional(),
   unsignedTxBase64: z.string().optional(),
@@ -574,7 +585,7 @@ export const SwapAccessStepSchema = z.object({
   executableAt: z.string().optional(),
   needsApprovalSignature: z.boolean().optional(),
 });
-export type SwapAccessStep = z.infer<typeof SwapAccessStepSchema>;
+export type PolicyUpgradeStep = z.infer<typeof PolicyUpgradeStepSchema>;
 
 const SwapTokensResponseSchema = z.object({
   tokens: z.array(
@@ -2395,17 +2406,54 @@ class BackendClient {
   }
 
   /** POST /account/swap-access/next: the next step, or done. */
-  async nextSwapAccessStep(): Promise<SwapAccessStep> {
+  async nextSwapAccessStep(): Promise<PolicyUpgradeStep> {
     const raw = await this.request<unknown>("/account/swap-access/next", {
       method: "POST",
       auth: true,
     });
-    return SwapAccessStepSchema.parse(raw);
+    return PolicyUpgradeStepSchema.parse(raw);
   }
 
   /** POST /account/swap-access/submit: lands a signed step. */
   async submitSwapAccessStep(signedTxBase64: string): Promise<void> {
     await this.request<unknown>("/account/swap-access/submit", {
+      method: "POST",
+      body: JSON.stringify({ signedTxBase64 }),
+      auth: true,
+    });
+  }
+
+  /** GET /account/other-assets: whether this Account can pay with them yet. */
+  async getOtherAssets(): Promise<OtherAssetsStatus> {
+    if (SEED_DEMO) return seedOtherAssets();
+    const raw = await this.request<unknown>("/account/other-assets", {
+      method: "GET",
+      auth: true,
+    });
+    return OtherAssetsStatusSchema.parse(raw);
+  }
+
+  /** POST /account/other-assets/start: stages the change that turns it on. */
+  async startOtherAssets(): Promise<PolicyUpgradeStep> {
+    const raw = await this.request<unknown>("/account/other-assets/start", {
+      method: "POST",
+      auth: true,
+    });
+    return PolicyUpgradeStepSchema.parse(raw);
+  }
+
+  /** POST /account/other-assets/next: the next step, or done. */
+  async nextOtherAssetsStep(): Promise<PolicyUpgradeStep> {
+    const raw = await this.request<unknown>("/account/other-assets/next", {
+      method: "POST",
+      auth: true,
+    });
+    return PolicyUpgradeStepSchema.parse(raw);
+  }
+
+  /** POST /account/other-assets/submit: lands a signed step. */
+  async submitOtherAssetsStep(signedTxBase64: string): Promise<void> {
+    await this.request<unknown>("/account/other-assets/submit", {
       method: "POST",
       body: JSON.stringify({ signedTxBase64 }),
       auth: true,

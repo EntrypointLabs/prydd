@@ -33,8 +33,7 @@ import { AccountCreationError, PasskeyInUseError } from './account.errors';
 import { checkoutSwapPolicyOf } from './checkout-swap.config';
 import {
   ABOVE_LIMIT_POLICY_SEED,
-  CHECKOUT_SWAP_POLICY_SEED,
-  mayHoldCheckoutSwapPolicy,
+  checkoutSwapSeed,
   PROVISIONING_CHAIN,
   spendingLimitSeed,
   SQUADS_ACCOUNT_STORE,
@@ -186,7 +185,8 @@ export class PrimaryRotationService {
     if (
       account.pendingApprovalChangeIndex ||
       account.pendingSpendingLimitChangeIndex ||
-      account.pendingSwapAccessChangeIndex
+      account.pendingSwapAccessChangeIndex ||
+      account.pendingOtherAssetsChangeIndex
     ) {
       // Every settings change races the same index, and the two rotations
       // write the same signer set on top of that.
@@ -208,12 +208,10 @@ export class PrimaryRotationService {
     }
 
     const settings = await this.chain.readSettings(account.settingsAddress);
+    const checkoutSeed = checkoutSwapSeed(account);
     const moves =
-      mayHoldCheckoutSwapPolicy(account) &&
-      (await this.chain.policyExists(
-        account.settingsAddress,
-        CHECKOUT_SWAP_POLICY_SEED,
-      ));
+      checkoutSeed !== null &&
+      (await this.chain.policyExists(account.settingsAddress, checkoutSeed));
     const checkoutIndex = moves ? settings.transactionIndex + 1n : null;
     const changeIndex = settings.transactionIndex + (moves ? 2n : 1n);
 
@@ -626,11 +624,16 @@ export class PrimaryRotationService {
       });
 
     if (step === 'propose-checkout') {
-      if (!account.pendingPrimarySigner || checkoutIndex === null) {
+      const seed = checkoutSwapSeed(account);
+      if (
+        !account.pendingPrimarySigner ||
+        checkoutIndex === null ||
+        seed === null
+      ) {
         throw new NoRotationInFlightError('no checkout move is staged');
       }
       const { propose } = buildMoveCheckoutSwapPolicy({
-        ...checkoutSwapPolicyOf(this.config, addresses.vault),
+        ...checkoutSwapPolicyOf(this.config, addresses.vault, seed),
         addresses,
         newPrimary: new PublicKey(account.pendingPrimarySigner),
         proposer: approval,
@@ -699,7 +702,11 @@ export class PrimaryRotationService {
         rentPayer,
         policies,
       });
-      if (!(await this.moveIsExecutable(account, checkoutIndex))) {
+      const checkoutSeed = checkoutSwapSeed(account);
+      if (
+        checkoutSeed === null ||
+        !(await this.moveIsExecutable(account, checkoutIndex))
+      ) {
         return { instructions: [rotation] };
       }
       // The move goes first. Executing the swap marks every pending change
@@ -711,12 +718,7 @@ export class PrimaryRotationService {
             transactionIndex: checkoutIndex as bigint,
             signer: approval,
             rentPayer,
-            policies: [
-              derivePolicyAddress(
-                addresses.settings,
-                CHECKOUT_SWAP_POLICY_SEED,
-              ),
-            ],
+            policies: [derivePolicyAddress(addresses.settings, checkoutSeed)],
           }),
           rotation,
         ],

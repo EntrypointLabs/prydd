@@ -799,6 +799,19 @@ export const squadsAccounts = pgTable('squads_accounts', {
    * use it. Null means nothing is staged.
    */
   pendingSwapAccessChangeIndex: text('pending_swap_access_change_index'),
+  /**
+   * The seed of the policy that lets this Account pay with other assets, when
+   * it is not the one signup wrote. Set as the change that creates the policy
+   * is staged, and cleared if that change never lands.
+   */
+  checkoutSwapPolicySeed: bigint('checkout_swap_policy_seed', {
+    mode: 'bigint',
+  }),
+  /**
+   * The change in flight that lets an Account made before paying with other
+   * assets existed start using it. Null means nothing is staged.
+   */
+  pendingOtherAssetsChangeIndex: text('pending_other_assets_change_index'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

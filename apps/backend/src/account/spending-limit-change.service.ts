@@ -47,6 +47,7 @@ import {
   KEY_CHANGE_WAITING,
   OVERLAP_MESSAGE,
   overlapBlocker,
+  stillWaiting,
 } from './change-overlap';
 import { describeSpendingLimit } from './spending-limit.terms';
 
@@ -186,6 +187,19 @@ export class SpendingLimitChangeService {
       throw new SpendingLimitChangeError(
         'this Account has no Spending Limit to remove',
       );
+    }
+    // Both changes would create a policy at the same seed, and whichever
+    // landed second would fail.
+    if (
+      !current &&
+      (await stillWaiting(
+        this.chain,
+        account,
+        settings,
+        account.pendingOtherAssetsChangeIndex,
+      ))
+    ) {
+      throw new SpendingLimitChangeError(OVERLAP_MESSAGE['same-place']);
     }
     const staged: StagedChange = {
       changeIndex: changeIndex.toString(),
@@ -384,7 +398,7 @@ export class SpendingLimitChangeService {
   }
 
   /**
-   * A Swap change may wait beside this one. A rotation or a recovery key
+   * Another change to a policy may wait beside this one. A rotation or a recovery key
    * change may not: landing either cancels whatever is staged behind it.
    */
   private async assertRoomToStart(
@@ -403,14 +417,19 @@ export class SpendingLimitChangeService {
     if (await this.recovery.pendingChange(userId)) {
       throw new SpendingLimitChangeError(KEY_CHANGE_WAITING);
     }
-    const blocker = await overlapBlocker(
-      this.chain,
-      account,
-      settings,
+    for (const index of [
       account.pendingSwapAccessChangeIndex,
-      'proposed',
-    );
-    if (blocker) throw new SpendingLimitChangeError(OVERLAP_MESSAGE[blocker]);
+      account.pendingOtherAssetsChangeIndex,
+    ]) {
+      const blocker = await overlapBlocker(
+        this.chain,
+        account,
+        settings,
+        index,
+        'proposed',
+      );
+      if (blocker) throw new SpendingLimitChangeError(OVERLAP_MESSAGE[blocker]);
+    }
     if (account.pendingSpendingLimitChangeIndex) {
       // Reconciled rather than refused outright: the common case is a change
       // the chain has already settled and nothing has cleared yet.

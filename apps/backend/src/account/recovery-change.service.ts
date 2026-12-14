@@ -501,6 +501,7 @@ function policyChangeIndexes(account: SquadsAccountRow): string[] {
   return [
     account.pendingSpendingLimitChangeIndex,
     account.pendingSwapAccessChangeIndex,
+    account.pendingOtherAssetsChangeIndex,
   ].filter((index): index is string => !!index);
 }
 

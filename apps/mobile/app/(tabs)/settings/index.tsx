@@ -29,6 +29,7 @@ import { ACCOUNT_NAME_MAX_LENGTH, useWalletName } from "@/hooks/useWalletName";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
 import { useBalances } from "@/hooks/useBalances";
 import { useEarnPosition } from "@/hooks/useEarn";
+import { useOtherAssets } from "@/hooks/useOtherAssets";
 import { formatMoney, holdingsBeforeDelete } from "@/utils/balances";
 import { useRouter } from "expo-router";
 import { useToast } from "@/contexts/ToastContext";
@@ -88,6 +89,9 @@ export default function SettingsScreen() {
   const { tokens } = useBalances();
   const { balance: earnBalance } = useEarnPosition();
   const held = holdingsBeforeDelete(tokens, earnBalance);
+  const { data: otherAssets } = useOtherAssets();
+  const offersOtherAssets =
+    otherAssets?.state === "off" || otherAssets?.state === "pending";
 
   const accountAddress = user?.smart_account_address || user?.address;
 
@@ -118,6 +122,15 @@ export default function SettingsScreen() {
           icon: require("@/assets/icons/quick-pay.png"),
           onPress: () => router.push("/settings/spending-limits" as never),
         },
+        ...(offersOtherAssets
+          ? [
+              {
+                label: "Pay with other assets",
+                icon: require("@/assets/icons/swap.png"),
+                onPress: () => router.push("/settings/other-assets" as never),
+              },
+            ]
+          : []),
         {
           label: "Connected Merchants",
           icon: require("@/assets/icons/merchants.png"),

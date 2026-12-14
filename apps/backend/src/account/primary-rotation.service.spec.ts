@@ -153,6 +153,8 @@ function setUp(opts: {
   transactionIndex?: bigint;
   /** Whether the Account carries the checkout-swap policy. */
   checkoutSwap?: boolean;
+  /** Where that policy sits, when it was added after signup. */
+  checkoutSeed?: bigint;
   /** Proposals by index, where a test needs more than one. */
   proposals?: Record<string, ProposalState>;
   /** The seed the Spending Limit sits at, or null once it was removed. */
@@ -184,7 +186,8 @@ function setUp(opts: {
       Promise.resolve(
         seed === limitSeed ||
           seed === ABOVE_LIMIT_POLICY_SEED ||
-          (seed === CHECKOUT_SWAP_POLICY_SEED && (opts.checkoutSwap ?? false)),
+          (seed === (opts.checkoutSeed ?? CHECKOUT_SWAP_POLICY_SEED) &&
+            (opts.checkoutSwap ?? false)),
       ),
     readSpendingLimit: (_settings: string, seed: bigint) => {
       if (seed !== limitSeed) {
@@ -453,12 +456,13 @@ describe('PrimaryRotationService with the checkout-swap policy', () => {
     statusTimestamp: 0n,
     ...patch,
   });
-  const paired = () =>
+  const paired = (patch: Partial<SquadsAccountRow> = {}) =>
     account({
       pendingPrimarySigner: NEW_PRIMARY,
       pendingPrimaryProviderId: NEW_DID,
       pendingPrimaryCheckoutChangeIndex: '8',
       pendingPrimaryChangeIndex: '9',
+      ...patch,
     });
 
   it('stages the move one index below the swap, voting as it proposes', async () => {
@@ -509,6 +513,21 @@ describe('PrimaryRotationService with the checkout-swap policy', () => {
     expect(plan.step).toBe('execute');
     expect(plan.checkoutChangeIndex).toBe('8');
     expect(compiled.at(-1)).toHaveLength(2);
+  });
+
+  it('moves a policy that was added after signup from where it sits', async () => {
+    const row = paired({ checkoutSwapPolicySeed: 5n });
+    const { service, compiled } = setUp({
+      row,
+      checkoutSwap: true,
+      checkoutSeed: 5n,
+      proposals: { '8': proposal(), '9': proposal() },
+    });
+    await service.next(USER);
+    const [move] = compiled.at(-1)!;
+    expect(move.keys.map((key) => key.pubkey.toBase58())).toContain(
+      policyAt(row, 5n).toBase58(),
+    );
   });
 
   it('lands the swap alone when the move was rejected', async () => {

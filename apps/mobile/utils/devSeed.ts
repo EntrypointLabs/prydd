@@ -4,6 +4,7 @@ import type {
   AccountResponse,
   ProvisioningStep,
   BalancesResponse,
+  OtherAssetsStatus,
   StagedChange,
   ListSessionsResponse,
   PrepareTransferResponse,
@@ -652,6 +653,25 @@ export function seedPendingChange(): StagedChange | null {
     executableAt: new Date(Date.now() + 23.5 * 3600 * 1000).toISOString(),
     selfInitiated: state === "self",
     kind: state === "self" ? "recovery_key" : null,
+  };
+}
+
+/**
+ * How far the demo Account has got with paying with other assets.
+ *
+ * `EXPO_PUBLIC_SEED_OTHER_ASSETS` is `off`, `pending` or `ready`. Without it
+ * the demo shows the app as it is while the feature is switched off.
+ */
+export function seedOtherAssets(): OtherAssetsStatus {
+  const state = process.env.EXPO_PUBLIC_SEED_OTHER_ASSETS;
+  if (state === "pending") {
+    return {
+      state,
+      executableAt: new Date(Date.now() + 23.5 * 3600 * 1000).toISOString(),
+    };
+  }
+  return {
+    state: state === "off" || state === "ready" ? state : "unavailable",
   };
 }
 

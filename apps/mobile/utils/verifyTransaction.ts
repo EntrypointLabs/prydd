@@ -168,8 +168,27 @@ export function checkoutSwapConfig(): ExpectedCheckoutSwap | null {
   }
 }
 
-/** Where every Account keeps its checkout-swap rule, as for the above-limit rule. */
+/** Where signup puts the checkout-swap rule, as for the above-limit rule. */
 const CHECKOUT_SWAP_POLICY_SEED = 3n;
+
+/**
+ * How many places past that one are looked in. Each limit removed and set
+ * again moves the next free place along by one.
+ */
+const CHECKOUT_SWAP_SEED_REACH = 32n;
+
+/**
+ * Whether a policy is somewhere the checkout rule can live: where signup puts
+ * it, or later on an Account that turned it on afterwards. Never where signup
+ * puts the two spending rules.
+ */
+function mayHoldCheckoutRule(policy: PublicKey, settings: PublicKey): boolean {
+  for (let i = 0n; i < CHECKOUT_SWAP_SEED_REACH; i++) {
+    const seed = CHECKOUT_SWAP_POLICY_SEED + i;
+    if (policy.equals(derivePolicyAddress(settings, seed))) return true;
+  }
+  return false;
+}
 
 interface Budget {
   policyCreates: number;
@@ -554,7 +573,7 @@ function votesFor(
   return proposal === pinned ? null : "it approves a different change";
 }
 
-export interface ExpectedSwapAccess {
+export interface ExpectedPolicyUpgrade {
   vault: string;
   /** The Account's two spending keys, which the rule must go on naming. */
   primary: string;
@@ -573,8 +592,55 @@ export interface ExpectedSwapAccess {
  */
 export function checkSwapAccess(
   base64: string,
-  expected: ExpectedSwapAccess,
+  expected: ExpectedPolicyUpgrade,
   staged: StagedSettingsChange | null = null
+): string | null {
+  return policyUpgradeMismatch(base64, expected, staged, (actions, settings) =>
+    swapRewriteMismatch(
+      actions,
+      [expected.primary, expected.approval],
+      settings
+    )
+  );
+}
+
+/**
+ * Returns the reason a step of turning on paying with other assets does not
+ * match, or null when it does.
+ *
+ * The change may add the one checkout rule this build agrees to and nothing
+ * else. Where the rule is kept is not checked: the program only accepts the
+ * next free place, and a rule with these exact terms is safe in any of them.
+ */
+export function checkOtherAssets(
+  base64: string,
+  expected: ExpectedPolicyUpgrade & { rule: ExpectedCheckoutSwap },
+  staged: StagedSettingsChange | null = null
+): string | null {
+  return policyUpgradeMismatch(base64, expected, staged, (actions) => {
+    const [action, ...others] = actions;
+    if (!action || others.length > 0 || action.kind !== "policy-create") {
+      return "it changes more than paying with other assets needs";
+    }
+    return checkoutRuleMismatch(action.terms, expected.rule, {
+      vault: expected.vault,
+      signers: { primary: expected.primary },
+    });
+  });
+}
+
+/**
+ * Holds any step of a one-policy change to `ruleMismatch`, whether the step
+ * carries the change itself or only votes on it.
+ */
+function policyUpgradeMismatch(
+  base64: string,
+  expected: ExpectedPolicyUpgrade,
+  staged: StagedSettingsChange | null,
+  ruleMismatch: (
+    actions: readonly SettingsChangeAction[],
+    settings: PublicKey
+  ) => string | null
 ): string | null {
   let description: TransactionDescription;
   try {
@@ -585,9 +651,9 @@ export function checkSwapAccess(
 
   const keys = [expected.primary, expected.approval];
   // The steps after staging carry an approval or the execute and no actions,
-  // so what they act on is not in the message. It is held to the same rewrite
-  // as read from the chain: any other change waiting on this Account could
-  // otherwise be passed off as the next step of turning Swap on.
+  // so what they act on is not in the message. It is held to the same rule as
+  // read from the chain: any other change waiting on this Account could
+  // otherwise be passed off as the next step of this one.
   if (description.kind === "vote") {
     if (description.vault.toBase58() !== expected.vault) {
       return "it approves a change on another account";
@@ -603,7 +669,7 @@ export function checkSwapAccess(
     if (!staged || !staged.proposal.equals(description.proposal)) {
       return "the change it approves could not be read";
     }
-    return swapRewriteMismatch(staged.actions, keys, description.settings);
+    return ruleMismatch(staged.actions, description.settings);
   }
   if (description.kind !== "settings") {
     return description.kind === "unknown"
@@ -620,7 +686,7 @@ export function checkSwapAccess(
   ) {
     return "it carries a vote that is not this account's";
   }
-  return swapRewriteMismatch(description.actions, keys, description.settings);
+  return ruleMismatch(description.actions, description.settings);
 }
 
 /**
@@ -827,11 +893,7 @@ function checkoutSwapMoveAllowed(
   if (!rule || budget.checkoutSwapMoves <= 0) {
     return "it rewrites a checkout rule that was not part of this change";
   }
-  if (
-    !action.policy.equals(
-      derivePolicyAddress(settings, CHECKOUT_SWAP_POLICY_SEED)
-    )
-  ) {
+  if (!mayHoldCheckoutRule(action.policy, settings)) {
     return "it rewrites a checkout rule in a different place";
   }
   const mismatch = checkoutRuleMismatch(action.terms, rule, expected);
@@ -844,7 +906,7 @@ function checkoutSwapMoveAllowed(
 function checkoutRuleMismatch(
   terms: PolicyTerms,
   rule: ExpectedCheckoutSwap,
-  expected: ExpectedSettings
+  expected: { vault: string; signers: { primary: string } }
 ): string | null {
   if (terms.kind !== "program-interaction" || !terms.checkoutSwap) {
     return "it sets up a different kind of checkout rule";

@@ -973,11 +973,16 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
   };
   const signers = { primary: newPrimary.toBase58(), approval: keys.approval };
   const moveOf = (
-    over: { guard?: PublicKey; owner?: PublicKey; primary?: PublicKey } = {}
+    over: {
+      guard?: PublicKey;
+      owner?: PublicKey;
+      primary?: PublicKey;
+      seed?: bigint;
+    } = {}
   ) =>
     buildMoveCheckoutSwapPolicy({
       addresses,
-      seed: 3n,
+      seed: over.seed ?? 3n,
       guard: over.guard ?? guard,
       terms: {
         settlementMint: USDC,
@@ -1046,6 +1051,19 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
   it("accepts the move to the new passkey beside Prydd's guard", () => {
     expect(checkSettings(propose(), moving)).toBeNull();
   });
+
+  it("accepts the move where turning it on later put the rule", () => {
+    expect(checkSettings(propose(moveOf({ seed: 5n })), moving)).toBeNull();
+  });
+
+  it.each([1n, 2n])(
+    "refuses a move written over the spending rule at seed %s",
+    (seed) => {
+      expect(checkSettings(propose(moveOf({ seed })), moving)).toBe(
+        "it rewrites a checkout rule in a different place"
+      );
+    }
+  );
 
   it("refuses the move when this build was not configured for it", () => {
     expect(
