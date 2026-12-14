@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import type { INestApplication, ExecutionContext } from '@nestjs/common';
 import type { Server } from 'node:http';
 import { Pool } from 'pg';
@@ -15,6 +15,7 @@ import { DbModule } from '../db/db.module';
 import { DbService } from '../db/db.service';
 import { ConsumerAuthGuard } from '../auth/consumer-auth.guard';
 import { FiatModule } from './fiat.module';
+import { FIAT_STORE, PgFiatStore, type FiatStore } from './fiat.repository';
 import { SolanaModule } from '../solana/solana.module';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import * as schema from '../db/schema';
@@ -178,5 +179,97 @@ describePg('fiat HTTP + PostgreSQL', () => {
       .post(`/fiat/orders/${id}/simulate`)
       .send({ event: 'complete', idempotencyKey: 'late-completion-1' })
       .expect(409);
+  });
+
+  it('selects only the orders a provider can still change', async () => {
+    const day = 24 * 60 * 60_000;
+    const add = async (
+      id: string,
+      status: string,
+      ageDays: number,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const created = new Date(Date.now() - ageDays * day);
+      await pool.query(
+        'INSERT INTO fiat_quotes (id, user_id, payload) VALUES ($1, $2, $3)',
+        [`quote-${id}`, 'bob', {}],
+      );
+      await pool.query(
+        'INSERT INTO fiat_orders (id, user_id, quote_id, idempotency_key, request_hash, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [
+          id,
+          'bob',
+          `quote-${id}`,
+          `key-${id}`,
+          'hash',
+          { id, status, route: { direction: 'send' }, ...extra },
+          created,
+        ],
+      );
+    };
+    await add('old-processing', 'processing', 40);
+    await add('old-review', 'needs_attention', 40);
+    await add('old-returning', 'return_pending', 40);
+    await add('old-creating', 'creating', 40);
+    await add('new-unpaid', 'awaiting_payment', 1);
+    await add('new-expired', 'expired', 1);
+    await add('refund-unknown', 'returned', 5);
+    await add('simulated', 'processing', 1, { simulation: true });
+    await add('expired-send', 'expired', 4);
+    await add('old-expired-send', 'expired', 20);
+    await add('old-unpaid-deposit', 'awaiting_payment', 4, {
+      route: { direction: 'receive' },
+    });
+    await add('refund-known', 'returned', 5, { refundSignature: 'sig' });
+    await add('refund-too-old', 'returned', 20);
+    await add('deposit-returned', 'returned', 5, {
+      route: { direction: 'receive' },
+    });
+    await add('done', 'completed', 1);
+    await add('failed', 'failed', 1);
+
+    const rows = await app
+      .get<FiatStore>(FIAT_STORE)
+      .open(new Date(Date.now() - 3 * day), new Date(Date.now() - 14 * day));
+    expect(rows.map((row) => row.order.id).sort()).toEqual([
+      'expired-send',
+      'new-expired',
+      'new-unpaid',
+      'old-creating',
+      'old-processing',
+      'old-returning',
+      'old-review',
+      'refund-unknown',
+    ]);
+  });
+
+  it('lets only one server recheck at a time, and the next run go ahead', async () => {
+    const servers = await Promise.all(
+      [1, 2].map(async () => {
+        const db = new DbService(
+          new ConfigService({
+            DATABASE_URL: process.env.FIAT_PG_TEST_DATABASE_URL,
+          }),
+        );
+        await db.onModuleInit();
+        return { db, store: new PgFiatStore(db) };
+      }),
+    );
+    const [first, second] = servers;
+    try {
+      const skipped = jest.fn(() => Promise.resolve());
+      const ran = await first.store
+        .recheckOnce(async () => {
+          expect(await second.store.recheckOnce(skipped)).toBe(false);
+          throw new Error('stopped');
+        })
+        .catch((error: Error) => error.message);
+      expect(ran).toBe('stopped');
+      expect(skipped).not.toHaveBeenCalled();
+      expect(await second.store.recheckOnce(skipped)).toBe(true);
+      expect(skipped).toHaveBeenCalledTimes(1);
+    } finally {
+      await Promise.all(servers.map(({ db }) => db.onModuleDestroy()));
+    }
   });
 });

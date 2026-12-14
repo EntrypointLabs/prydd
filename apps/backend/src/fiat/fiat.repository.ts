@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, or, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
 import { DbService } from '../db/db.service';
 import {
@@ -26,6 +26,15 @@ export interface FiatStore {
   ): Promise<StoredFiatOrder | null>;
   /** Any owner's order, for callbacks that prove themselves another way. */
   byId(orderId: string): Promise<StoredFiatOrder | null>;
+  /**
+   * Orders whose outcome a provider may still change. An unfinished order is
+   * returned however old it is. One that is unpaid or expired, or a returned
+   * send whose refund transfer is unknown, only while it was created since
+   * `depositsSince` or `sendsSince`.
+   */
+  open(depositsSince: Date, sendsSince: Date): Promise<StoredFiatOrder[]>;
+  /** Runs `fn` unless any server is already running it; false when skipped. */
+  recheckOnce(fn: () => Promise<void>): Promise<boolean>;
   create(row: StoredFiatOrder): Promise<boolean>;
   save(row: StoredFiatOrder): Promise<void>;
   vault(userId: string): Promise<string | null>;
@@ -116,6 +125,39 @@ export class PgFiatStore implements FiatStore {
       .from(fiatOrders)
       .where(eq(fiatOrders.id, orderId));
     return row ? this.unpack(row) : null;
+  }
+  async open(depositsSince: Date, sendsSince: Date) {
+    const status = sql`${fiatOrders.payload}->>'status'`;
+    const isSend = sql`${fiatOrders.payload}->'route'->>'direction' = 'send'`;
+    const rows = await this.db.client
+      .select()
+      .from(fiatOrders)
+      .where(
+        and(
+          sql`coalesce((${fiatOrders.payload}->>'simulation')::boolean, false) = false`,
+          or(
+            sql`${status} in ('creating', 'processing', 'needs_attention', 'return_pending')`,
+            and(
+              sql`${status} in ('awaiting_payment', 'expired')`,
+              or(
+                gte(fiatOrders.createdAt, depositsSince),
+                and(isSend, gte(fiatOrders.createdAt, sendsSince)),
+              ),
+            ),
+            and(
+              sql`${status} = 'returned'`,
+              isSend,
+              sql`${fiatOrders.payload}->>'refundSignature' is null`,
+              gte(fiatOrders.createdAt, sendsSince),
+            ),
+          ),
+        ),
+      )
+      .orderBy(desc(fiatOrders.createdAt));
+    return rows.map((row) => this.unpack(row));
+  }
+  recheckOnce(fn: () => Promise<void>) {
+    return this.db.tryAdvisoryLock('fiat:recheck', fn);
   }
   async create(row: StoredFiatOrder) {
     const inserted = await this.db.client

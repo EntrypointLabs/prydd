@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as schema from './schema';
 
@@ -143,24 +143,51 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
         'SELECT pg_advisory_lock(hashtextextended($1, 0))',
         [key],
       );
-      try {
-        const scope = { client: drizzle(connection, { schema }), active: true };
-        try {
-          // Every service reached by fn uses this connection too. Waiters may
-          // fill the pool without preventing the holder from making progress.
-          return await this.connectionScope.run(scope, fn);
-        } finally {
-          // Detached work must return to the pool after the lock is released.
-          scope.active = false;
-        }
-      } finally {
-        await connection.query(
-          'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
-          [key],
-        );
-      }
+      return await this.runLocked(connection, key, fn);
     } finally {
       connection.release();
+    }
+  }
+
+  /**
+   * Like `withAdvisoryLock`, but runs nothing and returns false when another
+   * caller holds the lock: for work that only needs doing once.
+   */
+  async tryAdvisoryLock(
+    key: string,
+    fn: () => Promise<void>,
+  ): Promise<boolean> {
+    const connection = await this.pool.connect();
+    try {
+      const { rows } = await connection.query<{ locked: boolean }>(
+        'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked',
+        [key],
+      );
+      if (!rows[0]?.locked) return false;
+      await this.runLocked(connection, key, fn);
+      return true;
+    } finally {
+      connection.release();
+    }
+  }
+
+  private async runLocked<T>(
+    connection: PoolClient,
+    key: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const scope = { client: drizzle(connection, { schema }), active: true };
+    try {
+      // Every service reached by fn uses this connection too. Waiters may
+      // fill the pool without preventing the holder from making progress.
+      return await this.connectionScope.run(scope, fn);
+    } finally {
+      // Detached work must return to the pool after the lock is released.
+      scope.active = false;
+      await connection.query(
+        'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
+        [key],
+      );
     }
   }
 }
