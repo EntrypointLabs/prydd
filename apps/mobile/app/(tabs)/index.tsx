@@ -10,6 +10,9 @@ import { SendModal } from "@/components/ui/organisms/modals/SendModal";
 import { ReceiveModal } from "@/components/ui/organisms/modals/ReceiveModal";
 import { QRCodeModal } from "@/components/ui/organisms/modals/QRCodeModal";
 import { useFeature } from "@/hooks/useFeature";
+import { useAwaitingPayments } from "@/hooks/useAwaitingPayments";
+import { useTransfersInfinite } from "@/hooks/useTransfers";
+import { useOtherAssets } from "@/hooks/useOtherAssets";
 import { usePalette } from "@/hooks/usePalette";
 import { useModalFlow } from "@/contexts/ModalFlowContext";
 import { BalanceChart } from "@/components/ui/organisms/BalanceChart";
@@ -34,6 +37,7 @@ import {
   type StatusItem,
 } from "@/components/ui/organisms/home/StatusCarousel";
 import { homeNudges, type NudgeKey } from "@/utils/homeNudges";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import {
   registerTourScrollReset,
@@ -65,6 +69,9 @@ import type { CountryCard } from "@/utils/countryCards";
 import type { DisplayRates } from "@/utils/displayRates";
 import { formatLocalAmount, formatRateLabel } from "@/utils/displayRates";
 import { analytics } from "@/utils/analytics";
+import { apiClient } from "@/utils/apiClient";
+import { MY_NAME_KEY } from "@/utils/names";
+import { usePendingSwaps } from "@/utils/pendingSwaps";
 
 // Lifts the 31pt header controls to a 47pt target without growing them.
 const HEADER_HIT_SLOP = 8;
@@ -86,6 +93,9 @@ const CARD_DROP = 12;
 
 const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
   tour: { art: "phone" },
+  "prydd-name": { art: "name" },
+  "invite-friends": { art: "invite" },
+  "pay-with-any-token": { art: "convert" },
   earn: { art: "earn" },
   "bank-payout": { art: "bank" },
 };
@@ -219,10 +229,44 @@ function HomeScreenContent() {
   const guideNudgesEnabled = useFeature("guideNudges");
   const tourSeen = useGuideSeen("home-tour");
   const { sessionTier } = useAuth();
+  const activity = useTransfersInfinite();
+  const awaiting = useAwaitingPayments();
+  const pendingSwaps = usePendingSwaps();
+  const hasNoActivity =
+    activity.isSuccess &&
+    !activity.hasNextPage &&
+    activity.data.pages.every(
+      (page) =>
+        !page.fromChainFallback &&
+        page.transfers.length === 0 &&
+        page.events.length === 0
+    ) &&
+    (sessionTier !== "full" ||
+      (awaiting.isSuccess && awaiting.data.length === 0)) &&
+    !pendingSwaps.some((swap) => swap.account === address && !swap.payout);
+  const hasFullAccount = sessionTier === "full" && !!address;
+  const myName = useQuery({
+    queryKey: MY_NAME_KEY,
+    queryFn: () => apiClient.getMyName(),
+    enabled: hasFullAccount,
+  });
+  const otherAssets = useOtherAssets();
   const earnHeadlineApy = useEarnHeadlineApy();
   const nudges: StatusItem[] = homeNudges({
     tourPending:
       guideNudgesEnabled && tourSeen === false && sessionTier === "full",
+    canCreatePryddName:
+      hasFullAccount &&
+      myName.isSuccess &&
+      myName.data.claimsOpen &&
+      !myName.data.name,
+    canInviteFriends: hasFullAccount,
+    // The server reports "off" only while the rollout is on and this
+    // Account still needs to enable it. New Accounts get it at signup.
+    otherAssetsState:
+      hasFullAccount && otherAssets.isSuccess
+        ? otherAssets.data.state
+        : undefined,
     cashUsd: known ? portfolio.cashUsd : null,
     earnUsd: earnBalance,
     earnDepositsEnabled,
@@ -237,18 +281,28 @@ function HomeScreenContent() {
     ...NUDGE_ART[nudge.key],
     onPress: () => {
       analytics.track("nudge_tapped", { nudge: nudge.key });
-      if (nudge.key === "tour") {
-        requestHomeTour();
-        return;
+      switch (nudge.key) {
+        case "tour":
+          requestHomeTour();
+          return;
+        case "prydd-name":
+          router.push("/name");
+          return;
+        case "invite-friends":
+          router.push("/invite");
+          return;
+        case "pay-with-any-token":
+          router.push("/settings/other-assets");
+          return;
+        case "earn":
+          router.push("/earn");
+          return;
+        case "bank-payout":
+          gateSend(() => {
+            setSendMode("bank");
+            sendFlowModalRef.current?.present();
+          });
       }
-      if (nudge.key === "earn") {
-        router.push("/earn");
-        return;
-      }
-      gateSend(() => {
-        setSendMode("bank");
-        sendFlowModalRef.current?.present();
-      });
     },
   }));
   const dayChange =
@@ -465,7 +519,9 @@ function HomeScreenContent() {
                 known && !hasBalance && holdings.length === 0
                   ? {
                       key: "empty-account",
-                      title: "No activity yet",
+                      title: hasNoActivity
+                        ? "No activity yet"
+                        : "Your balance is empty",
                       subtitle: swapEnabled
                         ? "Your money and assets show up here"
                         : "Your money shows up here",
