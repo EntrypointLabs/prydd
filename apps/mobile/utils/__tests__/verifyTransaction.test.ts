@@ -1113,11 +1113,16 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
         signer: approval,
       }),
     ]);
+  const heldAt = (seed: bigint) => ({
+    policy: derivePolicyAddress(addresses.settings, seed),
+    settings: addresses.settings,
+  });
   const moving = {
     vault,
     signers,
     transactionIndex: "8",
     checkoutSwapMove: rule,
+    heldCheckoutRule: heldAt(3n),
   };
   const execute = (indexes = [8n, 9n]) =>
     compile(
@@ -1135,6 +1140,7 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
     signers,
     transactionIndex: "9",
     checkoutSwapMove: rule,
+    heldCheckoutRule: heldAt(3n),
     pairedMove: { transactionIndex: "8", staged: move },
   });
 
@@ -1145,29 +1151,23 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
   it.each([5n, 40n])(
     "accepts the move where turning it on later put the rule, seed %s",
     (seed) => {
-      const at = { ...moving, checkoutPolicySeed: seed.toString() };
+      const at = { ...moving, heldCheckoutRule: heldAt(seed) };
       expect(checkSettings(propose(moveOf({ seed })), at)).toBeNull();
     }
   );
 
-  it("refuses a move of a rule other than the one it was said to be", () => {
-    const reason = "it rewrites a checkout rule in a different place";
-    const move = propose(moveOf({ seed: 5n }));
-    expect(checkSettings(move, moving)).toBe(reason);
-    expect(checkSettings(move, { ...moving, checkoutPolicySeed: "4" })).toBe(
-      reason
-    );
-  });
-
-  it.each([1n, 2n])(
-    "refuses a move written over the spending rule at seed %s",
-    (seed) => {
-      const at = { ...moving, checkoutPolicySeed: seed.toString() };
-      expect(checkSettings(propose(moveOf({ seed })), at)).toBe(
-        "it rewrites a checkout rule in a different place"
+  it("refuses a move over anything the chain does not hold as the checkout rule", () => {
+    const reason = "it rewrites a rule that is not the checkout rule";
+    const elsewhere = { ...heldAt(3n), settings: destination };
+    for (const heldCheckoutRule of [null, undefined, heldAt(4n), elsewhere]) {
+      expect(checkSettings(propose(), { ...moving, heldCheckoutRule })).toBe(
+        reason
+      );
+      expect(checkSettings(execute(), { ...landing(), heldCheckoutRule })).toBe(
+        reason
       );
     }
-  );
+  });
 
   it("refuses the move when this build was not configured for it", () => {
     expect(

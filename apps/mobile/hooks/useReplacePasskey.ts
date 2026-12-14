@@ -5,6 +5,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { toByteArray, fromByteArray } from "base64-js";
+import type { PublicKey } from "@solana/web3.js";
 import { Buffer } from "buffer";
 
 import { ACCOUNT_QUERY_KEY, useAccount } from "@/hooks/useAccount";
@@ -16,10 +17,13 @@ import {
   assertSettings,
   assertStopsWaiting,
   checkoutSwapConfig,
+  onlyRewrite,
   pairedProposals,
+  rewrittenPolicy,
   stoppedProposals,
 } from "@/utils/verifyTransaction";
 import {
+  fetchCheckoutSwapPolicy,
   fetchStagedSettingsChange,
   ROLE_PERMISSIONS,
 } from "@prydd/smart-account";
@@ -86,7 +90,9 @@ export async function runPrimaryRotation(
         signers,
         transactionIndex: plan.checkoutChangeIndex,
         checkoutSwapMove: checkoutSwapConfig() ?? undefined,
-        checkoutPolicySeed: plan.checkoutPolicySeed,
+        heldCheckoutRule: await readCheckoutRule(
+          rewrittenPolicy(plan.unsignedTxBase64, account.address)
+        ),
       });
     } else {
       // Only the execute may land the move, and only beside the swap.
@@ -94,6 +100,10 @@ export async function runPrimaryRotation(
         plan.step === "execute" && plan.checkoutChangeIndex
           ? plan.checkoutChangeIndex
           : null;
+      const move =
+        paired === null
+          ? null
+          : await readMove(plan.unsignedTxBase64, account.address);
       assertSettings(plan.unsignedTxBase64, {
         vault: account.address,
         signers,
@@ -104,10 +114,12 @@ export async function runPrimaryRotation(
         transactionIndex: plan.changeIndex,
         ...(paired && {
           checkoutSwapMove: checkoutSwapConfig() ?? undefined,
-          checkoutPolicySeed: plan.checkoutPolicySeed,
+          heldCheckoutRule: await readCheckoutRule(
+            move && onlyRewrite(move.actions)
+          ),
           pairedMove: {
             transactionIndex: paired,
-            staged: await readMove(plan.unsignedTxBase64, account.address),
+            staged: move,
           },
         }),
       });
@@ -140,6 +152,11 @@ async function readMove(unsignedTxBase64: string, vault: string) {
     paired.settings,
     paired.proposals[0]
   );
+}
+
+/** The rule a move replaces, as the chain holds it now. */
+async function readCheckoutRule(policy: PublicKey | null) {
+  return policy && fetchCheckoutSwapPolicy(getSolanaConnection(), policy);
 }
 
 /** What each change a vote stops would have done, read the same way. */

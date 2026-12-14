@@ -2096,6 +2096,34 @@ export async function fetchStagedSettingsChange(
   };
 }
 
+/** A checkout-swap policy an Account holds. */
+export interface HeldCheckoutSwapPolicy {
+  policy: PublicKey;
+  settings: PublicKey;
+}
+
+/**
+ * The checkout-swap policy kept at `policy`, or null when nothing is there or
+ * it is any other kind of policy.
+ *
+ * A rewrite names only an address, and its terms say what the policy becomes,
+ * not what it was. This is what it was.
+ */
+export async function fetchCheckoutSwapPolicy(
+  connection: Connection,
+  policy: PublicKey,
+): Promise<HeldCheckoutSwapPolicy | null> {
+  const info = await connection.getAccountInfo(policy);
+  if (!isSquadsAccount(info, squadsAccounts.policyDiscriminator)) return null;
+  const [held] = squadsAccounts.Policy.fromAccountInfo(info);
+  const { policyState, settings } = held;
+  return policyState.__kind === "ProgramInteraction" &&
+    policyState.fields[0].spendingLimits.length === 0 &&
+    readCheckoutSwapPolicy({ ...policyState.fields[0], spendingLimits: [] })
+    ? { policy, settings }
+    : null;
+}
+
 function isSquadsAccount(
   info: AccountInfo<Buffer> | null,
   discriminator: readonly number[],

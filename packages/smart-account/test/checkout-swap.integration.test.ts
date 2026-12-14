@@ -14,6 +14,7 @@ import { join } from "node:path";
 import {
   AddressLookupTableAccount,
   ComputeBudgetProgram,
+  type Connection,
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
@@ -40,6 +41,7 @@ import {
   CHECKOUT_SWAP_CONSTRAINTS,
   decodeSpendingLimit,
   derivePolicyAddress,
+  fetchCheckoutSwapPolicy,
   JUPITER_ROUTE_ACCOUNTS,
   minimumAmountOut,
   SETTINGS_TIME_LOCK_SECONDS,
@@ -641,6 +643,40 @@ describe.skipIf(!HAVE_FIXTURES)("paying a merchant from any held token", () => {
     );
     expect(failed(result), logsOf(result)).toBe(false);
     expect(balanceOf(h, h.settlementAccount)).toBe(amount);
+  });
+
+  it("is told apart from the two spending rules, before and after it moves", async () => {
+    const h = setUp(BONK_TO_USDC, { atSignup: true });
+    const connection = {
+      getAccountInfo: (address: PublicKey) => {
+        const account = h.svm.getAccount(address);
+        return Promise.resolve(
+          account && {
+            ...account,
+            data: Buffer.from(account.data),
+            owner: new PublicKey(account.owner),
+          },
+        );
+      },
+    } as unknown as Connection;
+    const held = { policy: h.checkoutPolicy, settings: h.addresses.settings };
+    const read = (policy: PublicKey) =>
+      fetchCheckoutSwapPolicy(connection, policy);
+
+    await expect(read(h.checkoutPolicy)).resolves.toEqual(held);
+    for (const seed of [1n, 2n]) {
+      const rule = derivePolicyAddress(h.addresses.settings, seed);
+      expect(h.svm.getAccount(rule)).not.toBeNull();
+      await expect(read(rule)).resolves.toBeNull();
+    }
+    await expect(read(h.addresses.settings)).resolves.toBeNull();
+    await expect(read(Keypair.generate().publicKey)).resolves.toBeNull();
+
+    const staged = stageRecovery(h, Keypair.generate().publicKey);
+    setClock(h, h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1);
+    const landed = send(h, [staged.move, staged.rotation], [h.approval]);
+    expect(failed(landed), logsOf(landed)).toBe(false);
+    await expect(read(h.checkoutPolicy)).resolves.toEqual(held);
   });
 
   it("moves to the recovered passkey in the same wait as the recovery", () => {

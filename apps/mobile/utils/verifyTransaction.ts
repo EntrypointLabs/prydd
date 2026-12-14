@@ -11,6 +11,7 @@ import {
   TOKEN_PROGRAM_ID,
   type PolicyTerms,
   type SettingsChangeAction,
+  type HeldCheckoutSwapPolicy,
   type StagedSettingsChange,
   type TransactionDescription,
   type Vote,
@@ -127,10 +128,11 @@ export interface ExpectedSettings {
    */
   checkoutSwapMove?: ExpectedCheckoutSwap;
   /**
-   * Where the rule being moved sits, for an Account that turned it on after
-   * signup. Absent, it is where signup puts it.
+   * The checkout-swap rule the move replaces, as this phone read it from the
+   * chain, or null when what is there is not one. The move's own terms only
+   * say what the rule becomes.
    */
-  checkoutPolicySeed?: string;
+  heldCheckoutRule?: HeldCheckoutSwapPolicy | null;
   /**
    * The change that moves the checkout-swap rule, executed just before
    * `transactionIndex` in the same message. The move as read from the chain
@@ -175,23 +177,6 @@ export function checkoutSwapConfig(): ExpectedCheckoutSwap | null {
 
 /** Where signup puts the checkout-swap rule, as for the above-limit rule. */
 const CHECKOUT_SWAP_POLICY_SEED = 3n;
-
-/**
- * Whether `policy` is the checkout rule at the place it was said to be. The
- * place comes from the server and only counts once it derives to this very
- * address. It is never where signup puts the two spending rules.
- */
-function isCheckoutRule(
-  policy: PublicKey,
-  settings: PublicKey,
-  seed = CHECKOUT_SWAP_POLICY_SEED.toString()
-): boolean {
-  const place = BigInt(seed);
-  return (
-    place >= CHECKOUT_SWAP_POLICY_SEED &&
-    policy.equals(derivePolicyAddress(settings, place))
-  );
-}
 
 interface Budget {
   policyCreates: number;
@@ -958,8 +943,9 @@ function checkoutSwapMoveAllowed(
   if (!rule || budget.checkoutSwapMoves <= 0) {
     return "it rewrites a checkout rule that was not part of this change";
   }
-  if (!isCheckoutRule(action.policy, settings, expected.checkoutPolicySeed)) {
-    return "it rewrites a checkout rule in a different place";
+  const held = expected.heldCheckoutRule;
+  if (!held?.policy.equals(action.policy) || !held.settings.equals(settings)) {
+    return "it rewrites a rule that is not the checkout rule";
   }
   const mismatch = checkoutRuleMismatch(action.terms, rule, expected);
   if (mismatch) return mismatch;
@@ -1163,6 +1149,27 @@ function pairedExecuteMismatch(
     checkoutSwapMoves: 1,
   };
   return actionAllowed(action, expected, budget, description.settings);
+}
+
+/** The one rule a settings change rewrites, or null when it is anything else. */
+export function rewrittenPolicy(base64: string, vault: string) {
+  try {
+    const description = describe(base64, vault);
+    return description.kind === "settings"
+      ? onlyRewrite(description.actions)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function onlyRewrite(
+  actions: readonly SettingsChangeAction[]
+): PublicKey | null {
+  const [action] = actions;
+  return actions.length === 1 && action?.kind === "policy-update"
+    ? action.policy
+    : null;
 }
 
 /**

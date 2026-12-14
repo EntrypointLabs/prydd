@@ -10,10 +10,12 @@ export {
 export {
   deriveVaultAddress,
   describeTransaction,
+  fetchCheckoutSwapPolicy,
   fetchStagedSettingsChange,
   type CheckoutSwapDescription,
   type DescribeContext,
   type DescribedCheckoutSwapPayment,
+  type HeldCheckoutSwapPolicy,
   type DescribedSwapPayment,
   type DescribedSpendRoute,
   type PolicyTerms,

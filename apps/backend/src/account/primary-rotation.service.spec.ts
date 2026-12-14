@@ -570,8 +570,7 @@ describe('PrimaryRotationService with the checkout-swap policy', () => {
       checkoutSeed: 5n,
       proposals: { '8': proposal(), '9': proposal() },
     });
-    const plan = await service.next(USER);
-    expect(plan.checkoutPolicySeed).toBe('5');
+    await service.next(USER);
     const [move] = compiled.at(-1)!;
     expect(move.keys.map((key) => key.pubkey.toBase58())).toContain(
       policyAt(row, 5n).toBase58(),

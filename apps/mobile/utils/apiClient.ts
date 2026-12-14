@@ -450,7 +450,6 @@ export const PrimaryRotationStepSchema = z.object({
   executableAt: z.string().optional(),
   newPrimarySigner: z.string().optional(),
   checkoutChangeIndex: z.string().optional(),
-  checkoutPolicySeed: z.string().regex(/^\d+$/).optional(),
 });
 export type PrimaryRotationStep = z.infer<typeof PrimaryRotationStepSchema>;
 
