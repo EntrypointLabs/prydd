@@ -40,4 +40,18 @@ describe('Checkout result disclosure', () => {
     expect(html).toContain('This order was canceled');
     expect(html).not.toContain('try again');
   });
+
+  it('mentions other assets only after a paid order, and only when told to', () => {
+    const note = 'pay with other assets';
+    const html = (props: Parameters<typeof Result>[0]) =>
+      renderToStaticMarkup(<Result {...props} />);
+    expect(html({ status: 'succeeded', otherAssetsOff: true })).toContain(note);
+    expect(html({ status: 'succeeded' })).not.toContain(note);
+    expect(html({ status: 'failed', otherAssetsOff: true })).not.toContain(
+      note,
+    );
+    expect(
+      html({ status: 'succeeded', pending: true, otherAssetsOff: true }),
+    ).not.toContain(note);
+  });
 });

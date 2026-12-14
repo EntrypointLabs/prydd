@@ -308,6 +308,8 @@ export class CheckoutController {
       const payingFromAnyToken =
         !devSettle && this.payWith?.enabled === true && !!this.checkoutSwap;
 
+      let otherAssetsOff = false;
+
       if (payingFromAnyToken) {
         // Tier caps first, as below, but not the USDC balance: a shopper with
         // no Dollars may still pay from a token. Which asset pays is decided
@@ -317,10 +319,12 @@ export class CheckoutController {
           intent.usdcSettlementRaw,
           { requireBalance: false },
         );
-        const decision = this.payWith.decide(
-          await this.payWith.options(consumerId, intent.usdcSettlementRaw),
-          body.payWith,
+        const payable = await this.payWith.options(
+          consumerId,
+          intent.usdcSettlementRaw,
         );
+        otherAssetsOff = payable.otherAssetsOff;
+        const decision = this.payWith.decide(payable, body.payWith);
         if (decision.kind === 'choice') {
           let sessionToken = carrier.token;
           if (body.providerToken) {
@@ -463,6 +467,7 @@ export class CheckoutController {
           signerAddress: built.signerAddress,
           executionCluster,
           ...(payingFromAnyToken ? { route: 'spending-limit' as const } : {}),
+          ...(otherAssetsOff ? { otherAssetsOff: true as const } : {}),
         });
       }
 
@@ -698,13 +703,22 @@ export class CheckoutController {
         HttpStatus.GONE,
       );
     }
+    if (err instanceof InsufficientBalanceError) {
+      throw new HttpException(
+        {
+          code: err.code,
+          message: err.message,
+          ...(err.otherAssetsOff ? { otherAssetsOff: true } : {}),
+        },
+        HttpStatus.CONFLICT,
+      );
+    }
     if (
       err instanceof IntentStateConflictError ||
       err instanceof AttemptInFlightError ||
       err instanceof LiveIntentOnSimulatedPathError ||
       err instanceof CapacityExceededError ||
       err instanceof SessionVelocityExceededError ||
-      err instanceof InsufficientBalanceError ||
       err instanceof ApprovalRequiredError ||
       err instanceof SettlementAccountNotProvisionedError ||
       err instanceof FiatSettlementDisabledError ||

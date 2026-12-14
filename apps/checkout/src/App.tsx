@@ -44,7 +44,7 @@ const PaymentFlow = lazy(() =>
 type Phase =
   | { kind: 'loading' }
   | { kind: 'pay'; intent: IntentView }
-  | { kind: 'insufficient'; intent: IntentView }
+  | { kind: 'insufficient'; intent: IntentView; otherAssetsOff: boolean }
   | { kind: 'approval'; intent: IntentView }
   | { kind: 'pending' }
   | {
@@ -55,6 +55,7 @@ type Phase =
        * attempt: a canceled intent was voided by the merchant and cannot be
        * paid by returning to the store. */
       terminal?: boolean;
+      otherAssetsOff?: boolean;
     }
   | { kind: 'fatal' };
 
@@ -102,14 +103,19 @@ export function App() {
   // Popup and iframe mode post to the exact merchant origin and, if that channel
   // is gone, fall back to a return-to-store state rather than hanging.
   const deliverResult = useCallback(
-    (intent: IntentView, status: CheckoutStatus, redirectUrl?: string) => {
+    (
+      intent: IntentView,
+      status: CheckoutStatus,
+      redirectUrl?: string,
+      otherAssetsOff?: boolean,
+    ) => {
       if (!launch) return;
       if (launch.mode === 'redirect') {
         if (redirectUrl) {
           completeByRedirect(redirectUrl);
           return;
         }
-        setPhase({ kind: 'result', status, terminal: true });
+        setPhase({ kind: 'result', status, terminal: true, otherAssetsOff });
         return;
       }
       const posted = postResultToMerchant(
@@ -118,7 +124,13 @@ export function App() {
         intent.reference,
         status,
       );
-      setPhase({ kind: 'result', status, severed: !posted, terminal: true });
+      setPhase({
+        kind: 'result',
+        status,
+        severed: !posted,
+        terminal: true,
+        otherAssetsOff,
+      });
     },
     [launch],
   );
@@ -207,7 +219,11 @@ export function App() {
           analytics.track('checkout_insufficient_balance', {
             amount_bucket: intentAmountBucket(intent),
           });
-          setPhase({ kind: 'insufficient', intent });
+          setPhase({
+            kind: 'insufficient',
+            intent,
+            otherAssetsOff: err.otherAssetsOff,
+          });
           return;
         }
         if (err.code === 'APPROVAL_REQUIRED') {
@@ -256,7 +272,12 @@ export function App() {
           stage: 'settle',
         });
       }
-      deliverResult(intent, result.status, result.redirectUrl);
+      deliverResult(
+        intent,
+        result.status,
+        result.redirectUrl,
+        result.otherAssetsOff,
+      );
     },
     [deliverResult],
   );
@@ -293,11 +314,13 @@ export function App() {
           status={phase.status}
           severed={phase.severed}
           terminal={phase.terminal}
+          otherAssetsOff={phase.otherAssetsOff}
         />
       );
     case 'insufficient':
       return (
         <InsufficientBalance
+          otherAssetsOff={phase.otherAssetsOff}
           onCancel={() => deliverCancel(phase.intent, 'insufficient')}
         />
       );

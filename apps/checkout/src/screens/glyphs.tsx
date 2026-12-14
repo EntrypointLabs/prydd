@@ -48,6 +48,17 @@ export function LockGlyph({ className }: { className?: string }) {
   );
 }
 
+export function InfoGlyph() {
+  return (
+    <svg viewBox="0 0 20 20" className="asset-note-mark" aria-hidden="true">
+      <path
+        fillRule="evenodd"
+        d="M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Zm0 3.9a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Zm-1 3.9h2v5.2H9V9.3Z"
+      />
+    </svg>
+  );
+}
+
 export function Spinner() {
   return <span className="spinner" aria-hidden="true" />;
 }

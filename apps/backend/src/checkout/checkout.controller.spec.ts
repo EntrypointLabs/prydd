@@ -1308,11 +1308,13 @@ describe('Pay with any token', () => {
     symbol: 'BONK',
   };
 
-  function payWithFake(decide: jest.Mock) {
+  function payWithFake(decide: jest.Mock, otherAssetsOff = false) {
     return {
       enabled: true,
       usdcMint: USDC,
-      options: jest.fn().mockResolvedValue([dollars, bonk]),
+      options: jest
+        .fn()
+        .mockResolvedValue({ options: [dollars, bonk], otherAssetsOff }),
       decide,
     };
   }
@@ -1418,7 +1420,10 @@ describe('Pay with any token', () => {
       { reference: 'pi_1', payWith: BONK },
     );
 
-    expect(decide).toHaveBeenCalledWith(expect.any(Array), BONK);
+    expect(decide).toHaveBeenCalledWith(
+      { options: [dollars, bonk], otherAssetsOff: false },
+      BONK,
+    );
     expect(response).toEqual({
       status: 'needs_signature',
       unsignedTxBase64: 'UNSIGNED_SWAP',
@@ -1535,6 +1540,56 @@ describe('Pay with any token', () => {
     );
     expect(checkoutSwap.build).not.toHaveBeenCalled();
   });
+
+  it('says when a Dollars payer holds other assets they have not turned on', async () => {
+    const { controller, intents, auth } = makeController(merchantRow(), {
+      sessions: liveSessions(),
+      payWith: payWithFake(
+        jest.fn().mockReturnValue({ kind: 'pay', option: dollars }),
+        true,
+      ),
+      checkoutSwap: swapFake(),
+    });
+    intents.findById.mockResolvedValue(liveIntent());
+    auth.authorize.mockResolvedValue({});
+
+    await expect(
+      controller.authorize(makeReq('session-token'), makeRes().res, {
+        reference: 'pi_1',
+      }),
+    ).resolves.toMatchObject({
+      route: 'spending-limit',
+      otherAssetsOff: true,
+    });
+  });
+
+  it.each([true, false])(
+    'carries otherAssetsOff=%s on a refusal for too little Cash',
+    async (off) => {
+      const { controller, intents } = makeController(merchantRow(), {
+        sessions: liveSessions(),
+        payWith: payWithFake(
+          jest.fn().mockImplementation(() => {
+            throw new InsufficientBalanceError('none', off);
+          }),
+        ),
+        checkoutSwap: swapFake(),
+      });
+      intents.findById.mockResolvedValue(liveIntent());
+
+      const err = await controller
+        .authorize(makeReq('session-token'), makeRes().res, {
+          reference: 'pi_1',
+        })
+        .catch((e: HttpException) => e);
+
+      expect((err as HttpException).getResponse()).toEqual({
+        code: 'INSUFFICIENT_BALANCE',
+        message: 'none',
+        ...(off ? { otherAssetsOff: true } : {}),
+      });
+    },
+  );
 
   it('maps an unpayable pick and an empty wallet to 409s with their codes', async () => {
     for (const [error, code] of [

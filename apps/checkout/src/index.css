@@ -32,6 +32,8 @@
   --mark: #2a2a2e;
   --shadow: none;
   --focus: #8ab8ff;
+  --note: #ffa033;
+  --note-fill: rgb(255 149 0 / 0.13);
 }
 
 :root[data-theme='light'] {
@@ -50,6 +52,8 @@
   --mark: #e9e9ed;
   --shadow: 0 2rem 5rem -1.5rem rgb(20 20 30 / 0.22);
   --focus: #1a73e8;
+  --note: #d96400;
+  --note-fill: rgb(255 149 0 / 0.14);
 }
 
 /* Over the SDK's translucent glass the page behind bleeds through, so the
@@ -431,6 +435,26 @@ body {
   text-align: center;
 }
 
+.asset-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.875rem;
+  background: var(--note-fill);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: left;
+  text-wrap: pretty;
+}
+.asset-note-mark {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 0.0625rem;
+  fill: var(--note);
+}
 
 .spinner {
   width: 1.1rem;

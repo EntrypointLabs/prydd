@@ -117,11 +117,10 @@ function PaymentFlowInner({
         );
       }
       const input = { reference: intent.reference, signedTxBase64 };
-      onTerminal(
-        waitForTerminal
-          ? await settleUntilTerminal(input, { signal: controller.signal })
-          : await settle(input, controller.signal),
-      );
+      const settled = waitForTerminal
+        ? await settleUntilTerminal(input, { signal: controller.signal })
+        : await settle(input, controller.signal);
+      onTerminal({ ...settled, otherAssetsOff: result.otherAssetsOff });
     },
     [intent, opener, signSpend, signCheckoutSwap, onTerminal, waitForTerminal],
   );

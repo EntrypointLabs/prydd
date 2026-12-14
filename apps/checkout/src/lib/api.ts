@@ -121,6 +121,8 @@ export interface TerminalResult {
   status: 'succeeded' | 'failed';
   redirectUrl?: string;
   cancelUrl?: string;
+  /** The shopper holds other assets but has not turned on paying with them. */
+  otherAssetsOff?: boolean;
 }
 
 /**
@@ -142,6 +144,8 @@ export type AuthorizeResult = (
       route?: 'spending-limit' | 'checkout-swap';
       /** The asset a `checkout-swap` sells, and at most how much of it. */
       payWith?: PayWith;
+      /** The shopper holds other assets but has not turned on paying with them. */
+      otherAssetsOff?: boolean;
     }
   | {
       status: 'needs_choice';
@@ -192,11 +196,18 @@ export type CheckoutErrorCode =
 export class CheckoutApiError extends Error {
   readonly code: CheckoutErrorCode;
   readonly status: number;
-  constructor(code: CheckoutErrorCode, message: string, status: number) {
+  readonly otherAssetsOff: boolean;
+  constructor(
+    code: CheckoutErrorCode,
+    message: string,
+    status: number,
+    otherAssetsOff = false,
+  ) {
     super(message);
     this.name = 'CheckoutApiError';
     this.code = code;
     this.status = status;
+    this.otherAssetsOff = otherAssetsOff;
   }
 }
 
@@ -362,14 +373,20 @@ async function request<T>(
   if (!res.ok) {
     let code: CheckoutErrorCode = 'UNKNOWN';
     let message = `Request failed with ${res.status}`;
+    let otherAssetsOff = false;
     try {
-      const body = (await res.json()) as { code?: unknown; message?: unknown };
+      const body = (await res.json()) as {
+        code?: unknown;
+        message?: unknown;
+        otherAssetsOff?: unknown;
+      };
+      otherAssetsOff = body.otherAssetsOff === true;
       code = toErrorCode(body.code);
       if (typeof body.message === 'string') message = body.message;
     } catch {
       // Non-JSON error body; keep the status-derived defaults.
     }
-    throw new CheckoutApiError(code, message, res.status);
+    throw new CheckoutApiError(code, message, res.status, otherAssetsOff);
   }
 
   return (await res.json()) as T;
