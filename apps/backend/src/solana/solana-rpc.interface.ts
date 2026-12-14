@@ -30,10 +30,14 @@ export interface SignatureStatus {
  * was lost, anything since `since` is looked at again. What only a token
  * account shows is kept only for the legs `hasLeg` does not already know, so
  * a transaction left half written is finished rather than skipped.
+ *
+ * `beforeRead`, when given, is awaited before every RPC request. It paces a
+ * long replay, and ends the replay by rejecting.
  */
 export interface ReplayRecent {
   since: Date;
   hasLeg(event: ConfirmedTransferEvent): Promise<boolean>;
+  beforeRead?(): Promise<void>;
 }
 
 /**

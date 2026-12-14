@@ -66,12 +66,37 @@ const USER_CATCH_UP_WAIT_MS = 3_000;
 const LOST_DELIVERY_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * Gap between the boot replay's RPC requests. The requests people are waiting
+ * on share its rate limit, so the replay takes about half of what a plan
+ * allowing ten a second gives.
+ */
+const BOOT_READ_SPACING_MS = 200;
+/** How long shutdown waits for the boot work to stop at its next step. */
+const BOOT_STOP_WAIT_MS = 5_000;
+
+class ReplayStoppedError extends Error {}
+
+interface OwnedWallet {
+  id: string;
+  walletAddress: string;
+}
+
+interface ReplayOptions {
+  /** Start here when the bookmark is already past it. */
+  fromSlot?: bigint;
+  beforeRead?: () => Promise<void>;
+  /** Leave out legs a webhook already recorded under a rounded amount. */
+  skipRounded?: boolean;
+}
+
+/**
  * The safety net for the webhook hot path. Nothing here runs on a timer while
  * nobody is using the app, so a scale-to-zero Postgres can sleep:
  *   1. Boot replay (onModuleInit): for each wallet in `smart_accounts`,
  *      stream confirmed transfers since `tailer_state.last_indexed_slot`
  *      and write them via TailerService. Catches up anything missed
- *      while the process was down.
+ *      while the process was down. Runs in the background, paced, while the
+ *      server is already taking requests and webhooks.
  *   2. Per-Consumer catch-up (`catchUpUser`): the same replay for one
  *      Consumer's wallets, run when they fetch their activity, at most once
  *      per USER_CATCH_UP_INTERVAL_MS. A webhook delivery missed while the
@@ -106,6 +131,10 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
   private pendingCheckRunning = false;
   private readonly lastCatchUpAt = new Map<string, number>();
 
+  private stopping = false;
+  private nextBootReadAt = 0;
+  private bootRun: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly db: DbService,
     @Inject(SOLANA_RPC) private readonly solana: SolanaRpc,
@@ -114,14 +143,55 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.replayAllWallets();
-    // Sends left PENDING by a restart have nobody to arm a check for them.
-    await this.checkPending();
+    // Read before the server listens: the first webhook to arrive moves a
+    // wallet's bookmark past whatever the replay has yet to look at.
+    const [wallets, bookmarks] = await Promise.all([
+      this.walletsOf(),
+      this.bookmarks(),
+    ]);
+    this.bootRun = this.catchUpAfterBoot(wallets, bookmarks).catch((err) =>
+      this.logger.error('tailer.reconcile.boot stopped early', err),
+    );
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = null;
+
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, BOOT_STOP_WAIT_MS);
+    });
+    await Promise.race([this.bootRun, waited]);
+    clearTimeout(timer);
+  }
+
+  private async catchUpAfterBoot(
+    wallets: OwnedWallet[],
+    bookmarks: Map<string, bigint>,
+  ): Promise<void> {
+    // Sends left PENDING by a restart have nobody to arm a check for them.
+    // First, because someone may be watching one and the replay takes minutes.
+    await this.checkPending();
+    await this.replayWallets(wallets, 'boot', (wallet) => ({
+      fromSlot: bookmarks.get(wallet.walletAddress) ?? 0n,
+      beforeRead: () => this.bootReadTurn(),
+    }));
+  }
+
+  /** Resolves when the boot replay may make its next RPC request. */
+  private async bootReadTurn(): Promise<void> {
+    if (this.stopping) throw new ReplayStoppedError();
+    const now = Date.now();
+    const turn = Math.max(now, this.nextBootReadAt);
+    this.nextBootReadAt = turn + BOOT_READ_SPACING_MS;
+    if (turn > now) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, turn - now).unref?.();
+      });
+    }
+    if (this.stopping) throw new ReplayStoppedError();
   }
 
   /**
@@ -165,6 +235,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private schedulePendingCheck(delayMs: number): void {
+    if (this.stopping) return;
     this.pendingTimer = setTimeout(() => {
       this.pendingTimer = null;
       void this.checkPending();
@@ -216,12 +287,14 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /**
-   * Replay any confirmed transfers that landed while the service was
-   * down. Bounded by `tailer_state.last_indexed_slot` per wallet.
-   */
-  async replayAllWallets(): Promise<void> {
-    await this.replayWallets(await this.walletsOf(), 'boot');
+  private async bookmarks(): Promise<Map<string, bigint>> {
+    const rows = await this.db.client
+      .select({
+        walletAddress: tailerState.walletAddress,
+        lastIndexedSlot: tailerState.lastIndexedSlot,
+      })
+      .from(tailerState);
+    return new Map(rows.map((r) => [r.walletAddress, r.lastIndexedSlot]));
   }
 
   /**
@@ -230,9 +303,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
    * wallet still holds anything sent before enrolment. Every Consumer's when
    * `userId` is omitted.
    */
-  private async walletsOf(
-    userId?: string,
-  ): Promise<{ id: string; walletAddress: string }[]> {
+  private async walletsOf(userId?: string): Promise<OwnedWallet[]> {
     const [privyWallets, vaults] = await Promise.all([
       this.db.client
         .select({
@@ -264,8 +335,9 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
    * the rest.
    */
   private async replayWallets(
-    wallets: { id: string; walletAddress: string }[],
+    wallets: OwnedWallet[],
     reason: 'boot' | 'catch_up',
+    optionsFor: (wallet: OwnedWallet) => ReplayOptions = () => ({}),
   ): Promise<void> {
     if (wallets.length === 0) {
       this.logger.log(
@@ -277,9 +349,13 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     let totalReplayed = 0;
     for (const w of wallets) {
       try {
-        const replayed = await this.replayWallet(w.id, w.walletAddress);
+        const replayed = await this.replayWallet(w.id, w.walletAddress, {
+          skipRounded: true,
+          ...optionsFor(w),
+        });
         totalReplayed += replayed;
       } catch (err) {
+        if (this.stopping) return;
         this.logger.error(
           `tailer.reconcile.${reason} failed for ${w.walletAddress}; the owner's next activity fetch retries`,
           err,
@@ -310,13 +386,15 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
         `Confirmed Payment signature not yet readable: ${signature}`,
       );
     }
-    return this.replayWallet(smartAccountId, walletAddress, status.slot);
+    return this.replayWallet(smartAccountId, walletAddress, {
+      fromSlot: status.slot,
+    });
   }
 
   async replayWallet(
     smartAccountId: string,
     walletAddress: string,
-    includeSlot?: bigint,
+    { fromSlot, beforeRead, skipRounded }: ReplayOptions = {},
   ): Promise<number> {
     const [bookmark] = await this.db.client
       .select()
@@ -326,8 +404,8 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     const bookmarkSlot = bookmark?.lastIndexedSlot ?? 0n;
     // An event can arrive after a newer webhook advanced the bookmark.
     const sinceSlot =
-      includeSlot !== undefined && includeSlot < bookmarkSlot
-        ? includeSlot
+      fromSlot !== undefined && fromSlot < bookmarkSlot
+        ? fromSlot
         : bookmarkSlot;
 
     let count = 0;
@@ -337,8 +415,12 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
       {
         since: new Date(Date.now() - LOST_DELIVERY_LOOKBACK_MS),
         hasLeg: (leg) => this.hasLeg(smartAccountId, leg),
+        beforeRead,
       },
     )) {
+      if (skipRounded && (await this.recordedRounded(smartAccountId, evt))) {
+        continue;
+      }
       await this.tailer.upsertConfirmedTransfer(
         evt,
         smartAccountId,
@@ -359,9 +441,31 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     smartAccountId: string,
     leg: ConfirmedTransferEvent,
   ): Promise<boolean> {
+    return (await this.legMatches(smartAccountId, leg)).near > leg.legIndex;
+  }
+
+  /**
+   * Whether a webhook recorded this leg under an amount a rounding apart.
+   * Writing the exact one too would show, and announce, one transfer twice.
+   */
+  private async recordedRounded(
+    smartAccountId: string,
+    leg: ConfirmedTransferEvent,
+  ): Promise<boolean> {
+    const { near, exact } = await this.legMatches(smartAccountId, leg);
+    return near > leg.legIndex && exact <= leg.legIndex;
+  }
+
+  private async legMatches(
+    smartAccountId: string,
+    leg: ConfirmedTransferEvent,
+  ): Promise<{ near: number; exact: number }> {
     const tolerance = leg.amountRaw / 1_000_000_000_000n + 1n;
     const [row] = await this.db.client
-      .select({ matches: sql<number>`count(*)::int` })
+      .select({
+        near: sql<number>`count(*)::int`,
+        exact: sql<number>`(count(*) FILTER (WHERE ${transfers.amountRaw}::numeric = ${leg.amountRaw.toString()}::numeric))::int`,
+      })
       .from(transfers)
       .where(
         and(
@@ -373,7 +477,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
           sql`abs(${transfers.amountRaw}::numeric - ${leg.amountRaw.toString()}::numeric) <= ${tolerance.toString()}::numeric`,
         ),
       );
-    return (row?.matches ?? 0) > leg.legIndex;
+    return { near: row?.near ?? 0, exact: row?.exact ?? 0 };
   }
 
   async tick(): Promise<void> {
