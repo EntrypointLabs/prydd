@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createAssociatedTokenAccountIdempotentInstruction } from '@solana/spl-token';
 import {
   AddressLookupTableAccount,
+  ComputeBudgetProgram,
   PublicKey,
   TransactionInstruction,
 } from '@solana/web3.js';
@@ -82,6 +84,8 @@ export class CheckoutSwapService {
   ) {}
 
   async build(params: {
+    /** Names the Payment, so no two ever share one transaction. */
+    reference: string;
     consumerId: string;
     usdcSettlementRaw: string;
     option: RankedOption;
@@ -118,6 +122,7 @@ export class CheckoutSwapService {
       this.opens(addresses.vault, usdc, poolOwner, feePayer),
       this.ownLookupTable(),
     ]);
+    const named = namesPayment(params.reference);
     const owed = BigInt(params.usdcSettlementRaw);
 
     const ceiling =
@@ -226,7 +231,7 @@ export class CheckoutSwapService {
         // bare RangeError there instead of refusing the route, which would
         // fail the payment rather than fall back to a single-venue route.
         this.chain.draft({
-          instructions: [...opens, instruction],
+          instructions: [named, ...opens, instruction],
           lookupTables: tables,
         });
       } catch (err) {
@@ -239,7 +244,7 @@ export class CheckoutSwapService {
 
       try {
         const compiled = await this.chain.compile({
-          instructions: [...opens, instruction],
+          instructions: [named, ...opens, instruction],
           lookupTables: tables,
         });
         this.logger.log(
@@ -369,6 +374,32 @@ function assertFeePayerOutside(
   if (instruction.keys.some((key) => key.pubkey.equals(feePayer))) {
     throw new CheckoutSwapUnavailableError('the route touches the fee payer');
   }
+}
+
+const SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT = 4;
+/** The most account data a transaction may load, and what it gets unasked. */
+const MAX_LOADED_ACCOUNTS_DATA_SIZE = 64 * 1024 * 1024;
+
+/**
+ * Binds a Payment's reference into its transaction. Every swap pays the same
+ * pool, so two like Payments under one blockhash would otherwise be the same
+ * transaction, with one signature between them.
+ *
+ * Solana lowers any limit above the maximum to the maximum, so the digest
+ * changes the bytes and nothing else. A memo would name the Payment outright,
+ * but costs some fifty more bytes than this of a packet routes often fill.
+ */
+function namesPayment(reference: string): TransactionInstruction {
+  const digest = createHash('sha256').update(reference).digest().readUInt32LE();
+  const room = 0xffffffff - MAX_LOADED_ACCOUNTS_DATA_SIZE;
+  const data = Buffer.alloc(5);
+  data.writeUInt8(SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT, 0);
+  data.writeUInt32LE(MAX_LOADED_ACCOUNTS_DATA_SIZE + (digest % room), 1);
+  return new TransactionInstruction({
+    programId: ComputeBudgetProgram.programId,
+    keys: [],
+    data,
+  });
 }
 
 function ceilDiv(a: bigint, b: bigint): bigint {

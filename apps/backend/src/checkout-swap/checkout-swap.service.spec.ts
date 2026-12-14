@@ -3,6 +3,7 @@ import type { ConfigService } from '@nestjs/config';
 import { getBase58Decoder } from '@solana/kit';
 import {
   AddressLookupTableAccount,
+  ComputeBudgetProgram,
   Keypair,
   PublicKey,
   TransactionInstruction,
@@ -35,6 +36,10 @@ const POLICY_CALL = new TransactionInstruction({
   programId: smartAccount.PROGRAM_ID,
   keys: [{ pubkey: primary, isSigner: true, isWritable: false }],
   data: Buffer.from([1]),
+});
+
+const NAMES_PAYMENT = expect.objectContaining({
+  programId: ComputeBudgetProgram.programId,
 });
 
 function bonk(over: Partial<RankedOption> = {}): RankedOption {
@@ -131,11 +136,34 @@ beforeEach(() => {
 });
 
 describe('CheckoutSwapService.build', () => {
+  it('makes like Payments different transactions without tightening any limit', async () => {
+    const tagFor = async (reference: string) => {
+      const { service, provider, chain } = setup();
+      provider.quote.mockResolvedValue(price('61800000000', '12400000'));
+      await service.build({
+        reference,
+        consumerId: 'same',
+        usdcSettlementRaw: '12000000',
+        option: bonk(),
+      });
+      const [tag] = chain.compile.mock.calls[0][0]
+        .instructions as TransactionInstruction[];
+      return tag.data;
+    };
+    const first = await tagFor('pi_1');
+    expect(await tagFor('pi_1')).toEqual(first);
+    expect(await tagFor('pi_2')).not.toEqual(first);
+    // Solana treats anything above the 64 MiB maximum as the maximum.
+    expect(first.readUInt8(0)).toBe(4);
+    expect(first.readUInt32LE(1)).toBeGreaterThanOrEqual(64 * 1024 * 1024);
+  });
+
   it('builds one policy call that pays the exact order, signed by passkey and guard', async () => {
     const { service, provider, chain } = setup();
     provider.quote.mockResolvedValue(price('61800000000', '12400000'));
 
     const built = await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -169,7 +197,7 @@ describe('CheckoutSwapService.build', () => {
         .toBase58(),
     );
     expect(chain.compile).toHaveBeenCalledWith({
-      instructions: [POLICY_CALL],
+      instructions: [NAMES_PAYMENT, POLICY_CALL],
       lookupTables: [],
     });
   });
@@ -183,6 +211,7 @@ describe('CheckoutSwapService.build', () => {
       );
 
     const built = await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -201,6 +230,7 @@ describe('CheckoutSwapService.build', () => {
     );
     await expect(
       service.build({
+        reference: 'pi_1',
         consumerId: 'c1',
         usdcSettlementRaw: '12000000',
         option: bonk(),
@@ -223,6 +253,7 @@ describe('CheckoutSwapService.build', () => {
     );
     await expect(
       service.build({
+        reference: 'pi_1',
         consumerId: 'c1',
         usdcSettlementRaw: '12000000',
         option: bonk(),
@@ -243,6 +274,7 @@ describe('CheckoutSwapService.build', () => {
       .mockReturnValue(POLICY_CALL);
 
     await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -265,6 +297,7 @@ describe('CheckoutSwapService.build', () => {
       .mockReturnValue(POLICY_CALL);
 
     await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -292,6 +325,7 @@ describe('CheckoutSwapService.build', () => {
       .mockReturnValue(POLICY_CALL);
 
     await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -307,6 +341,7 @@ describe('CheckoutSwapService.build', () => {
     provider.quote.mockResolvedValue(price('61800000000', '12400000'));
     chain.compile.mockRejectedValueOnce(new SwapPriceMovedError('moved'));
     await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -322,6 +357,7 @@ describe('CheckoutSwapService.build', () => {
     });
 
     await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -339,6 +375,7 @@ describe('CheckoutSwapService.build', () => {
 
     await expect(
       service.build({
+        reference: 'pi_1',
         consumerId: 'c1',
         usdcSettlementRaw: '12000000',
         option: bonk(),
@@ -353,6 +390,7 @@ describe('CheckoutSwapService.build', () => {
     provider.quote.mockRejectedValue(new NoSwapRouteError('No route'));
     await expect(
       service.build({
+        reference: 'pi_1',
         consumerId: 'c1',
         usdcSettlementRaw: '12000000',
         option: bonk(),
@@ -366,6 +404,7 @@ describe('CheckoutSwapService.build', () => {
     const { service, provider, chain } = setup({ exists: [false, false] });
     provider.quote.mockResolvedValue(price('61800000000', '12400000'));
     await service.build({
+      reference: 'pi_1',
       consumerId: 'c1',
       usdcSettlementRaw: '12000000',
       option: bonk(),
@@ -373,12 +412,12 @@ describe('CheckoutSwapService.build', () => {
     const { instructions } = chain.compile.mock.calls[0][0] as {
       instructions: TransactionInstruction[];
     };
-    expect(instructions).toHaveLength(3);
-    for (const open of instructions.slice(0, 2)) {
+    expect(instructions).toHaveLength(4);
+    for (const open of instructions.slice(1, 3)) {
       expect(open.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)).toBe(true);
       expect(open.keys[0].pubkey.equals(feePayer)).toBe(true);
     }
-    expect(instructions[2]).toBe(POLICY_CALL);
+    expect(instructions[3]).toBe(POLICY_CALL);
   });
 
   it('refuses a policy call that names the fee payer', async () => {
@@ -393,6 +432,7 @@ describe('CheckoutSwapService.build', () => {
     );
     await expect(
       service.build({
+        reference: 'pi_1',
         consumerId: 'c1',
         usdcSettlementRaw: '12000000',
         option: bonk(),
@@ -427,6 +467,7 @@ describe('CheckoutSwapService.build', () => {
     }
     const build = (service: CheckoutSwapService) =>
       service.build({
+        reference: 'pi_1',
         consumerId: 'c1',
         usdcSettlementRaw: '12000000',
         option: bonk(),

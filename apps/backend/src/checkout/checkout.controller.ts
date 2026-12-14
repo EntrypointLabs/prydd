@@ -342,6 +342,7 @@ export class CheckoutController {
         if (decision.option.mint !== this.payWith.usdcMint) {
           await this.settlement.assertSettleable(reference);
           const swap = await this.checkoutSwap.build({
+            reference,
             consumerId,
             usdcSettlementRaw: intent.usdcSettlementRaw,
             option: decision.option,

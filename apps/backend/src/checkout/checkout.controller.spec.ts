@@ -1463,7 +1463,10 @@ describe('Pay with any token', () => {
     });
 
     expect(checkoutSwap.build).toHaveBeenCalledWith(
-      expect.objectContaining({ maxAmountInRaw: 5_200_000_000n }),
+      expect.objectContaining({
+        reference: 'pi_1',
+        maxAmountInRaw: 5_200_000_000n,
+      }),
     );
   });
 

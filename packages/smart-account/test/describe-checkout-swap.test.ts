@@ -252,6 +252,17 @@ describe("describing a checkout-swap", () => {
     expect(described.kind).toBe("checkout-swap");
   });
 
+  it("reads past the account data limit that tells like Payments apart", () => {
+    const tag = new TransactionInstruction({
+      programId: ComputeBudgetProgram.programId,
+      keys: [],
+      data: Buffer.from([4, 0xf0, 0xde, 0xbc, 0x9a]),
+    });
+    expect(
+      describeTransaction(compile([tag, checkoutSwap()]), context).kind,
+    ).toBe("checkout-swap");
+  });
+
   it("does not read as an ordinary swap that pays on", () => {
     const swap = buildSwap({
       addresses,

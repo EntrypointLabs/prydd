@@ -641,6 +641,7 @@ async function payWith(
   };
 
   const built = await service.build({
+    reference: "dryrun",
     consumerId: "dryrun",
     usdcSettlementRaw: ORDER_RAW.toString(),
     option,
@@ -758,11 +759,12 @@ async function payWith(
   const forward = await (
     settlement as unknown as {
       buildForward(
+        intentId: string,
         amount: string,
         destination: string,
       ): Promise<{ signedTxBase64: string }>;
     }
-  ).buildForward(ORDER_RAW.toString(), merchantUsdc.toBase58());
+  ).buildForward("dryrun", ORDER_RAW.toString(), merchantUsdc.toBase58());
   execute(
     chain,
     VersionedTransaction.deserialize(
