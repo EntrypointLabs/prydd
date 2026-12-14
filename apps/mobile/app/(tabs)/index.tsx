@@ -10,6 +10,8 @@ import { SendModal } from "@/components/ui/organisms/modals/SendModal";
 import { ReceiveModal } from "@/components/ui/organisms/modals/ReceiveModal";
 import { QRCodeModal } from "@/components/ui/organisms/modals/QRCodeModal";
 import { useFeature } from "@/hooks/useFeature";
+import { useAwaitingPayments } from "@/hooks/useAwaitingPayments";
+import { useTransfersInfinite } from "@/hooks/useTransfers";
 import { useOtherAssets } from "@/hooks/useOtherAssets";
 import { usePalette } from "@/hooks/usePalette";
 import { useModalFlow } from "@/contexts/ModalFlowContext";
@@ -69,6 +71,7 @@ import { formatLocalAmount, formatRateLabel } from "@/utils/displayRates";
 import { analytics } from "@/utils/analytics";
 import { apiClient } from "@/utils/apiClient";
 import { MY_NAME_KEY } from "@/utils/names";
+import { usePendingSwaps } from "@/utils/pendingSwaps";
 
 // Lifts the 31pt header controls to a 47pt target without growing them.
 const HEADER_HIT_SLOP = 8;
@@ -226,6 +229,21 @@ function HomeScreenContent() {
   const guideNudgesEnabled = useFeature("guideNudges");
   const tourSeen = useGuideSeen("home-tour");
   const { sessionTier } = useAuth();
+  const activity = useTransfersInfinite();
+  const awaiting = useAwaitingPayments();
+  const pendingSwaps = usePendingSwaps();
+  const hasNoActivity =
+    activity.isSuccess &&
+    !activity.hasNextPage &&
+    activity.data.pages.every(
+      (page) =>
+        !page.fromChainFallback &&
+        page.transfers.length === 0 &&
+        page.events.length === 0
+    ) &&
+    (sessionTier !== "full" ||
+      (awaiting.isSuccess && awaiting.data.length === 0)) &&
+    !pendingSwaps.some((swap) => swap.account === address && !swap.payout);
   const hasFullAccount = sessionTier === "full" && !!address;
   const myName = useQuery({
     queryKey: MY_NAME_KEY,
@@ -501,7 +519,9 @@ function HomeScreenContent() {
                 known && !hasBalance && holdings.length === 0
                   ? {
                       key: "empty-account",
-                      title: "Your balance is empty",
+                      title: hasNoActivity
+                        ? "No activity yet"
+                        : "Your balance is empty",
                       subtitle: swapEnabled
                         ? "Your money and assets show up here"
                         : "Your money shows up here",

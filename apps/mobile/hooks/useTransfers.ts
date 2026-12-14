@@ -43,13 +43,15 @@ export function useTransfersInfinite() {
     queryFn: async ({ pageParam }) => {
       try {
         // Arrow-wrapped: apiClient methods rely on their receiver.
-        return await apiClient.listTransfers({
+        const page = await apiClient.listTransfers({
           cursor: pageParam,
           limit: PAGE_SIZE,
         });
+        return { ...page, fromChainFallback: false };
       } catch (error) {
         if (!address) throw error;
-        return fetchTransferRowsFromChain(address, PAGE_SIZE);
+        const page = await fetchTransferRowsFromChain(address, PAGE_SIZE);
+        return { ...page, fromChainFallback: true };
       }
     },
     initialPageParam: undefined as string | undefined,
