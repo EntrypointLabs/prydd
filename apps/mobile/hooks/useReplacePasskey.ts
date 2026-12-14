@@ -14,8 +14,10 @@ import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { getSolanaConnection } from "@/utils/chainReads";
 import {
   assertSettings,
+  assertStopsWaiting,
   checkoutSwapConfig,
   pairedProposals,
+  stoppedProposals,
 } from "@/utils/verifyTransaction";
 import {
   fetchStagedSettingsChange,
@@ -25,8 +27,11 @@ import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { apiClient, type AccountResponse } from "@/utils/apiClient";
 import { trackFlow } from "@/utils/analytics";
 
-/** Propose, approve, then execute a day later. Slack for a re-signed step. */
-const MAX_STEPS = 5;
+/**
+ * Stop what was waiting, propose, approve, then execute a day later. Slack for
+ * a re-signed step.
+ */
+const MAX_STEPS = 6;
 
 export interface ReplacePasskeyOutcome {
   /** Set when the swap is serving out the time lock. ISO-8601. */
@@ -69,7 +74,13 @@ export async function runPrimaryRotation(
       primary: plan.newPrimarySigner ?? account.signers.primary,
       approval: account.signers.approval,
     };
-    if (plan.step === "propose-checkout") {
+    if (plan.step === "stop-waiting") {
+      assertStopsWaiting(
+        plan.unsignedTxBase64,
+        { vault: account.address, approval: account.signers.approval },
+        await readStopped(plan.unsignedTxBase64, account.address)
+      );
+    } else if (plan.step === "propose-checkout") {
       assertSettings(plan.unsignedTxBase64, {
         vault: account.address,
         signers,
@@ -126,6 +137,21 @@ async function readMove(unsignedTxBase64: string, vault: string) {
     getSolanaConnection(),
     paired.settings,
     paired.proposals[0]
+  );
+}
+
+/** What each change a vote stops would have done, read the same way. */
+async function readStopped(unsignedTxBase64: string, vault: string) {
+  const stopped = stoppedProposals(unsignedTxBase64, vault);
+  if (!stopped) return [];
+  return Promise.all(
+    stopped.proposals.map((proposal) =>
+      fetchStagedSettingsChange(
+        getSolanaConnection(),
+        stopped.settings,
+        proposal
+      )
+    )
   );
 }
 

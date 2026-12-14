@@ -6,8 +6,10 @@ import { eq } from 'drizzle-orm';
 import type { TransactionInstruction } from '@solana/web3.js';
 import {
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildExecuteSettingsChange,
   buildMoveCheckoutSwapPolicy,
+  buildRejectSettingsChange,
   buildRotatePrimarySigner,
   deriveAccountAddresses,
   derivePolicyAddress,
@@ -30,7 +32,11 @@ import type { SolanaRpc } from '../solana/solana-rpc.interface';
 import { WALLET_PROVIDER } from '../wallet/wallet-provider.interface';
 import type { WalletProvider } from '../wallet/wallet-provider.interface';
 import { AccountCreationError, PasskeyInUseError } from './account.errors';
+import { policyChangeIndexes } from './change-overlap';
 import { checkoutSwapPolicyOf } from './checkout-swap.config';
+import { OtherAssetsService } from './other-assets.service';
+import { SpendingLimitChangeService } from './spending-limit-change.service';
+import { SwapAccessService } from './swap-access.service';
 import {
   ABOVE_LIMIT_POLICY_SEED,
   checkoutSwapSeed,
@@ -45,6 +51,8 @@ import type {
 } from './account.interface';
 
 export type PrimaryRotationStep =
+  /** Votes to stop the changes still waiting, before the swap is proposed. */
+  | 'stop-waiting'
   /** Stages the move of the checkout-swap policy, one index below the swap. */
   | 'propose-checkout'
   | 'propose'
@@ -52,6 +60,14 @@ export type PrimaryRotationStep =
   | 'approve-recovery'
   | 'waiting'
   | 'execute';
+
+interface StoppableChange {
+  index: bigint;
+  /** Approved changes are cancelled; open ones are rejected. */
+  approved: boolean;
+  /** Who has already voted to stop it. */
+  votes: string[];
+}
 
 export interface PrimaryRotationPlan {
   done: boolean;
@@ -102,6 +118,16 @@ export interface PrimaryRotationPlan {
  * lock, and the two execute together, the move first: once the signer set
  * changes, every change still pending is stale.
  *
+ * ## Why a waiting change is stopped first
+ *
+ * A Spending Limit, Swap or other-assets change that is waiting can only be
+ * landed or rejected with the passkey, which is the key that is gone, so
+ * refusing to start beside one would leave the Consumer with no way out. It
+ * cannot be left waiting either: the swap restates the policies as they are
+ * when it is proposed, and a change that lands after that makes it fail. The
+ * Device Key and the recovery signer are enough to cancel it, so they do, and
+ * the swap is proposed from what the Account then holds.
+ *
  * ## What the fresh passkey is
  *
  * A new credential means a new wallet-provider user and a new embedded
@@ -125,6 +151,9 @@ export class PrimaryRotationService {
     @Inject(SOLANA_RPC) private readonly solana: SolanaRpc,
     /** Same guard as provisioning: the only bytes submitted are bytes we built. */
     @Inject(PREPARED_TX_STORE) private readonly prepared: PreparedTxStore,
+    private readonly spendingLimits: SpendingLimitChangeService,
+    private readonly swapAccess: SwapAccessService,
+    private readonly otherAssets: OtherAssetsService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {}
 
@@ -182,14 +211,8 @@ export class PrimaryRotationService {
       );
     }
 
-    if (
-      account.pendingApprovalChangeIndex ||
-      account.pendingSpendingLimitChangeIndex ||
-      account.pendingSwapAccessChangeIndex ||
-      account.pendingOtherAssetsChangeIndex
-    ) {
-      // Every settings change races the same index, and the two rotations
-      // write the same signer set on top of that.
+    if (account.pendingApprovalChangeIndex) {
+      // Both write the same signer set and race the same index.
       throw new AccountCreationError(
         'another change to this Account is already in flight',
       );
@@ -207,13 +230,8 @@ export class PrimaryRotationService {
       account = await this.settleOrRefuse(userId, account);
     }
 
-    const settings = await this.chain.readSettings(account.settingsAddress);
-    const checkoutSeed = checkoutSwapSeed(account);
-    const moves =
-      checkoutSeed !== null &&
-      (await this.chain.policyExists(account.settingsAddress, checkoutSeed));
-    const checkoutIndex = moves ? settings.transactionIndex + 1n : null;
-    const changeIndex = settings.transactionIndex + (moves ? 2n : 1n);
+    account = await this.settlePolicyChanges(account);
+    const { changeIndex, checkoutIndex } = await this.nextIndexes(account);
 
     const staged = await this.store.updateByUserId(userId, {
       pendingPrimarySigner: incoming.signer,
@@ -234,12 +252,43 @@ export class PrimaryRotationService {
     this.logger.log(
       `primary_rotation.started userId=${userId} index=${changeIndex}`,
     );
+    if (policyChangeIndexes(staged).length > 0) {
+      return this.planFrom(userId, grantId, true);
+    }
     return this.prepare(
       userId,
       staged,
       checkoutIndex === null ? 'propose' : 'propose-checkout',
       changeIndex,
     );
+  }
+
+  /** The indexes the swap takes, and the checkout move below it if there is one. */
+  private async nextIndexes(
+    account: SquadsAccountRow,
+  ): Promise<{ changeIndex: bigint; checkoutIndex: bigint | null }> {
+    const { transactionIndex } = await this.chain.readSettings(
+      account.settingsAddress,
+    );
+    const checkoutSeed = checkoutSwapSeed(account);
+    const moves =
+      checkoutSeed !== null &&
+      (await this.chain.policyExists(account.settingsAddress, checkoutSeed));
+    return {
+      changeIndex: transactionIndex + (moves ? 2n : 1n),
+      checkoutIndex: moves ? transactionIndex + 1n : null,
+    };
+  }
+
+  /** Records every policy change that is over, so the row matches the chain. */
+  private async settlePolicyChanges(
+    account: SquadsAccountRow,
+  ): Promise<SquadsAccountRow> {
+    if (policyChangeIndexes(account).length === 0) return account;
+    await this.spendingLimits.settleIfOver(account.userId);
+    await this.swapAccess.settleIfOver(account.userId);
+    await this.otherAssets.settleIfOver(account.userId);
+    return this.requireAccount(account.userId);
   }
 
   next(userId: string, grantId?: string): Promise<PrimaryRotationPlan> {
@@ -267,6 +316,17 @@ export class PrimaryRotationService {
     if (!proposal) {
       const staging = await this.stagingStep(account, changeIndex);
       if (staging) {
+        // Only ever true before the first proposal: once the swap is staged,
+        // no policy change can start.
+        if (policyChangeIndexes(account).length > 0) {
+          const stopping = await this.stopWaitingChanges(
+            userId,
+            grantId,
+            account,
+            mayApprove,
+          );
+          return stopping ?? this.restage(userId, account);
+        }
         return this.prepare(userId, account, staging, changeIndex);
       }
       await this.resolveWithoutProposal(account, changeIndex);
@@ -295,11 +355,6 @@ export class PrimaryRotationService {
           newPrimarySigner: account.pendingPrimarySigner,
         };
       }
-      if (!grantId) {
-        throw new NoRotationInFlightError(
-          'this step needs a verified recovery session',
-        );
-      }
       await this.approveAsRecovery(userId, grantId, account, changeIndex);
       return this.planFrom(userId, grantId, false);
     }
@@ -316,6 +371,89 @@ export class PrimaryRotationService {
     }
 
     return this.prepare(userId, account, 'execute', changeIndex);
+  }
+
+  /**
+   * The next vote needed to stop the changes still waiting, or null once none
+   * can land. An approved change is cancelled and an open one rejected; either
+   * takes the Device Key and the recovery signer.
+   */
+  private async stopWaitingChanges(
+    userId: string,
+    grantId: string | undefined,
+    account: SquadsAccountRow,
+    mayApprove: boolean,
+  ): Promise<PrimaryRotationPlan | null> {
+    const waiting: StoppableChange[] = [];
+    for (const index of policyChangeIndexes(account)) {
+      const proposal = await this.chain.readProposal(
+        account.settingsAddress,
+        BigInt(index),
+      );
+      if (!proposal || proposal.settled) continue;
+      const approved = proposal.status === 'Approved';
+      waiting.push({
+        index: BigInt(index),
+        approved,
+        votes: approved ? proposal.cancelled : proposal.rejected,
+      });
+    }
+    if (waiting.length === 0) return null;
+
+    const addresses = deriveAccountAddresses(account.settingsSeed);
+    const votesBy = (signer: string) =>
+      waiting
+        .filter((change) => !change.votes.includes(signer))
+        .map((change) =>
+          (change.approved
+            ? buildCancelSettingsChange
+            : buildRejectSettingsChange)({
+            addresses,
+            transactionIndex: change.index,
+            signer: new PublicKey(signer),
+          }),
+        );
+
+    const changeIndex = BigInt(account.pendingPrimaryChangeIndex as string);
+    const deviceVotes = votesBy(account.approvalSigner);
+    if (deviceVotes.length > 0) {
+      return this.pin(userId, account, 'stop-waiting', changeIndex, {
+        instructions: deviceVotes,
+      });
+    }
+    if (!mayApprove) {
+      return {
+        done: false,
+        step: 'approve-recovery',
+        changeIndex: changeIndex.toString(),
+        newPrimarySigner: account.pendingPrimarySigner ?? undefined,
+      };
+    }
+    // The grant is left unspent: the same code still has to approve the swap.
+    const signature = await this.signAsRecovery(userId, grantId, votesBy);
+    this.logger.log(
+      `primary_rotation.waiting_changes_stopped userId=${userId} indexes=${waiting.map((change) => change.index).join(',')} signature=${signature}`,
+    );
+    return this.planFrom(userId, grantId, false);
+  }
+
+  /** Takes the indexes again, from what the stopped changes left behind. */
+  private async restage(
+    userId: string,
+    account: SquadsAccountRow,
+  ): Promise<PrimaryRotationPlan> {
+    const settled = await this.settlePolicyChanges(account);
+    const { changeIndex, checkoutIndex } = await this.nextIndexes(settled);
+    const staged = await this.store.updateByUserId(userId, {
+      pendingPrimaryChangeIndex: changeIndex.toString(),
+      pendingPrimaryCheckoutChangeIndex: checkoutIndex?.toString() ?? null,
+    });
+    return this.prepare(
+      userId,
+      staged,
+      checkoutIndex === null ? 'propose' : 'propose-checkout',
+      changeIndex,
+    );
   }
 
   async submit(userId: string, signedTxBase64: string): Promise<string> {
@@ -424,10 +562,40 @@ export class PrimaryRotationService {
 
   private async approveAsRecovery(
     userId: string,
-    grantId: string,
+    grantId: string | undefined,
     account: SquadsAccountRow,
     changeIndex: bigint,
   ): Promise<void> {
+    const addresses = deriveAccountAddresses(account.settingsSeed);
+    const checkoutIndex = this.checkoutIndexOf(account);
+    // One recovery session, one signature: the move and the swap are voted
+    // through together so they wait out the same time lock.
+    const signature = await this.signAsRecovery(userId, grantId, (signer) =>
+      [...(checkoutIndex === null ? [] : [checkoutIndex]), changeIndex].map(
+        (transactionIndex) =>
+          buildApproveSettingsChange({
+            addresses,
+            transactionIndex,
+            signer: new PublicKey(signer),
+          }),
+      ),
+    );
+    await this.challenges.consume(grantId as string);
+    this.logger.log(
+      `primary_rotation.recovery_approved userId=${userId} signature=${signature}`,
+    );
+  }
+
+  private async signAsRecovery(
+    userId: string,
+    grantId: string | undefined,
+    votesBy: (signer: string) => TransactionInstruction[],
+  ): Promise<string> {
+    if (!grantId) {
+      throw new NoRotationInFlightError(
+        'this step needs a verified recovery session',
+      );
+    }
     const grant = await this.challenges.assertGrant(
       userId,
       grantId,
@@ -439,24 +607,9 @@ export class PrimaryRotationService {
       );
     }
     const signer = await this.recovery.signerAnchoredOn(userId, grant.target);
-
-    const addresses = deriveAccountAddresses(account.settingsSeed);
-    const checkoutIndex = this.checkoutIndexOf(account);
     const compiled = await this.chain.compile({
-      // One recovery session, one signature: the move and the swap are voted
-      // through together so they wait out the same time lock.
-      instructions: [
-        ...(checkoutIndex === null ? [] : [checkoutIndex]),
-        changeIndex,
-      ].map((transactionIndex) =>
-        buildApproveSettingsChange({
-          addresses,
-          transactionIndex,
-          signer: new PublicKey(signer.address),
-        }),
-      ),
+      instructions: votesBy(signer.address),
     });
-
     const transaction = await this.recovery.approveWithRecoverySigner(
       userId,
       VersionedTransaction.deserialize(
@@ -464,13 +617,8 @@ export class PrimaryRotationService {
       ),
       signer.id,
     );
-
-    const signature = await this.chain.submit(
+    return this.chain.submit(
       Buffer.from(transaction.serialize()).toString('base64'),
-    );
-    await this.challenges.consume(grantId);
-    this.logger.log(
-      `primary_rotation.recovery_approved userId=${userId} signature=${signature}`,
     );
   }
 
@@ -575,11 +723,25 @@ export class PrimaryRotationService {
     step: PrimaryRotationStep,
     changeIndex: bigint,
   ): Promise<PrimaryRotationPlan> {
-    const { instructions, checkoutChangeIndex } = await this.build(
+    return this.pin(
+      userId,
       account,
       step,
       changeIndex,
+      await this.build(account, step, changeIndex),
     );
+  }
+
+  private async pin(
+    userId: string,
+    account: SquadsAccountRow,
+    step: PrimaryRotationStep,
+    changeIndex: bigint,
+    {
+      instructions,
+      checkoutChangeIndex,
+    }: { instructions: TransactionInstruction[]; checkoutChangeIndex?: bigint },
+  ): Promise<PrimaryRotationPlan> {
     const unsigned = await this.chain.compile({ instructions });
     await this.prepared.set(
       preparedKey(userId),
@@ -682,8 +844,9 @@ export class PrimaryRotationService {
 
     if (step === 'execute') {
       // The same policies the proposal rewrites, in the same order. Reading
-      // again is safe because a limit change and a rotation refuse to wait
-      // beside each other, so the limit cannot come or go in between.
+      // again is safe because every limit change is stopped before the
+      // rotation is proposed and none can start after, so the limit cannot
+      // come or go in between.
       const policies = [
         ...((await this.hasSpendingLimit(account))
           ? [

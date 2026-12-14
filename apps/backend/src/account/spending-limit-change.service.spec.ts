@@ -156,6 +156,7 @@ function fakeChain(state: ChainState = {}) {
           ? {
               approved: [],
               rejected: [],
+              cancelled: [],
               settled: false,
               status: 'Active',
               statusTimestamp: null,

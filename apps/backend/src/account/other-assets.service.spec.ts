@@ -40,6 +40,7 @@ function proposal(over: Partial<ProposalState> = {}): ProposalState {
   return {
     approved: [PRIMARY.publicKey.toBase58(), APPROVAL.publicKey.toBase58()],
     rejected: [],
+    cancelled: [],
     settled: false,
     status: 'Approved',
     statusTimestamp: BigInt(Math.floor(Date.now() / 1000)),

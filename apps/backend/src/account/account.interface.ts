@@ -277,6 +277,8 @@ export interface ProposalState {
   approved: string[];
   /** Base58 addresses that have rejected. A signer here cannot vote again. */
   rejected: string[];
+  /** Base58 addresses that voted to cancel it after it was approved. */
+  cancelled: string[];
   /** Executed, rejected or cancelled: nothing more to do with this index. */
   settled: boolean;
   /** The program's own name for where this proposal stands. */

@@ -81,6 +81,15 @@ export async function stillWaiting(
   };
 }
 
+/** The waiting changes that rewrite a policy and leave the keys alone. */
+export function policyChangeIndexes(account: SquadsAccountRow): string[] {
+  return [
+    account.pendingSpendingLimitChangeIndex,
+    account.pendingSwapAccessChangeIndex,
+    account.pendingOtherAssetsChangeIndex,
+  ].filter((index): index is string => !!index);
+}
+
 export const OVERLAP_MESSAGE: Record<OverlapBlocker | 'same-place', string> = {
   'being-set-up':
     'another change to this Account is still being set up; finish it first',

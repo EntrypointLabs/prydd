@@ -123,6 +123,7 @@ function fakeChain(state: ChainState = {}, messageBase64 = 'message') {
           ? {
               approved: [],
               rejected: [],
+              cancelled: [],
               settled: false,
               status: 'Active',
               statusTimestamp: null,

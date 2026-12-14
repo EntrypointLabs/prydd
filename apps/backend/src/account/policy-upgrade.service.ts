@@ -320,6 +320,27 @@ export abstract class PolicyUpgradeService {
     return signature;
   }
 
+  /**
+   * Records how the change ended, when it has: landed, stopped, or never
+   * proposed. One that can still land is left as it is.
+   */
+  async settleIfOver(userId: string): Promise<void> {
+    const account = await this.requireAccount(userId);
+    const changeIndex = this.pendingIndex(account);
+    if (!changeIndex) return;
+    const proposal = await this.chain.readProposal(
+      account.settingsAddress,
+      BigInt(changeIndex),
+    );
+    if (proposal && !proposal.settled) return;
+    await this.settle(
+      userId,
+      account,
+      changeIndex,
+      proposal?.status === 'Executed',
+    );
+  }
+
   private async settle(
     userId: string,
     account: SquadsAccountRow,

@@ -75,6 +75,7 @@ a passkey that is already the primary as nothing lost.
 
 | Chain says                               | Step               | Signed by  |
 | ---------------------------------------- | ------------------ | ---------- |
+| A policy change is still waiting         | `stop-waiting`     | S2, S3     |
 | No proposal at the staged index          | `propose`          | S2         |
 | Proposal exists, S2 has not approved     | `approve-approval` | S2         |
 | S2 approved, no held recovery signer has | `approve-recovery` | S3, server |
@@ -91,6 +92,21 @@ with the sealed key, submits, and consumes the grant, so the emailed code is
 spent on exactly one vote. Every device-signed step is pinned in the prepared
 store ([0033](0033-provisioning-idempotency-and-prepared-transaction-pins.md)) so
 `submit` co-signs only bytes the backend built.
+
+### When another change is already waiting
+
+A Spending Limit, Swap or other-assets change waits a day like any other, and only
+the passkey can land it, while rejecting it takes the passkey and the **Device Key**.
+Once the passkey is gone neither can happen, so refusing to start beside one would
+lock the **Consumer** out of recovery for good.
+
+`start` therefore stops such a change first. `stop-waiting` is a vote by S2 on each
+of them, and S3 adds its own against the same emailed code: an approved change is
+cancelled, an open one rejected, and two votes are enough for either. Only then is
+the swap proposed. It cannot be proposed while the other waits, because it restates
+the policies as they are at that moment and fails if one of them changes before it
+lands. The stopped change is gone, and the **Consumer** makes it again with the new
+passkey. This costs one more confirmation, only when something was waiting.
 
 ### Settlement
 

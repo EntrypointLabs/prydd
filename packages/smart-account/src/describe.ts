@@ -66,6 +66,7 @@ export type TransactionDescription =
   | SettingsChangeDescription
   | VoteDescription
   | PairedExecuteDescription
+  | StopChangesDescription
   | TransferDescription
   | UnknownDescription;
 
@@ -215,6 +216,18 @@ export interface PairedExecuteDescription {
   signer: PublicKey;
 }
 
+/**
+ * One signer voting to stop changes that are waiting. Its own kind, so a check
+ * written for approving or landing a change never passes it.
+ */
+export interface StopChangesDescription {
+  kind: "stop-changes";
+  settings: PublicKey;
+  vault: PublicKey;
+  proposals: PublicKey[];
+  signer: PublicKey;
+}
+
 /** A plain transfer signed by an ordinary key, outside any Account. */
 export interface TransferDescription {
   kind: "transfer";
@@ -233,7 +246,7 @@ export interface UnknownDescription {
 }
 
 export interface Vote {
-  kind: "approve" | "reject" | "execute";
+  kind: "approve" | "reject" | "cancel" | "execute";
   signer: PublicKey;
 }
 
@@ -557,6 +570,9 @@ function decodeSquads(accounts: PublicKey[], data: Buffer): Decoded {
   if (is(generated.rejectProposalInstructionDiscriminator)) {
     return vote("reject", accounts);
   }
+  if (is(generated.cancelProposalInstructionDiscriminator)) {
+    return vote("cancel", accounts);
+  }
   if (is(generated.executeSettingsTransactionInstructionDiscriminator)) {
     const [settings, signer, proposal] = accounts;
     if (!settings || !signer || !proposal) return unknown("malformed execute");
@@ -573,7 +589,10 @@ function decodeSquads(accounts: PublicKey[], data: Buffer): Decoded {
   return unknown("unrecognised Squads instruction");
 }
 
-function vote(kind: "approve" | "reject", accounts: PublicKey[]): Decoded {
+function vote(
+  kind: "approve" | "reject" | "cancel",
+  accounts: PublicKey[],
+): Decoded {
   const [consensus, signer, proposal] = accounts;
   if (!consensus || !signer || !proposal) return unknown(`malformed ${kind}`);
   return { kind: "vote", consensus, proposal, vote: { kind, signer } };
@@ -1907,6 +1926,9 @@ function assembleSettingsChange(
     if (!v.consensus.equals(settings) || !v.proposal.equals(expectedProposal)) {
       return unknown("a vote in this message is for a different change");
     }
+    if (v.vote.kind === "cancel") {
+      return unknown("a change that cancels itself");
+    }
   }
 
   const actions: SettingsChangeAction[] = [];
@@ -1936,6 +1958,9 @@ function assembleVotes(
   if (votes.some((v) => !v.consensus.equals(settings))) {
     return unknown("votes in this message are for different Settings");
   }
+  if (votes.some((v) => v.vote.kind === "cancel") || stopsSeveral(votes)) {
+    return stopChanges(votes, settings, context);
+  }
   if (votes.some((v) => !v.proposal.equals(first!.proposal))) {
     return pairedExecute(votes, settings, context);
   }
@@ -1945,6 +1970,37 @@ function assembleVotes(
     vault: context.addresses.vault,
     proposal: first!.proposal,
     votes: votes.map((v) => v.vote),
+  };
+}
+
+function stopsSeveral(votes: Extract<Decoded, { kind: "vote" }>[]): boolean {
+  return (
+    votes.every((v) => v.vote.kind === "reject") &&
+    votes.some((v) => !v.proposal.equals(votes[0]!.proposal))
+  );
+}
+
+function stopChanges(
+  votes: Extract<Decoded, { kind: "vote" }>[],
+  settings: PublicKey,
+  context: DescribeContext,
+): TransactionDescription {
+  const signer = votes[0]!.vote.signer;
+  if (
+    votes.some(
+      (v) =>
+        (v.vote.kind !== "cancel" && v.vote.kind !== "reject") ||
+        !v.vote.signer.equals(signer),
+    )
+  ) {
+    return unknown("a vote to stop a change travelling with something else");
+  }
+  return {
+    kind: "stop-changes",
+    settings,
+    vault: context.addresses.vault,
+    proposals: votes.map((v) => v.proposal),
+    signer,
   };
 }
 

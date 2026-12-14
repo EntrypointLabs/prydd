@@ -4,10 +4,13 @@ import {
   Keypair,
   PublicKey,
   type TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
 } from '@solana/web3.js';
 import {
   deriveAccountAddresses,
   derivePolicyAddress,
+  describeTransaction,
 } from '@prydd/smart-account';
 
 import type { AccountEventsService } from '../activity/account-events.service';
@@ -27,7 +30,10 @@ import {
   type SquadsAccountRow,
   type SquadsAccountStore,
 } from './account.interface';
+import { OtherAssetsService } from './other-assets.service';
 import { PrimaryRotationService } from './primary-rotation.service';
+import { SpendingLimitChangeService } from './spending-limit-change.service';
+import { SwapAccessService } from './swap-access.service';
 
 /**
  * The lost-passkey flow. What matters here is what may be staged at all: the
@@ -127,6 +133,10 @@ function fakeEvents() {
       recorded.push('rejected');
       return Promise.resolve(null);
     },
+    recordSpendingLimitChanged: () => {
+      recorded.push('limit_changed');
+      return Promise.resolve(null);
+    },
     recordPasskeyEnrolled: () => {
       recorded.push('passkey_enrolled');
       return Promise.resolve(null);
@@ -161,6 +171,8 @@ function setUp(opts: {
   limitSeed?: bigint | null;
   /** A change every signer has approved and whose time lock has run. */
   readyToExecute?: boolean;
+  /** Runs when anything is sent, where a test needs the chain to move. */
+  onSubmit?: () => void;
 }) {
   const row = opts.row ?? account();
   const { store, patches, read } = fakeStore(row);
@@ -226,14 +238,27 @@ function setUp(opts: {
     compile: ({ instructions }: { instructions: TransactionInstruction[] }) => {
       compiled.push(instructions);
       return Promise.resolve({
-        unsignedTxBase64: '',
+        unsignedTxBase64: transactionOf(instructions),
         messageBase64: 'msg',
         blockhash: 'hash',
         lastValidBlockHeight: 1,
       });
     },
-    submit: () => Promise.resolve('sig'),
+    submit: () => {
+      opts.onSubmit?.();
+      return Promise.resolve('sig');
+    },
   } as unknown as ProvisioningChain;
+  const prepared = new InMemoryPreparedTxStore();
+  const consumed: string[] = [];
+  const policyChanges = [
+    store,
+    chain,
+    {
+      pendingChange: () => Promise.resolve(null),
+    } as unknown as RecoveryService,
+    events,
+  ] as const;
 
   const service = new PrimaryRotationService(
     store,
@@ -256,19 +281,40 @@ function setUp(opts: {
         Promise.resolve([
           { channel: 'email', status: 'active', address: RECOVERY },
         ]),
+      signerAnchoredOn: () =>
+        Promise.resolve({ id: 'recovery-1', address: RECOVERY }),
+      approveWithRecoverySigner: (_userId: string, tx: VersionedTransaction) =>
+        Promise.resolve(tx),
     } as unknown as RecoveryService,
     {
       assertGrant: () => Promise.resolve({ target: 'consumer@example.com' }),
-      consume: () => Promise.resolve(),
+      consume: (grantId: string) => {
+        consumed.push(grantId);
+        return Promise.resolve();
+      },
     } as unknown as RecoveryChallengeService,
     events,
     db,
     config,
     { registerWebhookAddress: () => Promise.resolve() } as never,
-    new InMemoryPreparedTxStore(),
+    prepared,
+    new SpendingLimitChangeService(...policyChanges, config, prepared),
+    new SwapAccessService(...policyChanges, prepared),
+    new OtherAssetsService(...policyChanges, prepared, config),
   );
 
-  return { service, patches, read, rebinds, recorded, compiled };
+  return { service, patches, read, rebinds, recorded, compiled, consumed };
+}
+
+function transactionOf(instructions: TransactionInstruction[]): string {
+  const message = new TransactionMessage({
+    payerKey: new PublicKey(APPROVAL),
+    recentBlockhash: PublicKey.default.toBase58(),
+    instructions,
+  }).compileToV0Message();
+  return Buffer.from(new VersionedTransaction(message).serialize()).toString(
+    'base64',
+  );
 }
 
 describe('PrimaryRotationService.start', () => {
@@ -320,15 +366,6 @@ describe('PrimaryRotationService.start', () => {
       'already in flight',
     );
     expect(read().pendingPrimaryProviderId).toBe('did:privy:earlier');
-  });
-
-  it('refuses to race a Spending Limit change already holding the index', async () => {
-    const { service } = setUp({
-      row: account({ pendingSpendingLimitChangeIndex: '5' }),
-    });
-    await expect(service.start(USER, 'grant-1', 'token')).rejects.toThrow(
-      'already in flight',
-    );
   });
 
   it('refuses to race a device rotation already in flight', async () => {
@@ -451,6 +488,7 @@ describe('PrimaryRotationService with the checkout-swap policy', () => {
   const proposal = (patch: Partial<ProposalState> = {}): ProposalState => ({
     approved: [APPROVAL, RECOVERY],
     rejected: [],
+    cancelled: [],
     settled: false,
     status: 'Approved',
     statusTimestamp: 0n,
@@ -611,5 +649,169 @@ describe('PrimaryRotationService across Spending Limit states', () => {
 
     expect(plan.step).toBe('execute');
     expect(policiesIn(row, compiled[0])).toEqual(policies);
+  });
+});
+
+/**
+ * Only the passkey can land a waiting policy change, and rejecting one takes
+ * it too. Neither is possible once it is lost, so the two keys recovery does
+ * hold stop the change and the replacement goes ahead.
+ */
+describe('PrimaryRotationService beside a waiting policy change', () => {
+  const waiting = (patch: Partial<ProposalState> = {}): ProposalState => ({
+    approved: [OLD_PRIMARY, APPROVAL],
+    rejected: [],
+    cancelled: [],
+    settled: false,
+    status: 'Approved',
+    statusTimestamp: 0n,
+    ...patch,
+  });
+  const removal = {
+    pendingSpendingLimitChangeIndex: '7',
+    pendingSpendingLimitAmount: null,
+    pendingSpendingLimitPolicySeed: 1n,
+  };
+
+  function votesIn(
+    row: SquadsAccountRow,
+    instructions: TransactionInstruction[],
+  ) {
+    const described = describeTransaction(transactionOf(instructions), {
+      addresses: deriveAccountAddresses(row.settingsSeed),
+    });
+    if (described.kind !== 'stop-changes') throw new Error(described.kind);
+    return {
+      signer: described.signer.toBase58(),
+      count: described.proposals.length,
+    };
+  }
+
+  it.each([
+    ['Spending Limit', removal],
+    ['Swap', { pendingSwapAccessChangeIndex: '7' }],
+    [
+      'other assets',
+      { pendingOtherAssetsChangeIndex: '7', checkoutSwapPolicySeed: 3n },
+    ],
+  ])(
+    'stops a waiting %s change, then stages the swap',
+    async (_kind, patch) => {
+      const row = account(patch);
+      const proposals = { '7': waiting() };
+      const { service, read, compiled, consumed } = setUp({
+        row,
+        proposals,
+        onSubmit: () => {
+          proposals['7'] = waiting({
+            settled: true,
+            status: 'Cancelled',
+            cancelled: [APPROVAL, RECOVERY],
+          });
+        },
+      });
+
+      const first = await service.start(USER, 'grant-1', 'token');
+      expect(first.step).toBe('stop-waiting');
+      expect(first.needsApprovalSignature).toBe(true);
+      expect(votesIn(row, compiled.at(-1)!)).toEqual({
+        signer: APPROVAL,
+        count: 1,
+      });
+
+      proposals['7'] = waiting({ cancelled: [APPROVAL] });
+      const second = await service.next(USER, 'grant-1');
+      expect(votesIn(row, compiled.at(-2)!).signer).toBe(RECOVERY);
+      expect(second.step).toBe('propose');
+      // The same code still has to buy the approval of the swap itself.
+      expect(consumed).toHaveLength(0);
+
+      expect(read()).toMatchObject({
+        pendingPrimarySigner: NEW_PRIMARY,
+        pendingPrimaryChangeIndex: '8',
+      });
+      for (const key of Object.keys(patch)) {
+        expect(read()[key as keyof SquadsAccountRow] ?? null).toBeNull();
+      }
+    },
+  );
+
+  it('stops several in one confirmation, rejecting the ones not approved', async () => {
+    const row = account({
+      ...removal,
+      pendingSpendingLimitChangeIndex: '6',
+      pendingSwapAccessChangeIndex: '7',
+    });
+    const { service, compiled } = setUp({
+      row,
+      proposals: {
+        '6': waiting({ status: 'Active', approved: [OLD_PRIMARY] }),
+        '7': waiting(),
+      },
+    });
+    const plan = await service.start(USER, 'grant-1', 'token');
+    expect(plan.step).toBe('stop-waiting');
+    expect(votesIn(row, compiled.at(-1)!).count).toBe(2);
+  });
+
+  it('asks for the code again rather than voting without one', async () => {
+    const { service } = setUp({
+      row: account({
+        ...removal,
+        pendingPrimarySigner: NEW_PRIMARY,
+        pendingPrimaryProviderId: NEW_DID,
+        pendingPrimaryChangeIndex: '8',
+      }),
+      proposals: { '7': waiting({ cancelled: [APPROVAL] }) },
+    });
+    await expect(service.next(USER)).rejects.toThrow(
+      'needs a verified recovery session',
+    );
+  });
+
+  it('goes straight to the swap when the change was never proposed', async () => {
+    const { service, read } = setUp({
+      row: account({ ...removal, pendingSpendingLimitChangeIndex: '8' }),
+      proposals: {},
+    });
+    const plan = await service.start(USER, 'grant-1', 'token');
+    expect(plan.step).toBe('propose');
+    expect(read().pendingSpendingLimitChangeIndex).toBeNull();
+    expect(read().pendingPrimaryChangeIndex).toBe('8');
+  });
+
+  it('records a change that landed unnoticed and swaps from what it left', async () => {
+    const { service, read, recorded } = setUp({
+      row: account(removal),
+      proposals: { '7': waiting({ settled: true, status: 'Executed' }) },
+      limitSeed: null,
+    });
+    const plan = await service.start(USER, 'grant-1', 'token');
+    expect(plan.step).toBe('propose');
+    expect(recorded).toContain('limit_changed');
+    expect(read().pendingSpendingLimitChangeIndex).toBeNull();
+  });
+
+  it('moves the checkout policy too when it landed before it could be stopped', async () => {
+    const proposals = { '7': waiting() };
+    const { service, read } = setUp({
+      row: account({
+        pendingOtherAssetsChangeIndex: '7',
+        checkoutSwapPolicySeed: 3n,
+        pendingPrimarySigner: NEW_PRIMARY,
+        pendingPrimaryProviderId: NEW_DID,
+        pendingPrimaryChangeIndex: '8',
+      }),
+      proposals,
+      checkoutSwap: true,
+    });
+    proposals['7'] = waiting({ settled: true, status: 'Executed' });
+    const plan = await service.next(USER, 'grant-1');
+    expect(plan.step).toBe('propose-checkout');
+    expect(read()).toMatchObject({
+      pendingPrimaryCheckoutChangeIndex: '8',
+      pendingPrimaryChangeIndex: '9',
+      checkoutSwapPolicySeed: 3n,
+    });
   });
 });

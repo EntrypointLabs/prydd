@@ -435,6 +435,7 @@ export const PrimaryRotationStepSchema = z.object({
   done: z.boolean(),
   step: z
     .enum([
+      "stop-waiting",
       "propose-checkout",
       "propose",
       "approve-approval",

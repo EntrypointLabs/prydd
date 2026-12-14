@@ -528,6 +528,68 @@ export function checkRejection(
   );
 }
 
+/** The changes a vote stops, or null when it is any other transaction. */
+export function stoppedProposals(
+  base64: string,
+  vault: string
+): { settings: PublicKey; proposals: PublicKey[]; signer: PublicKey } | null {
+  let description: TransactionDescription;
+  try {
+    description = describe(base64, vault);
+  } catch {
+    return null;
+  }
+  if (description.kind === "stop-changes") return description;
+  const [only] = description.kind === "vote" ? description.votes : [];
+  return description.kind === "vote" &&
+    description.votes.length === 1 &&
+    only?.kind === "reject"
+    ? {
+        settings: description.settings,
+        proposals: [description.proposal],
+        signer: only.signer,
+      }
+    : null;
+}
+
+/**
+ * Returns the reason a vote to stop waiting changes does not match, or null
+ * when it does.
+ *
+ * Replacing a lost passkey first stops any change to a spending rule that was
+ * waiting. `staged` is what each one holds, read off the chain by this phone:
+ * a change to the keys is never one of them, so a vote naming one is refused
+ * rather than spent on cancelling it.
+ */
+export function checkStopsWaiting(
+  base64: string,
+  expected: { vault: string; approval: string },
+  staged: readonly (StagedSettingsChange | null)[]
+): string | null {
+  const stopped = stoppedProposals(base64, expected.vault);
+  if (!stopped) return "it does more than stop the changes that are waiting";
+  if (stopped.signer.toBase58() !== expected.approval) {
+    return "it is signed by a key this phone does not hold";
+  }
+  for (const proposal of stopped.proposals) {
+    const change = staged.find((read) => read?.proposal.equals(proposal));
+    if (!change) return "a change it stops could not be read";
+    if (
+      change.actions.length === 0 ||
+      !change.actions.every((action) => POLICY_ACTIONS.has(action.kind))
+    ) {
+      return "it stops a change to more than a spending rule";
+    }
+  }
+  return null;
+}
+
+const POLICY_ACTIONS: ReadonlySet<string> = new Set([
+  "policy-create",
+  "policy-update",
+  "policy-remove",
+]);
+
 /**
  * The two rule shapes an Account carries: the Spending Limit, drawn on by the
  * passkey alone, and the above-limit rule, which needs both phone keys. A
@@ -1370,6 +1432,15 @@ export function assertRejection(
   expected: { vault: string; transactionIndex: string }
 ): void {
   const reason = checkRejection(base64, expected);
+  if (reason) throw new TransactionMismatchError(reason);
+}
+
+export function assertStopsWaiting(
+  base64: string,
+  expected: Parameters<typeof checkStopsWaiting>[1],
+  staged: Parameters<typeof checkStopsWaiting>[2]
+): void {
+  const reason = checkStopsWaiting(base64, expected, staged);
   if (reason) throw new TransactionMismatchError(reason);
 }
 

@@ -28,6 +28,7 @@ export {
   type Vote,
   type VoteDescription,
   type PairedExecuteDescription,
+  type StopChangesDescription,
 } from "./describe.js";
 
 export {
@@ -41,6 +42,7 @@ export {
 export {
   buildAddRecoverySigner,
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildCreateAboveLimitPolicy,
   buildCreateSpendingLimitPolicy,
   buildExecuteSettingsChange,

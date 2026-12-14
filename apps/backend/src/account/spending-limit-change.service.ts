@@ -313,6 +313,22 @@ export class SpendingLimitChangeService {
   }
 
   /**
+   * Records how the change ended, when it has: landed, stopped, or never
+   * proposed. One that can still land is left as it is.
+   */
+  async settleIfOver(userId: string): Promise<void> {
+    const account = await this.requireAccount(userId);
+    const staged = stagedOn(account);
+    if (!staged) return;
+    const proposal = await this.chain.readProposal(
+      account.settingsAddress,
+      BigInt(staged.changeIndex),
+    );
+    if (proposal && !proposal.settled) return;
+    await this.settle(userId, staged, proposal?.status === 'Executed');
+  }
+
+  /**
    * Commits the change, or forgets it.
    *
    * An executed proposal at an index proves that some change landed there, not

@@ -189,6 +189,7 @@ function fakeChain() {
       proposal = {
         approved: [],
         rejected: [],
+        cancelled: [],
         settled: false,
         status: 'Active',
         statusTimestamp: null,

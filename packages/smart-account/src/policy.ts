@@ -184,6 +184,27 @@ export function buildRejectSettingsChange({
   });
 }
 
+/**
+ * Cancels a settings change that is already approved and waiting out its time
+ * lock. Rejecting only works before approval; after it, two of these are what
+ * stops the change.
+ */
+export function buildCancelSettingsChange({
+  addresses,
+  transactionIndex,
+  signer,
+}: {
+  addresses: AccountAddresses;
+  transactionIndex: bigint;
+  signer: PublicKey;
+}): TransactionInstruction {
+  return instructions.cancelProposal({
+    settingsPda: addresses.settings,
+    transactionIndex,
+    signer,
+  });
+}
+
 export interface CreateAboveLimitPolicyParams {
   addresses: AccountAddresses;
   policySeed: bigint;

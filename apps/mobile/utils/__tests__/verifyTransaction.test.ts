@@ -18,6 +18,7 @@ import {
   associatedTokenAddress,
   buildAddCheckoutSwapPolicy,
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildMoveCheckoutSwapPolicy,
   deriveProposalAddress,
   describeTransaction,
@@ -28,6 +29,7 @@ import {
   ROLE_PERMISSIONS,
   SETTINGS_TIME_LOCK_SECONDS,
   TOKEN_PROGRAM_ID,
+  type StagedSettingsChange,
 } from "@prydd/smart-account";
 
 import {
@@ -35,6 +37,7 @@ import {
   checkProvisioning,
   checkoutSwapConfig,
   checkRejection,
+  checkStopsWaiting,
   checkSettings,
   checkSpend,
   checkTransfer,
@@ -671,6 +674,93 @@ describe("checkRejection", () => {
     const unnamed = { vault, transactionIndex: undefined as unknown as string };
     expect(checkRejection(reject(4n), unnamed)).toBe(
       "it rejects a change that was not shown"
+    );
+  });
+});
+
+describe("checkStopsWaiting", () => {
+  const stop = (
+    indexes: bigint[],
+    { signer = approval, build = buildCancelSettingsChange } = {}
+  ) =>
+    compile(
+      indexes.map((transactionIndex) =>
+        build({ addresses, transactionIndex, signer })
+      )
+    );
+  const expected = { vault, approval: keys.approval };
+  const onChain = (
+    transactionIndex: bigint,
+    actions: StagedSettingsChange["actions"] = [
+      { kind: "policy-remove", policy: spendingLimitPolicy },
+    ]
+  ): StagedSettingsChange => ({
+    settings: addresses.settings,
+    proposal: deriveProposalAddress(addresses.settings, transactionIndex),
+    transactionIndex,
+    actions,
+  });
+
+  it("accepts this phone's vote to stop waiting spending rule changes", () => {
+    expect(
+      checkStopsWaiting(stop([6n, 7n]), expected, [onChain(6n), onChain(7n)])
+    ).toBeNull();
+    expect(
+      checkStopsWaiting(
+        stop([7n], { build: buildRejectSettingsChange }),
+        expected,
+        [onChain(7n)]
+      )
+    ).toBeNull();
+  });
+
+  it("refuses stopping a change to the keys", () => {
+    const addKey = onChain(7n, [
+      { kind: "policy-remove", policy: spendingLimitPolicy },
+      {
+        kind: "add-signer",
+        key: destination,
+        permissions: ROLE_PERMISSIONS.primary,
+      },
+    ]);
+    expect(
+      checkStopsWaiting(stop([6n, 7n]), expected, [onChain(6n), addKey])
+    ).toBe("it stops a change to more than a spending rule");
+  });
+
+  it("refuses stopping a change it could not read", () => {
+    for (const staged of [[], [null], [onChain(6n)]]) {
+      expect(checkStopsWaiting(stop([7n]), expected, staged)).toBe(
+        "a change it stops could not be read"
+      );
+    }
+  });
+
+  it("refuses another key's vote", () => {
+    expect(
+      checkStopsWaiting(stop([7n], { signer: primary }), expected, [
+        onChain(7n),
+      ])
+    ).toBe("it is signed by a key this phone does not hold");
+  });
+
+  it("refuses an approval or an execute in its place", () => {
+    for (const build of [
+      buildApproveSettingsChange,
+      buildExecuteSettingsChange,
+    ]) {
+      expect(
+        checkStopsWaiting(stop([7n], { build }), expected, [onChain(7n)])
+      ).toBe("it does more than stop the changes that are waiting");
+    }
+  });
+
+  it("is never taken for a settings change or a rejection", () => {
+    expect(
+      checkSettings(stop([8n]), { vault, signers: keys, transactionIndex: "8" })
+    ).toBe("it is not a settings change (stop-changes)");
+    expect(checkRejection(stop([8n]), { vault, transactionIndex: "8" })).toBe(
+      "it is not a rejection (stop-changes)"
     );
   });
 });
