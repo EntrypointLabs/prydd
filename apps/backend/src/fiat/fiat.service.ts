@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createId } from '@paralleldrive/cuid2';
 import { FiatProviderRegistry } from './fiat-provider.registry';
@@ -56,9 +56,12 @@ const PROVIDER_WATCH_MS = 72 * 60 * 60 * 1000;
 const PROVIDER_POLL_MS = 10_000;
 // A bank send's deposit can be refunded after Paycrest's 72h order window.
 const SEND_WATCH_MS = 14 * 24 * 60 * 60 * 1000;
-// Orders finish within minutes, so only a new one is worth asking about often.
-const RECHECK_OFTEN_FOR_MS = 60 * 60 * 1000;
-const RECHECK_SLOW_MS = 55 * 60 * 1000;
+// Longer than any provider may take to open an order. Flagged sooner, an order
+// still being opened would lose its reference and payment details.
+const CREATION_UNCERTAIN_MS = 2 * 60 * 1000;
+// Alongside the hourly settings sweep, so both wake the database only once.
+const RECHECK_CRON = '1 * * * *';
+const REPORT_UNFINISHED_AFTER_MS = 60 * 60 * 1000;
 
 function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -67,8 +70,6 @@ function hash(value: unknown) {
 export class FiatService {
   private readonly logger = new Logger(FiatService.name);
   private readonly lastPolled = new Map<string, number>();
-  private lastRechecked = new Map<string, number>();
-  private rechecking = false;
 
   constructor(
     private readonly registry: FiatProviderRegistry,
@@ -401,7 +402,7 @@ export class FiatService {
     const row = await this.store.order(userId, order.id);
     if (!row?.providerReference) return order;
     try {
-      return await this.applyProvider(row);
+      return (await this.applyProvider(row)) ?? order;
     } catch (error) {
       this.logger.warn(
         `fiat.poll failed order=${order.id} ${error instanceof Error ? error.message : ''}`,
@@ -415,44 +416,35 @@ export class FiatService {
    * never set up, and without one an order only moves when its Consumer opens
    * the app.
    */
-  @Cron(CronExpression.EVERY_5_MINUTES)
+  @Cron(RECHECK_CRON)
   async recheckOpenOrders(): Promise<void> {
-    if (this.rechecking) return;
-    this.rechecking = true;
     try {
-      const now = Date.now();
-      const rows = await this.store.open(
-        new Date(now - PROVIDER_WATCH_MS),
-        new Date(now - SEND_WATCH_MS),
-      );
-      const open = new Map<string, number>();
-      for (const row of rows) {
-        const last = this.lastRechecked.get(row.order.id);
-        const recent =
-          Date.parse(row.order.createdAt) + RECHECK_OFTEN_FOR_MS > now;
-        if (recent || last === undefined || last + RECHECK_SLOW_MS <= now) {
-          await this.recheck(row, recent);
-          open.set(row.order.id, now);
-        } else {
-          open.set(row.order.id, last);
-        }
-      }
-      this.lastRechecked = open;
+      await this.store.recheckOnce(async () => {
+        const now = Date.now();
+        const rows = await this.store.open(
+          new Date(now - PROVIDER_WATCH_MS),
+          new Date(now - SEND_WATCH_MS),
+        );
+        for (const row of rows) await this.recheck(row);
+      });
     } catch (error) {
       this.logger.error('fiat.recheck failed', error);
-    } finally {
-      this.rechecking = false;
     }
   }
 
-  private async recheck(row: StoredFiatOrder, recent: boolean) {
+  private async recheck(row: StoredFiatOrder) {
     const { id, route, status: from, createdAt } = row.order;
     let order = row.order;
     let problem = '';
     try {
+      // Asked before expiring: an expired order frees its daily allowance, so
+      // one that may have been paid must not expire without a clear answer.
+      if (row.providerReference) {
+        const read = await this.applyProvider(row);
+        if (!read) throw new Error('provider gave no usable status');
+        order = read;
+      }
       order = await this.expireOrFlag(row.userId, order);
-      if (row.providerReference)
-        order = await this.applyProvider({ ...row, order });
     } catch (error) {
       problem = ` error=${error instanceof Error ? error.message : 'unknown'}`;
     }
@@ -461,14 +453,13 @@ export class FiatService {
       this.logger.log(
         `fiat.recheck ${details} from=${from} to=${order.status}`,
       );
-    if (problem || (!recent && UNFINISHED.has(order.status))) {
-      const hours = Math.floor(
-        (Date.now() - Date.parse(createdAt)) / 3_600_000,
-      );
+    const age = Date.now() - Date.parse(createdAt);
+    const overdue =
+      UNFINISHED.has(order.status) && age >= REPORT_UNFINISHED_AFTER_MS;
+    if (problem || overdue)
       this.logger.warn(
-        `fiat.unfinished ${details} status=${order.status} age_h=${hours}${problem}`,
+        `fiat.unfinished ${details} status=${order.status} age_h=${Math.floor(age / 3_600_000)}${problem}`,
       );
-    }
   }
 
   /**
@@ -478,15 +469,16 @@ export class FiatService {
   async refreshFromProvider(provider: string, reference: string) {
     const row = await this.store.byProviderReference(provider, reference);
     if (!row) return null;
-    return this.applyProvider(row);
+    return (await this.applyProvider(row)) ?? row.order;
   }
 
-  private async applyProvider(row: StoredFiatOrder) {
+  /** Null when the provider has no such order or a status we do not map. */
+  private async applyProvider(row: StoredFiatOrder): Promise<FiatOrder | null> {
     const current = row.order;
     const reported = await this.registry
       .provider(current.route.provider)
       .getOrder(row.providerReference!);
-    if (!reported) return current;
+    if (!reported) return null;
     const next = providerFiatStatus(current.status, reported.status);
     const newRefund =
       !!reported.refundSignature &&
@@ -531,7 +523,7 @@ export class FiatService {
   private async expireOrFlag(userId: string, order: FiatOrder) {
     const staleCreation =
       order.status === 'creating' &&
-      Date.parse(order.createdAt) + 30_000 <= Date.now();
+      Date.parse(order.createdAt) + CREATION_UNCERTAIN_MS <= Date.now();
     const expired =
       order.status === 'awaiting_payment' &&
       Date.parse(order.instructions.expiresAt ?? order.quote.expiresAt) <=

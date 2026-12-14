@@ -33,6 +33,8 @@ export interface FiatStore {
    * `depositsSince` or `sendsSince`.
    */
   open(depositsSince: Date, sendsSince: Date): Promise<StoredFiatOrder[]>;
+  /** Runs `fn` unless any server is already running it; false when skipped. */
+  recheckOnce(fn: () => Promise<void>): Promise<boolean>;
   create(row: StoredFiatOrder): Promise<boolean>;
   save(row: StoredFiatOrder): Promise<void>;
   vault(userId: string): Promise<string | null>;
@@ -153,6 +155,9 @@ export class PgFiatStore implements FiatStore {
       )
       .orderBy(desc(fiatOrders.createdAt));
     return rows.map((row) => this.unpack(row));
+  }
+  recheckOnce(fn: () => Promise<void>) {
+    return this.db.tryAdvisoryLock('fiat:recheck', fn);
   }
   async create(row: StoredFiatOrder) {
     const inserted = await this.db.client

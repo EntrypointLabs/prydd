@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import type { INestApplication, ExecutionContext } from '@nestjs/common';
 import type { Server } from 'node:http';
 import { Pool } from 'pg';
@@ -15,7 +15,7 @@ import { DbModule } from '../db/db.module';
 import { DbService } from '../db/db.service';
 import { ConsumerAuthGuard } from '../auth/consumer-auth.guard';
 import { FiatModule } from './fiat.module';
-import { FIAT_STORE, type FiatStore } from './fiat.repository';
+import { FIAT_STORE, PgFiatStore, type FiatStore } from './fiat.repository';
 import { SolanaModule } from '../solana/solana.module';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import * as schema from '../db/schema';
@@ -241,5 +241,35 @@ describePg('fiat HTTP + PostgreSQL', () => {
       'old-review',
       'refund-unknown',
     ]);
+  });
+
+  it('lets only one server recheck at a time, and the next run go ahead', async () => {
+    const servers = await Promise.all(
+      [1, 2].map(async () => {
+        const db = new DbService(
+          new ConfigService({
+            DATABASE_URL: process.env.FIAT_PG_TEST_DATABASE_URL,
+          }),
+        );
+        await db.onModuleInit();
+        return { db, store: new PgFiatStore(db) };
+      }),
+    );
+    const [first, second] = servers;
+    try {
+      const skipped = jest.fn(() => Promise.resolve());
+      const ran = await first.store
+        .recheckOnce(async () => {
+          expect(await second.store.recheckOnce(skipped)).toBe(false);
+          throw new Error('stopped');
+        })
+        .catch((error: Error) => error.message);
+      expect(ran).toBe('stopped');
+      expect(skipped).not.toHaveBeenCalled();
+      expect(await second.store.recheckOnce(skipped)).toBe(true);
+      expect(skipped).toHaveBeenCalledTimes(1);
+    } finally {
+      await Promise.all(servers.map(({ db }) => db.onModuleDestroy()));
+    }
   });
 });
