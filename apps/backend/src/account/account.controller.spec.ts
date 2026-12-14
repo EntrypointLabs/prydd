@@ -26,6 +26,7 @@ import type { RecoveryChallengeService } from '../recovery/recovery-challenge.se
 import type { DeviceRotationService } from './device-rotation.service';
 import type { PrimaryRotationService } from './primary-rotation.service';
 import type { SpendingLimitChangeService } from './spending-limit-change.service';
+import type { OtherAssetsService } from './other-assets.service';
 import type { SwapAccessService } from './swap-access.service';
 
 const USDC = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
@@ -82,6 +83,7 @@ function makeController(
     {} as unknown as PrimaryRotationService,
     {} as unknown as SpendingLimitChangeService,
     {} as unknown as SwapAccessService,
+    {} as unknown as OtherAssetsService,
   );
   return { controller, asked };
 }
@@ -174,6 +176,7 @@ describe('AccountController.enrol', () => {
       {} as unknown as PrimaryRotationService,
       {} as unknown as SpendingLimitChangeService,
       {} as unknown as SwapAccessService,
+      {} as unknown as OtherAssetsService,
     );
     return { controller, createAccount, verify };
   }
@@ -235,6 +238,7 @@ describe('AccountController.startDeviceRotation', () => {
       {} as unknown as PrimaryRotationService,
       {} as unknown as SpendingLimitChangeService,
       {} as unknown as SwapAccessService,
+      {} as unknown as OtherAssetsService,
     );
 
     // The same answer enrolment gives, and for the same reason: the app falls
@@ -389,6 +393,7 @@ describe('AccountController recovery key changes', () => {
       {} as unknown as PrimaryRotationService,
       {} as unknown as SpendingLimitChangeService,
       {} as unknown as SwapAccessService,
+      {} as unknown as OtherAssetsService,
     );
     return { controller, recovery, store, claimed };
   }
@@ -443,6 +448,7 @@ describe('AccountController Spending Limit changes', () => {
       {} as unknown as PrimaryRotationService,
       changes as SpendingLimitChangeService,
       {} as unknown as SwapAccessService,
+      {} as unknown as OtherAssetsService,
     );
   }
 

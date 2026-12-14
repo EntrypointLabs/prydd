@@ -14,6 +14,7 @@ import { join } from "node:path";
 import {
   AddressLookupTableAccount,
   ComputeBudgetProgram,
+  type Connection,
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
@@ -31,6 +32,7 @@ import {
   buildApproveSettingsChange,
   buildCheckoutSwap,
   buildCreateAccount,
+  buildCreateSpendingLimitPolicy,
   buildExecuteSettingsChange,
   buildProvisionAccount,
   buildAddCheckoutSwapPolicy,
@@ -39,6 +41,7 @@ import {
   CHECKOUT_SWAP_CONSTRAINTS,
   decodeSpendingLimit,
   derivePolicyAddress,
+  fetchCheckoutSwapPolicy,
   JUPITER_ROUTE_ACCOUNTS,
   minimumAmountOut,
   SETTINGS_TIME_LOCK_SECONDS,
@@ -357,11 +360,18 @@ function setClock(h: Harness, unixTimestamp: number) {
 }
 
 /** The settings change an existing Account goes through to gain the policy. */
-function addCheckoutPolicy(h: Harness, { waitOutLock = true } = {}) {
-  const transactionIndex = 2n;
+function addCheckoutPolicy(
+  h: Harness,
+  {
+    waitOutLock = true,
+    transactionIndex = 2n,
+    seed = CHECKOUT_POLICY_SEED,
+  } = {},
+) {
+  h.checkoutPolicy = derivePolicyAddress(h.addresses.settings, seed);
   const { propose } = buildAddCheckoutSwapPolicy({
     addresses: h.addresses,
-    seed: CHECKOUT_POLICY_SEED,
+    seed,
     guard: h.guard.publicKey,
     terms: checkoutTerms(h.addresses, h.settlementAccount),
     primary: h.primary.publicKey,
@@ -387,19 +397,63 @@ function addCheckoutPolicy(h: Harness, { waitOutLock = true } = {}) {
   if (waitOutLock) {
     setClock(h, h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1);
   }
-  const executed = send(
+  return executeCreation(h, transactionIndex, h.checkoutPolicy);
+}
+
+function executeCreation(
+  h: Harness,
+  transactionIndex: bigint,
+  policy: PublicKey,
+) {
+  return send(
     h,
     [
       buildExecuteSettingsChange({
         addresses: h.addresses,
         transactionIndex,
         signer: h.primary.publicKey,
-        policies: [h.checkoutPolicy],
+        policies: [policy],
       }),
     ],
     [h.primary],
   );
-  return executed;
+}
+
+/**
+ * Stages another Spending Limit at `seed`, the way an Account that set its
+ * limit again after removing it does.
+ */
+function stageLimit(h: Harness, seed: bigint, transactionIndex: bigint) {
+  const { policy, propose } = buildCreateSpendingLimitPolicy({
+    addresses: h.addresses,
+    policySeed: seed,
+    terms: {
+      mint: USDC,
+      maxPerUse: 1_000_000n,
+      maxPerPeriod: 1_000_000n,
+      period: "Daily",
+      destinations: [],
+    },
+    limitSigner: h.primary.publicKey,
+    proposer: h.primary.publicKey,
+    transactionIndex,
+  });
+  const staged = send(
+    h,
+    [
+      ...propose,
+      ...[h.primary, h.approval].map((s) =>
+        buildApproveSettingsChange({
+          addresses: h.addresses,
+          transactionIndex,
+          signer: s.publicKey,
+        }),
+      ),
+    ],
+    [h.primary, h.approval],
+  );
+  if (failed(staged)) throw new Error(`limit failed\n${logsOf(staged)}`);
+  return policy;
 }
 
 /**
@@ -591,6 +645,40 @@ describe.skipIf(!HAVE_FIXTURES)("paying a merchant from any held token", () => {
     expect(balanceOf(h, h.settlementAccount)).toBe(amount);
   });
 
+  it("is told apart from the two spending rules, before and after it moves", async () => {
+    const h = setUp(BONK_TO_USDC, { atSignup: true });
+    const connection = {
+      getAccountInfo: (address: PublicKey) => {
+        const account = h.svm.getAccount(address);
+        return Promise.resolve(
+          account && {
+            ...account,
+            data: Buffer.from(account.data),
+            owner: new PublicKey(account.owner),
+          },
+        );
+      },
+    } as unknown as Connection;
+    const held = { policy: h.checkoutPolicy, settings: h.addresses.settings };
+    const read = (policy: PublicKey) =>
+      fetchCheckoutSwapPolicy(connection, policy);
+
+    await expect(read(h.checkoutPolicy)).resolves.toEqual(held);
+    for (const seed of [1n, 2n]) {
+      const rule = derivePolicyAddress(h.addresses.settings, seed);
+      expect(h.svm.getAccount(rule)).not.toBeNull();
+      await expect(read(rule)).resolves.toBeNull();
+    }
+    await expect(read(h.addresses.settings)).resolves.toBeNull();
+    await expect(read(Keypair.generate().publicKey)).resolves.toBeNull();
+
+    const staged = stageRecovery(h, Keypair.generate().publicKey);
+    setClock(h, h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1);
+    const landed = send(h, [staged.move, staged.rotation], [h.approval]);
+    expect(failed(landed), logsOf(landed)).toBe(false);
+    await expect(read(h.checkoutPolicy)).resolves.toEqual(held);
+  });
+
   it("moves to the recovered passkey in the same wait as the recovery", () => {
     const h = setUp(BONK_TO_USDC, { atSignup: true });
     const newPrimary = Keypair.generate();
@@ -623,6 +711,40 @@ describe.skipIf(!HAVE_FIXTURES)("paying a merchant from any held token", () => {
     const result = addCheckoutPolicy(h, { waitOutLock: false });
     expect(logsOf(result)).toContain("TimeLockNotReleased");
     expect(failed(result)).toBe(true);
+  });
+
+  it("pays from the next free seed when a Spending Limit took the usual one", () => {
+    const h = setUp(BONK_TO_USDC);
+    const limit = stageLimit(h, CHECKOUT_POLICY_SEED, 2n);
+    setClock(h, h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1);
+    const set = executeCreation(h, 2n, limit);
+    expect(failed(set), logsOf(set)).toBe(false);
+
+    const later = h.snapshot.unixTimestamp + SETTINGS_TIME_LOCK_SECONDS + 1;
+    const early = addCheckoutPolicy(h, {
+      waitOutLock: false,
+      transactionIndex: 3n,
+      seed: 4n,
+    });
+    expect(logsOf(early)).toContain("TimeLockNotReleased");
+    setClock(h, later + SETTINGS_TIME_LOCK_SECONDS + 1);
+    const added = executeCreation(h, 3n, h.checkoutPolicy);
+    expect(failed(added), logsOf(added)).toBe(false);
+
+    fundSwap(h);
+    const paid = payWith(h, [h.primary, h.guard]);
+    expect(failed(paid), logsOf(paid)).toBe(false);
+    expect(balanceOf(h, h.settlementAccount)).toBe(owed(h));
+  });
+
+  it("cannot land beside a waiting limit that was promised the same seed", () => {
+    const h = setUp(BONK_TO_USDC);
+    const limit = stageLimit(h, CHECKOUT_POLICY_SEED, 2n);
+    const added = addCheckoutPolicy(h, { transactionIndex: 3n });
+    expect(failed(added), logsOf(added)).toBe(false);
+    const second = executeCreation(h, 2n, limit);
+    expect(logsOf(second)).toContain("MissingAccount");
+    expect(failed(second)).toBe(true);
   });
 
   it("swaps BONK to USDC and pays Prydd settlement with the passkey alone", () => {

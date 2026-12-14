@@ -161,7 +161,8 @@ export class DeviceRotationService {
     if (
       account.pendingPrimaryChangeIndex ||
       account.pendingSpendingLimitChangeIndex ||
-      account.pendingSwapAccessChangeIndex
+      account.pendingSwapAccessChangeIndex ||
+      account.pendingOtherAssetsChangeIndex
     ) {
       // Every settings change races the same index, and the two rotations
       // write the same signer set on top of that.

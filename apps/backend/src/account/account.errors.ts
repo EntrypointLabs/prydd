@@ -80,6 +80,15 @@ export class SwapAccessError extends Error {
   }
 }
 
+/** Paying with other assets cannot be turned on now. Mapped to 409. */
+export class OtherAssetsError extends Error {
+  readonly code = 'OTHER_ASSETS_REFUSED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'OtherAssetsError';
+  }
+}
+
 export class SpendingLimitChangeError extends Error {
   readonly code = 'SPENDING_LIMIT_CHANGE_REFUSED';
   constructor(message: string) {

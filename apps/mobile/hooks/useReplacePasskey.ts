@@ -5,6 +5,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { toByteArray, fromByteArray } from "base64-js";
+import type { PublicKey } from "@solana/web3.js";
 import { Buffer } from "buffer";
 
 import { ACCOUNT_QUERY_KEY, useAccount } from "@/hooks/useAccount";
@@ -14,10 +15,15 @@ import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { getSolanaConnection } from "@/utils/chainReads";
 import {
   assertSettings,
+  assertStopsWaiting,
   checkoutSwapConfig,
+  onlyRewrite,
   pairedProposals,
+  rewrittenPolicy,
+  stoppedProposals,
 } from "@/utils/verifyTransaction";
 import {
+  fetchCheckoutSwapPolicy,
   fetchStagedSettingsChange,
   ROLE_PERMISSIONS,
 } from "@prydd/smart-account";
@@ -25,8 +31,11 @@ import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { apiClient, type AccountResponse } from "@/utils/apiClient";
 import { trackFlow } from "@/utils/analytics";
 
-/** Propose, approve, then execute a day later. Slack for a re-signed step. */
-const MAX_STEPS = 5;
+/**
+ * Stop what was waiting, propose, approve, then execute a day later. Slack for
+ * a re-signed step.
+ */
+const MAX_STEPS = 6;
 
 export interface ReplacePasskeyOutcome {
   /** Set when the swap is serving out the time lock. ISO-8601. */
@@ -69,12 +78,21 @@ export async function runPrimaryRotation(
       primary: plan.newPrimarySigner ?? account.signers.primary,
       approval: account.signers.approval,
     };
-    if (plan.step === "propose-checkout") {
+    if (plan.step === "stop-waiting") {
+      assertStopsWaiting(
+        plan.unsignedTxBase64,
+        { vault: account.address, approval: account.signers.approval },
+        await readStopped(plan.unsignedTxBase64, account.address)
+      );
+    } else if (plan.step === "propose-checkout") {
       assertSettings(plan.unsignedTxBase64, {
         vault: account.address,
         signers,
         transactionIndex: plan.checkoutChangeIndex,
         checkoutSwapMove: checkoutSwapConfig() ?? undefined,
+        heldCheckoutRule: await readCheckoutRule(
+          rewrittenPolicy(plan.unsignedTxBase64, account.address)
+        ),
       });
     } else {
       // Only the execute may land the move, and only beside the swap.
@@ -82,6 +100,10 @@ export async function runPrimaryRotation(
         plan.step === "execute" && plan.checkoutChangeIndex
           ? plan.checkoutChangeIndex
           : null;
+      const move =
+        paired === null
+          ? null
+          : await readMove(plan.unsignedTxBase64, account.address);
       assertSettings(plan.unsignedTxBase64, {
         vault: account.address,
         signers,
@@ -92,9 +114,12 @@ export async function runPrimaryRotation(
         transactionIndex: plan.changeIndex,
         ...(paired && {
           checkoutSwapMove: checkoutSwapConfig() ?? undefined,
+          heldCheckoutRule: await readCheckoutRule(
+            move && onlyRewrite(move.actions)
+          ),
           pairedMove: {
             transactionIndex: paired,
-            staged: await readMove(plan.unsignedTxBase64, account.address),
+            staged: move,
           },
         }),
       });
@@ -126,6 +151,26 @@ async function readMove(unsignedTxBase64: string, vault: string) {
     getSolanaConnection(),
     paired.settings,
     paired.proposals[0]
+  );
+}
+
+/** The rule a move replaces, as the chain holds it now. */
+async function readCheckoutRule(policy: PublicKey | null) {
+  return policy && fetchCheckoutSwapPolicy(getSolanaConnection(), policy);
+}
+
+/** What each change a vote stops would have done, read the same way. */
+async function readStopped(unsignedTxBase64: string, vault: string) {
+  const stopped = stoppedProposals(unsignedTxBase64, vault);
+  if (!stopped) return [];
+  return Promise.all(
+    stopped.proposals.map((proposal) =>
+      fetchStagedSettingsChange(
+        getSolanaConnection(),
+        stopped.settings,
+        proposal
+      )
+    )
   );
 }
 

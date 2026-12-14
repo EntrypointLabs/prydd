@@ -132,10 +132,12 @@ export interface WaitingChange {
   footer: string;
 }
 
+const WAITS_BESIDE = new Set(["swap_access", "other_assets"]);
+
 /**
  * A waiting change that holds back a new limit, or null when none does.
  *
- * Turning Swap on does not: it and a limit change wait side by side. Another
+ * Turning on Swap or other assets does not: those wait beside a new limit. Another
  * limit change does, and so does anything touching the Account's keys, or a
  * change Prydd did not stage, because a new limit staged behind one of those
  * would be cancelled when it lands.
@@ -148,7 +150,7 @@ export function useWaitingChange(): {
   const { startedHere, isPending: readingStarted } = useInitiatedChanges();
   const reading = isLoading || readingStarted;
   const blocking = (changes ?? []).filter(
-    (change) => change.kind !== "swap_access"
+    (change) => !WAITS_BESIDE.has(change.kind ?? "")
   );
   // The one nobody on this phone started is the one worth sending them to.
   const pending =

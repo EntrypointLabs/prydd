@@ -66,10 +66,15 @@ const TITLES: Record<string, string> = {
   passkey: "Your sign-in passkey is being replaced",
   spending_limit: "Your spending limit is changing",
   swap_access: "Swap is being turned on",
+  other_assets: "Paying with other assets is being turned on",
 };
 
 /** The kinds that leave the Account's keys alone. */
-const LEAVES_KEYS_ALONE = new Set(["spending_limit", "swap_access"]);
+const LEAVES_KEYS_ALONE = new Set([
+  "spending_limit",
+  "swap_access",
+  "other_assets",
+]);
 
 function bodyFor(
   kind: string | null,

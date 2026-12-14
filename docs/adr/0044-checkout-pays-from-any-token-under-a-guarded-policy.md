@@ -16,7 +16,7 @@ The Account's existing policies cannot do this. The spending-limit policy only m
 - Popup-only signing: the shopper's passkey is the only key they use.
 - No token list: any token with a real market must be payable.
 - Money may leave the Account only to Prydd, and only as USDC worth the order.
-- Pre-launch: no upgrade path for existing Accounts.
+- Existing Accounts turn it on themselves, from Settings. See "Accounts made before it existed".
 
 ## Considered Options
 
@@ -28,7 +28,7 @@ The Account's existing policies cannot do this. The spending-limit policy only m
 
 Chosen option: **"A third Squads policy, passkey plus a Prydd guard key"**, because the pins stop money leaving to anyone but Prydd, and the guard stops a stolen passkey from choosing a bad route.
 
-The policy (seed 3, threshold 2, signers primary and guard, no spending limits, no hooks) allows exactly two inner instructions:
+The policy (seed 3 from signup, threshold 2, signers primary and guard, no spending limits, no hooks) allows exactly two inner instructions:
 
 - a Jupiter `shared_accounts_route` (discriminator pinned) whose output is the vault's USDC account and which takes no platform fee;
 - a USDC `TransferChecked` to `ATA(settlementOwner, USDC)`.
@@ -63,6 +63,14 @@ The phone accepts the two executes in one message only when the first is exactly
 - ⚠️ **Bad:** merchants are paid in a second transaction from a pooled account, not directly.
 - ⚠️ **Bad:** native SOL cannot pay yet (it needs a wrap the policy does not allow).
 - ⚠️ **Bad:** signup is now two transactions; the policy creates exceed the heap, so tx B requests a 256 KiB heap frame.
+
+### Accounts made before it existed
+
+Such an Account gains the policy through one settings change that both of its keys approve in one transaction. It waits out the usual 24 hours, and the phone lands it by itself the next time the app is open.
+
+- `CHECKOUT_SWAP_ENABLED` gates this too. While it is off the app offers nothing and the server starts nothing, but a change already waiting is still seen through.
+- The policy takes the next free seed. That is 3 for most Accounts, and later for one that removed its Spending Limit and set it again, because Squads never hands a seed back. The seed is stored on the Account when it is not the one signup uses.
+- It cannot wait beside a change that creates a Spending Limit. Both would be promised the same seed, and the program refuses whichever lands second.
 
 ## Pros and Cons of the Options
 

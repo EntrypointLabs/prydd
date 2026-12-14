@@ -46,6 +46,7 @@ import {
   DeviceNotAttestedError,
   IncompleteSignerSetError,
   SpendingLimitChangeError,
+  OtherAssetsError,
   SwapAccessError,
 } from './account.errors';
 import { AccountService } from './account.service';
@@ -90,6 +91,7 @@ import { RecoveryChallengeService } from '../recovery/recovery-challenge.service
 import { DeviceRotationService } from './device-rotation.service';
 import { spendingLimitSeed } from './account.interface';
 import { SpendingLimitChangeService } from './spending-limit-change.service';
+import { OtherAssetsService } from './other-assets.service';
 import { SwapAccessService } from './swap-access.service';
 import { SpendingLimitService } from './spending-limit.service';
 
@@ -117,6 +119,7 @@ export class AccountController {
     private readonly primaryRotations: PrimaryRotationService,
     private readonly spendingLimitChanges: SpendingLimitChangeService,
     private readonly swapAccess: SwapAccessService,
+    private readonly otherAssets: OtherAssetsService,
   ) {}
 
   /**
@@ -656,6 +659,59 @@ export class AccountController {
     }
   }
 
+  /** Whether this Account can pay with other assets, and if not, how far turning it on has got. */
+  @Get('other-assets')
+  async otherAssetsStatus(@Req() req: AuthenticatedRequest) {
+    try {
+      return await this.otherAssets.availability(req.user.userId);
+    } catch (err) {
+      throw this.otherAssetsFailure(req.user.userId, 'status', err);
+    }
+  }
+
+  /**
+   * Starts letting an Account set up without it pay with other assets.
+   *
+   * It adds a new way for money to leave the Account, so it runs through
+   * both approvals and the 24 hour delay like any other settings change.
+   */
+  @Post('other-assets/start')
+  async startOtherAssets(@Req() req: AuthenticatedRequest) {
+    try {
+      return await this.otherAssets.start(req.user.userId);
+    } catch (err) {
+      throw this.otherAssetsFailure(req.user.userId, 'start', err);
+    }
+  }
+
+  /** The next step, or done. Also what reconciles the change with the chain. */
+  @Post('other-assets/next')
+  async nextOtherAssetsStep(@Req() req: AuthenticatedRequest) {
+    try {
+      return await this.otherAssets.next(req.user.userId);
+    } catch (err) {
+      throw this.otherAssetsFailure(req.user.userId, 'next', err);
+    }
+  }
+
+  @Post('other-assets/submit')
+  async submitOtherAssetsStep(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(SubmitSpendingLimitChangeSchema))
+    body: SubmitSpendingLimitChangeDto,
+  ) {
+    try {
+      return {
+        signature: await this.otherAssets.submit(
+          req.user.userId,
+          body.signedTxBase64,
+        ),
+      };
+    } catch (err) {
+      throw this.otherAssetsFailure(req.user.userId, 'submit', err);
+    }
+  }
+
   /**
    * Picks up an enrolment that already attested this device.
    *
@@ -934,6 +990,17 @@ export class AccountController {
     return toHttp(err);
   }
 
+  private otherAssetsFailure(
+    userId: string,
+    operation: string,
+    err: unknown,
+  ): HttpException {
+    this.logger.error(
+      `account.other_assets_failed userId=${userId} op=${operation}: ${describeError(err)}`,
+    );
+    return toHttp(err);
+  }
+
   private async assertNotAnActiveSigner(userId: string, address: string) {
     const account = await this.accounts.findByUserId(userId);
     if (
@@ -1123,7 +1190,8 @@ function toHttp(err: unknown): HttpException {
     err instanceof ContactRecoverySignerError ||
     err instanceof ContactEmailTakenError ||
     err instanceof SpendingLimitChangeError ||
-    err instanceof SwapAccessError
+    err instanceof SwapAccessError ||
+    err instanceof OtherAssetsError
   ) {
     return new HttpException(
       { code: err.code, message: err.message },

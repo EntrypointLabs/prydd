@@ -1,40 +1,27 @@
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchStagedSettingsChange } from "@prydd/smart-account";
-import { VersionedTransaction } from "@solana/web3.js";
-import { fromByteArray, toByteArray } from "base64-js";
-import { Buffer } from "buffer";
 
 import { useAuth } from "@/contexts/AuthContext";
 import { useAccount } from "@/hooks/useAccount";
 import { PENDING_CHANGE_KEY } from "@/hooks/usePendingAccountChange";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
-import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
+import { apiClient, type AccountResponse } from "@/utils/apiClient";
 import {
-  apiClient,
-  type AccountResponse,
-  type SwapAccessStep,
-} from "@/utils/apiClient";
-import { getSolanaConnection } from "@/utils/chainReads";
-import {
-  checkSwapAccess,
-  proposalVotedOn,
-  TransactionMismatchError,
-} from "@/utils/verifyTransaction";
+  runPolicyUpgrade,
+  WAITING_POLL_MS,
+  type PolicyUpgrade,
+  type SolanaProvider,
+} from "@/utils/policyUpgrade";
+import { checkSwapAccess } from "@/utils/verifyTransaction";
 
 export const SWAP_ACCESS_KEY = ["account", "swap-access"] as const;
 
-/** Staging, a re-signature if a blockhash lapses, and the execute. */
-const MAX_STEPS = 4;
-
-/** How often a waiting change is asked about while the app stays open. */
-const WAITING_POLL_MS = 60_000;
-
-type SolanaProvider = {
-  request: (args: {
-    method: "signTransaction";
-    params: { transaction: VersionedTransaction };
-  }) => Promise<{ signedTransaction: VersionedTransaction }>;
+const SWAP_UPGRADE: PolicyUpgrade = {
+  name: "Swap",
+  prompt: SIGN_PROMPT.swapAccess,
+  next: () => apiClient.nextSwapAccessStep(),
+  submit: (signed) => apiClient.submitSwapAccessStep(signed),
+  mismatch: checkSwapAccess,
 };
 
 /**
@@ -56,85 +43,6 @@ export function useSwapAccess() {
 }
 
 /**
- * Walks the change as far as this phone can take it right now.
- *
- * `unattended` is the walk that runs on its own once the delay is over. It
- * lands the execute, which the primary signs from its session, and stops
- * rather than raise a biometric prompt nobody asked for.
- */
-async function runSwapAccess(
-  account: AccountResponse,
-  provider: SolanaProvider,
-  options: {
-    first?: SwapAccessStep;
-    unattended?: boolean;
-    onStaged?: (changeIndex: string) => void;
-  } = {}
-): Promise<{ finished: boolean }> {
-  let plan = options.first;
-
-  for (let steps = 0; ; steps++) {
-    plan = plan ?? (await apiClient.nextSwapAccessStep());
-    if (plan.done) return { finished: true };
-    if (plan.changeIndex) options.onStaged?.(plan.changeIndex);
-    if (plan.step === "waiting") return { finished: false };
-    if (plan.needsApprovalSignature && options.unattended) {
-      return { finished: false };
-    }
-    if (!plan.unsignedTxBase64 || steps >= MAX_STEPS) {
-      throw new Error(`Turning Swap on stalled at ${plan.step}`);
-    }
-
-    // An approval or the execute does not say what it acts on, so the
-    // change is read from this phone's own RPC: the backend is the party
-    // being checked and cannot also be the one describing it.
-    const voted = proposalVotedOn(plan.unsignedTxBase64, account.address);
-    const staged = voted
-      ? await fetchStagedSettingsChange(
-          getSolanaConnection(),
-          voted.settings,
-          voted.proposal
-        )
-      : null;
-    const mismatch = checkSwapAccess(
-      plan.unsignedTxBase64,
-      {
-        vault: account.address,
-        primary: account.signers.primary,
-        approval: account.signers.approval,
-      },
-      staged
-    );
-    if (mismatch) throw new TransactionMismatchError(mismatch);
-
-    let tx = VersionedTransaction.deserialize(
-      toByteArray(plan.unsignedTxBase64)
-    );
-    // The approval signer first: Turnkey takes a transaction unsigned and
-    // returns it signed, and the primary then fills its own slot.
-    if (plan.needsApprovalSignature) {
-      const signedHex = await signWithApprovalSigner({
-        organizationId: account.approvalSubOrgId,
-        signWith: account.signers.approval,
-        unsignedTransaction: Buffer.from(
-          toByteArray(plan.unsignedTxBase64)
-        ).toString("hex"),
-        prompt: SIGN_PROMPT.swapAccess,
-      });
-      tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
-    }
-    const { signedTransaction } = await provider.request({
-      method: "signTransaction",
-      params: { transaction: tx },
-    });
-    await apiClient.submitSwapAccessStep(
-      fromByteArray(signedTransaction.serialize())
-    );
-    plan = undefined;
-  }
-}
-
-/**
  * Lands the change once its delay has run out.
  *
  * The execute is signed by the key on this phone, so nothing on the server
@@ -153,7 +61,8 @@ export function useFinishSwapAccess() {
   return useQuery({
     queryKey: ["swap-access", "finish", access?.executableAt ?? "none"],
     queryFn: async () => {
-      const outcome = await runSwapAccess(
+      const outcome = await runPolicyUpgrade(
+        SWAP_UPGRADE,
         account as AccountResponse,
         (await wallet!.getProvider()) as SolanaProvider,
         { unattended: true }

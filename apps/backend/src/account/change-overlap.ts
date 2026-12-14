@@ -7,9 +7,10 @@ import type {
 /**
  * Whether a change already waiting on an Account leaves room for another.
  *
- * Changes that only rewrite a policy, the Spending Limit and Swap, can wait
- * side by side: each holds its own index and its own time lock, and landing
- * one leaves the other intact. A change to the signer set is different. When
+ * Changes that only touch a policy, the Spending Limit, Swap and paying with
+ * other assets, can wait side by side: each holds its own index and its own time lock, and landing
+ * one leaves the other intact. Two that each create a policy cannot, because both
+ * would be given the same seed. A change to the signer set is different. When
  * it lands the program cancels every other change still waiting, so it has to
  * land last, and nothing new may be staged behind it. Both facts are pinned
  * against the deployed program in the smart-account package.
@@ -80,13 +81,28 @@ export async function stillWaiting(
   };
 }
 
-export const OVERLAP_MESSAGE: Record<OverlapBlocker, string> = {
+/** The waiting changes that rewrite a policy and leave the keys alone. */
+export function policyChangeIndexes(account: SquadsAccountRow): string[] {
+  return [
+    account.pendingSpendingLimitChangeIndex,
+    account.pendingSwapAccessChangeIndex,
+    account.pendingOtherAssetsChangeIndex,
+  ].filter((index): index is string => !!index);
+}
+
+export const OVERLAP_MESSAGE: Record<OverlapBlocker | 'same-place', string> = {
   'being-set-up':
     'another change to this Account is still being set up; finish it first',
   'not-approved':
     'another change to this Account has not been approved yet; finish or reject it first',
+  'same-place':
+    'a change that adds to this Account is already waiting; this can start once it lands',
 };
 
 /** A key change is waiting, and anything staged behind it would be cancelled. */
 export const KEY_CHANGE_WAITING =
   'a change to the keys on this Account is waiting; this can start once it lands';
+
+/** A change was signed moments ago, and the chain may not show it yet. */
+export const STILL_SENDING =
+  'another change to this Account may still be going through; try again in a few minutes';

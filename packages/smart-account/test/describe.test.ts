@@ -16,6 +16,7 @@ import {
   associatedTokenAddress,
   buildAddRecoverySigner,
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildExecuteSettingsChange,
   buildMoveCheckoutSwapPolicy,
   buildProvisionAccount,
@@ -926,6 +927,43 @@ describe("describeTransaction: settings changes", () => {
         deriveProposalAddress(addresses.settings, 8n).toBase58(),
       ]);
       expect(described.signer.equals(approval)).toBe(true);
+    });
+
+    const stop = (
+      transactionIndex: bigint,
+      signer = approval,
+      build = buildCancelSettingsChange,
+    ) => build({ addresses, transactionIndex, signer });
+
+    it("reads votes to stop several changes apart from every other vote", () => {
+      const described = describeTransaction(
+        compile([stop(5n), stop(6n, approval, buildRejectSettingsChange)]),
+        context,
+      );
+      if (described.kind !== "stop-changes") throw new Error(described.kind);
+      expect(described.signer.equals(approval)).toBe(true);
+      expect(described.proposals.map((p) => p.toBase58())).toEqual(
+        [5n, 6n].map((i) =>
+          deriveProposalAddress(addresses.settings, i).toBase58(),
+        ),
+      );
+    });
+
+    it("refuses stopping a change beside anything else", () => {
+      const approve = buildApproveSettingsChange({
+        addresses,
+        transactionIndex: 7n,
+        signer: approval,
+      });
+      for (const instructions of [
+        [stop(5n), approve],
+        [stop(5n), execute(7n)],
+        [stop(5n), stop(6n, primary)],
+      ]) {
+        expect(describeTransaction(compile(instructions), context).kind).toBe(
+          "unknown",
+        );
+      }
     });
 
     it("refuses an approval riding beside an execute of another change", () => {

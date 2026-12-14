@@ -18,6 +18,7 @@ import {
   associatedTokenAddress,
   buildAddCheckoutSwapPolicy,
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildMoveCheckoutSwapPolicy,
   deriveProposalAddress,
   describeTransaction,
@@ -28,6 +29,7 @@ import {
   ROLE_PERMISSIONS,
   SETTINGS_TIME_LOCK_SECONDS,
   TOKEN_PROGRAM_ID,
+  type StagedSettingsChange,
 } from "@prydd/smart-account";
 
 import {
@@ -35,6 +37,7 @@ import {
   checkProvisioning,
   checkoutSwapConfig,
   checkRejection,
+  checkStopsWaiting,
   checkSettings,
   checkSpend,
   checkTransfer,
@@ -675,6 +678,93 @@ describe("checkRejection", () => {
   });
 });
 
+describe("checkStopsWaiting", () => {
+  const stop = (
+    indexes: bigint[],
+    { signer = approval, build = buildCancelSettingsChange } = {}
+  ) =>
+    compile(
+      indexes.map((transactionIndex) =>
+        build({ addresses, transactionIndex, signer })
+      )
+    );
+  const expected = { vault, approval: keys.approval };
+  const onChain = (
+    transactionIndex: bigint,
+    actions: StagedSettingsChange["actions"] = [
+      { kind: "policy-remove", policy: spendingLimitPolicy },
+    ]
+  ): StagedSettingsChange => ({
+    settings: addresses.settings,
+    proposal: deriveProposalAddress(addresses.settings, transactionIndex),
+    transactionIndex,
+    actions,
+  });
+
+  it("accepts this phone's vote to stop waiting spending rule changes", () => {
+    expect(
+      checkStopsWaiting(stop([6n, 7n]), expected, [onChain(6n), onChain(7n)])
+    ).toBeNull();
+    expect(
+      checkStopsWaiting(
+        stop([7n], { build: buildRejectSettingsChange }),
+        expected,
+        [onChain(7n)]
+      )
+    ).toBeNull();
+  });
+
+  it("refuses stopping a change to the keys", () => {
+    const addKey = onChain(7n, [
+      { kind: "policy-remove", policy: spendingLimitPolicy },
+      {
+        kind: "add-signer",
+        key: destination,
+        permissions: ROLE_PERMISSIONS.primary,
+      },
+    ]);
+    expect(
+      checkStopsWaiting(stop([6n, 7n]), expected, [onChain(6n), addKey])
+    ).toBe("it stops a change to more than a spending rule");
+  });
+
+  it("refuses stopping a change it could not read", () => {
+    for (const staged of [[], [null], [onChain(6n)]]) {
+      expect(checkStopsWaiting(stop([7n]), expected, staged)).toBe(
+        "a change it stops could not be read"
+      );
+    }
+  });
+
+  it("refuses another key's vote", () => {
+    expect(
+      checkStopsWaiting(stop([7n], { signer: primary }), expected, [
+        onChain(7n),
+      ])
+    ).toBe("it is signed by a key this phone does not hold");
+  });
+
+  it("refuses an approval or an execute in its place", () => {
+    for (const build of [
+      buildApproveSettingsChange,
+      buildExecuteSettingsChange,
+    ]) {
+      expect(
+        checkStopsWaiting(stop([7n], { build }), expected, [onChain(7n)])
+      ).toBe("it does more than stop the changes that are waiting");
+    }
+  });
+
+  it("is never taken for a settings change or a rejection", () => {
+    expect(
+      checkSettings(stop([8n]), { vault, signers: keys, transactionIndex: "8" })
+    ).toBe("it is not a settings change (stop-changes)");
+    expect(checkRejection(stop([8n]), { vault, transactionIndex: "8" })).toBe(
+      "it is not a rejection (stop-changes)"
+    );
+  });
+});
+
 describe("checkTransfer", () => {
   const owner = Keypair.generate().publicKey;
   const transfer = (to: PublicKey, amount: bigint) => {
@@ -973,11 +1063,16 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
   };
   const signers = { primary: newPrimary.toBase58(), approval: keys.approval };
   const moveOf = (
-    over: { guard?: PublicKey; owner?: PublicKey; primary?: PublicKey } = {}
+    over: {
+      guard?: PublicKey;
+      owner?: PublicKey;
+      primary?: PublicKey;
+      seed?: bigint;
+    } = {}
   ) =>
     buildMoveCheckoutSwapPolicy({
       addresses,
-      seed: 3n,
+      seed: over.seed ?? 3n,
       guard: over.guard ?? guard,
       terms: {
         settlementMint: USDC,
@@ -1018,11 +1113,16 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
         signer: approval,
       }),
     ]);
+  const heldAt = (seed: bigint) => ({
+    policy: derivePolicyAddress(addresses.settings, seed),
+    settings: addresses.settings,
+  });
   const moving = {
     vault,
     signers,
     transactionIndex: "8",
     checkoutSwapMove: rule,
+    heldCheckoutRule: heldAt(3n),
   };
   const execute = (indexes = [8n, 9n]) =>
     compile(
@@ -1040,11 +1140,33 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
     signers,
     transactionIndex: "9",
     checkoutSwapMove: rule,
+    heldCheckoutRule: heldAt(3n),
     pairedMove: { transactionIndex: "8", staged: move },
   });
 
   it("accepts the move to the new passkey beside Prydd's guard", () => {
     expect(checkSettings(propose(), moving)).toBeNull();
+  });
+
+  it.each([5n, 40n])(
+    "accepts the move where turning it on later put the rule, seed %s",
+    (seed) => {
+      const at = { ...moving, heldCheckoutRule: heldAt(seed) };
+      expect(checkSettings(propose(moveOf({ seed })), at)).toBeNull();
+    }
+  );
+
+  it("refuses a move over anything the chain does not hold as the checkout rule", () => {
+    const reason = "it rewrites a rule that is not the checkout rule";
+    const elsewhere = { ...heldAt(3n), settings: destination };
+    for (const heldCheckoutRule of [null, undefined, heldAt(4n), elsewhere]) {
+      expect(checkSettings(propose(), { ...moving, heldCheckoutRule })).toBe(
+        reason
+      );
+      expect(checkSettings(execute(), { ...landing(), heldCheckoutRule })).toBe(
+        reason
+      );
+    }
   });
 
   it("refuses the move when this build was not configured for it", () => {

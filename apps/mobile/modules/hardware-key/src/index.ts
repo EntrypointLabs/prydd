@@ -118,6 +118,10 @@ export const SIGN_PROMPT = {
     title: "Turn on Swap",
     reason: "Confirm it is you turning on Swap for your account",
   },
+  otherAssets: {
+    title: "Pay with other assets",
+    reason: "Confirm it is you turning this on for your account",
+  },
   earn: {
     title: "Confirm this Earn move",
     reason: "Check it is you before Prydd moves this money",

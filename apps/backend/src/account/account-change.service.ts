@@ -196,6 +196,7 @@ export class AccountChangeService {
     };
     note(account.pendingSpendingLimitChangeIndex, 'spending_limit');
     note(account.pendingSwapAccessChangeIndex, 'swap_access');
+    note(account.pendingOtherAssetsChangeIndex, 'other_assets');
     note(account.pendingApprovalChangeIndex, 'device');
     note(account.pendingPrimaryChangeIndex, 'passkey');
     note(account.pendingPrimaryCheckoutChangeIndex, 'passkey');

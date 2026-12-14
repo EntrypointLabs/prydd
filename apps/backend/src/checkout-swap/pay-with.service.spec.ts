@@ -1,6 +1,11 @@
 import type { ConfigService } from '@nestjs/config';
 import { Keypair } from '@solana/web3.js';
-import { EARN_PROVIDERS, WRAPPED_SOL_MINT } from '@prydd/smart-account';
+import {
+  deriveAccountAddresses,
+  derivePolicyAddress,
+  EARN_PROVIDERS,
+  WRAPPED_SOL_MINT,
+} from '@prydd/smart-account';
 
 import type { SquadsAccountStore } from '../account/account.interface';
 import { InsufficientBalanceError } from '../capability/capability.errors';
@@ -51,6 +56,7 @@ function setup(opts: {
   cluster?: string;
   policyExists?: boolean;
   spendingLimitPolicySeed?: bigint;
+  checkoutSwapPolicySeed?: bigint;
   prices?: Record<string, OnchainTokenPrice>;
   infos?: Record<string, OnchainTokenInfo | null>;
 }) {
@@ -73,11 +79,11 @@ function setup(opts: {
     findByUserId: jest.fn().mockResolvedValue({
       settingsSeed: 7n,
       spendingLimitPolicySeed: opts.spendingLimitPolicySeed ?? null,
+      checkoutSwapPolicySeed: opts.checkoutSwapPolicySeed ?? null,
     }),
   } as unknown as SquadsAccountStore;
-  const chain = {
-    exists: jest.fn().mockResolvedValue([opts.policyExists ?? true]),
-  } as unknown as SwapChain;
+  const exists = jest.fn().mockResolvedValue([opts.policyExists ?? true]);
+  const chain = { exists } as unknown as SwapChain;
   const coingecko = {
     tokenPrices: jest.fn((mints: string[]) => {
       const map = new Map<string, OnchainTokenPrice>();
@@ -98,7 +104,7 @@ function setup(opts: {
     chain,
     coingecko as unknown as CoinGeckoClient,
   );
-  return { service, coingecko, chain };
+  return { service, coingecko, chain, exists };
 }
 
 const usdc = (raw: bigint): TokenBalance => ({
@@ -196,6 +202,23 @@ describe('PayWithService.options', () => {
     expect(options.map((o) => o.mint)).toEqual([USDC]);
   });
 
+  it('finds the policy where turning it on later put it', async () => {
+    const { service, exists } = setup({
+      balances: [
+        usdc(50_000_000n),
+        { mint: BONK, amountRaw: 10n ** 15n, decimals: 5 },
+      ],
+      spendingLimitPolicySeed: 3n,
+      checkoutSwapPolicySeed: 4n,
+      prices: { [BONK]: liquid(0.00002) },
+    });
+    const { options } = await service.options('c1', '12000000');
+    expect(options.map((o) => o.mint)).toContain(BONK);
+    expect(exists).toHaveBeenCalledWith([
+      derivePolicyAddress(deriveAccountAddresses(7n).settings, 4n),
+    ]);
+  });
+
   it('offers only Dollars off mainnet or with the feature off', async () => {
     for (const over of [{ cluster: 'devnet' }, { enabled: false }]) {
       const { service } = setup({
@@ -219,7 +242,7 @@ describe('PayWithService.options', () => {
     [
       'a Spending Limit where the policy would go',
       { policyExists: false, spendingLimitPolicySeed: 3n },
-      false,
+      true,
     ],
     [
       'nothing but Dollars, SOL and Earn',

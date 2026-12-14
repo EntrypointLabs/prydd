@@ -30,6 +30,8 @@ export interface FeatureIntroProps {
    * button's shape and says when, without offering anything to press.
    */
   waiting?: string;
+  /** Said once there is nothing left to do here, in place of an action. */
+  done?: string;
   /** Slug reported when the Coming soon footer is tapped. */
   feature?: string;
 }
@@ -55,10 +57,12 @@ export function ComingSoonButton({ feature }: { feature?: string } = {}) {
  */
 export function WaitingPill({
   label,
+  icon = "time-outline",
   informative = false,
   onTouchEnd,
 }: {
   label: string;
+  icon?: keyof typeof Ionicons.glyphMap;
   informative?: boolean;
   onTouchEnd?: () => void;
 }) {
@@ -72,7 +76,7 @@ export function WaitingPill({
       className="h-14 flex-row items-center justify-center gap-2 rounded-full bg-foreground/[0.05]"
     >
       <Ionicons
-        name="time-outline"
+        name={icon}
         size={18}
         color={palette.fg(informative ? 0.7 : 0.45)}
       />
@@ -101,6 +105,7 @@ export function FeatureIntro({
   benefits,
   cta,
   waiting,
+  done,
   feature,
 }: FeatureIntroProps) {
   const { width } = useWindowDimensions();
@@ -112,6 +117,8 @@ export function FeatureIntro({
       footer={
         waiting ? (
           <WaitingPill label={waiting} informative />
+        ) : done ? (
+          <WaitingPill label={done} icon="checkmark-circle" informative />
         ) : cta ? (
           <PillButton
             title={cta.title}

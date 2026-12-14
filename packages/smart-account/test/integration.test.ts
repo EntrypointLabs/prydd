@@ -27,6 +27,7 @@ import {
   associatedTokenAddress,
   buildAddRecoverySigner,
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildCreateAboveLimitPolicy,
   buildCreateAccount,
   buildCreateSpendingLimitPolicy,
@@ -1941,6 +1942,90 @@ describe.skipIf(!HAVE_FIXTURES)("primary signer rotation", () => {
       [h.approval],
     );
   }
+
+  describe("while a change to the Spending Limit waits", () => {
+    /** Approved by both spending keys, then left waiting out the lock. */
+    function stageRemoval(h: Harness) {
+      const index = nextIndex(h);
+      const { propose, policies } = buildRemoveSpendingLimit({
+        addresses: h.addresses,
+        spendingLimitSeed: LIMIT_POLICY_SEED,
+        currentLimit: liveLimit(h),
+        signers: signerSet(h),
+        proposer: h.primary.publicKey,
+        transactionIndex: index,
+      });
+      proposeAndApprove(h, propose, index);
+      return { index, policies };
+    }
+
+    const cancel = (h: Harness, transactionIndex: bigint, signer: Keypair) =>
+      send(
+        h.svm,
+        signer,
+        [
+          buildCancelSettingsChange({
+            addresses: h.addresses,
+            transactionIndex,
+            signer: signer.publicKey,
+          }),
+        ],
+        [signer],
+      );
+
+    it("is stranded if that change lands first", () => {
+      const h = provisioned();
+      const removal = stageRemoval(h);
+      const index = nextIndex(h);
+      const { propose, policies } = buildRotatePrimarySigner({
+        addresses: h.addresses,
+        oldPrimary: h.primary.publicKey,
+        newPrimary: Keypair.generate().publicKey,
+        approval: h.approval.publicKey,
+        signers: signerSet(h),
+        spendingLimitSeed: LIMIT_POLICY_SEED,
+        currentLimit: liveLimit(h),
+        aboveLimitSeed: ABOVE_LIMIT_POLICY_SEED,
+        proposer: h.primary.publicKey,
+        transactionIndex: index,
+      });
+      proposeAndApprove(h, propose, index);
+      warpPastTheLock(h);
+      expect(failed(execute(h, removal.index, removal.policies))).toBe(false);
+      expect(failed(execute(h, index, policies))).toBe(true);
+    });
+
+    it.each(["during the lock", "after it"])(
+      "stops it with the two keys recovery holds, %s, then replaces the passkey",
+      (when) => {
+        const h = provisioned();
+        const removal = stageRemoval(h);
+        if (when === "after it") warpPastTheLock(h);
+
+        expect(failed(cancel(h, removal.index, h.approval))).toBe(false);
+        expect(failed(cancel(h, removal.index, h.approval))).toBe(true);
+        expect(failed(cancel(h, removal.index, h.recovery))).toBe(false);
+
+        warpPastTheLock(h);
+        expect(failed(execute(h, removal.index, removal.policies))).toBe(true);
+
+        const newPrimary = Keypair.generate();
+        h.svm.airdrop(newPrimary.publicKey, BigInt(5 * LAMPORTS_PER_SOL));
+        expect(failed(rotatePrimary(h, newPrimary, nextIndex(h)))).toBe(false);
+        const keys = signerSet(h).map((s) => s.key.toBase58());
+        expect(keys).toContain(newPrimary.publicKey.toBase58());
+        expect(keys).not.toContain(h.primary.publicKey.toBase58());
+      },
+    );
+
+    it("leaves it alive on one vote", () => {
+      const h = provisioned();
+      const removal = stageRemoval(h);
+      expect(failed(cancel(h, removal.index, h.approval))).toBe(false);
+      warpPastTheLock(h);
+      expect(failed(execute(h, removal.index, removal.policies))).toBe(false);
+    });
+  });
 
   it("swaps the signer set without the old primary ever signing", () => {
     const h = provisioned();

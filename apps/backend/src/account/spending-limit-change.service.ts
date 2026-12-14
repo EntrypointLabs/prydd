@@ -47,6 +47,8 @@ import {
   KEY_CHANGE_WAITING,
   OVERLAP_MESSAGE,
   overlapBlocker,
+  stillWaiting,
+  STILL_SENDING,
 } from './change-overlap';
 import { describeSpendingLimit } from './spending-limit.terms';
 
@@ -187,6 +189,19 @@ export class SpendingLimitChangeService {
         'this Account has no Spending Limit to remove',
       );
     }
+    // Both changes would create a policy at the same seed, and whichever
+    // landed second would fail.
+    if (
+      !current &&
+      (await stillWaiting(
+        this.chain,
+        account,
+        settings,
+        account.pendingOtherAssetsChangeIndex,
+      ))
+    ) {
+      throw new SpendingLimitChangeError(OVERLAP_MESSAGE['same-place']);
+    }
     const staged: StagedChange = {
       changeIndex: changeIndex.toString(),
       maxPerPeriod: request.remove ? null : (request.maxPerPeriod ?? null),
@@ -299,6 +314,30 @@ export class SpendingLimitChangeService {
   }
 
   /**
+   * Records how the change ended, when it has: landed, stopped, or never
+   * proposed. One that can still land is left as it is.
+   *
+   * Throws while a transaction that stages it could still be on its way. The
+   * chain shows nothing for it yet, and handing its index to another change
+   * would leave the two claiming the same one.
+   */
+  async settleIfOver(userId: string): Promise<void> {
+    const account = await this.requireAccount(userId);
+    const staged = stagedOn(account);
+    if (!staged) return;
+    // Read before the proposal: a submit clears it only once its transaction
+    // is confirmed, so one that is gone has nothing left to appear.
+    const inFlight = await this.prepared.get<string>(preparedKey(userId));
+    const proposal = await this.chain.readProposal(
+      account.settingsAddress,
+      BigInt(staged.changeIndex),
+    );
+    if (proposal && !proposal.settled) return;
+    if (!proposal && inFlight) throw new AccountCreationError(STILL_SENDING);
+    await this.settle(userId, staged, proposal?.status === 'Executed');
+  }
+
+  /**
    * Commits the change, or forgets it.
    *
    * An executed proposal at an index proves that some change landed there, not
@@ -384,7 +423,7 @@ export class SpendingLimitChangeService {
   }
 
   /**
-   * A Swap change may wait beside this one. A rotation or a recovery key
+   * Another change to a policy may wait beside this one. A rotation or a recovery key
    * change may not: landing either cancels whatever is staged behind it.
    */
   private async assertRoomToStart(
@@ -403,14 +442,19 @@ export class SpendingLimitChangeService {
     if (await this.recovery.pendingChange(userId)) {
       throw new SpendingLimitChangeError(KEY_CHANGE_WAITING);
     }
-    const blocker = await overlapBlocker(
-      this.chain,
-      account,
-      settings,
+    for (const index of [
       account.pendingSwapAccessChangeIndex,
-      'proposed',
-    );
-    if (blocker) throw new SpendingLimitChangeError(OVERLAP_MESSAGE[blocker]);
+      account.pendingOtherAssetsChangeIndex,
+    ]) {
+      const blocker = await overlapBlocker(
+        this.chain,
+        account,
+        settings,
+        index,
+        'proposed',
+      );
+      if (blocker) throw new SpendingLimitChangeError(OVERLAP_MESSAGE[blocker]);
+    }
     if (account.pendingSpendingLimitChangeIndex) {
       // Reconciled rather than refused outright: the common case is a change
       // the chain has already settled and nothing has cleared yet.

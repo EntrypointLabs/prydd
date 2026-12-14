@@ -9,6 +9,7 @@ import {
   ABOVE_LIMIT_PROGRAM_ALLOWLIST,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   associatedTokenAddress,
+  buildAddCheckoutSwapPolicy,
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
   buildRejectSettingsChange,
@@ -27,6 +28,7 @@ import {
 } from "@prydd/smart-account";
 
 import {
+  checkOtherAssets,
   checkSwap,
   checkSwapAccess,
   type ExpectedSwap,
@@ -507,6 +509,137 @@ describe("checkSwapAccess", () => {
     ]);
     expect(checkSwapAccess(payment, account)).toBe(
       "it is not a settings change (spend)"
+    );
+  });
+});
+
+describe("checkOtherAssets", () => {
+  const guard = key();
+  const settlementOwner = key();
+  const account = {
+    vault: addresses.vault.toBase58(),
+    primary: primary.toBase58(),
+    approval: approval.toBase58(),
+    rule: {
+      guard: guard.toBase58(),
+      settlementOwner: settlementOwner.toBase58(),
+      usdcMint: USDC.toBase58(),
+    },
+  };
+  const approvals = [primary, approval].map((signer) =>
+    buildApproveSettingsChange({ addresses, transactionIndex: 8n, signer })
+  );
+  const turnOn = ({
+    seed = 3n,
+    cosigner = guard,
+    owner = settlementOwner,
+    passkey = primary,
+  } = {}) =>
+    buildAddCheckoutSwapPolicy({
+      addresses,
+      seed,
+      guard: cosigner,
+      terms: {
+        settlementMint: USDC,
+        settlementAccount: associatedTokenAddress(
+          owner,
+          USDC,
+          TOKEN_PROGRAM_ID
+        ),
+        vaultSettlementAccount: associatedTokenAddress(
+          addresses.vault,
+          USDC,
+          TOKEN_PROGRAM_ID
+        ),
+      },
+      primary: passkey,
+      proposer: primary,
+      rentPayer: feePayer,
+      transactionIndex: 8n,
+    }).propose;
+  const staged = (over: Parameters<typeof turnOn>[0] = {}) =>
+    compile([...turnOn(over), ...approvals]);
+  const onChain = (transaction: string): StagedSettingsChange => {
+    const change = describeTransaction(transaction, { addresses });
+    const vote = describeTransaction(compile(approvals), { addresses });
+    if (change.kind !== "settings" || vote.kind !== "vote") {
+      throw new Error("the fixture is not a settings change");
+    }
+    return {
+      settings: change.settings,
+      proposal: vote.proposal,
+      transactionIndex: change.transactionIndex,
+      actions: change.actions,
+    };
+  };
+  const execute = compile([
+    buildExecuteSettingsChange({
+      addresses,
+      transactionIndex: 8n,
+      signer: primary,
+      rentPayer: feePayer,
+      policies: [derivePolicyAddress(addresses.settings, 3n)],
+    }),
+  ]);
+
+  it.each([3n, 4n, 7n])("accepts the one rule, at seed %s", (seed) => {
+    expect(checkOtherAssets(staged({ seed }), account)).toBeNull();
+  });
+
+  it("accepts the execute that lands it, as read off the chain", () => {
+    expect(checkOtherAssets(execute, account, onChain(staged()))).toBeNull();
+    expect(checkOtherAssets(execute, account)).toBe(
+      "the change it approves could not be read"
+    );
+  });
+
+  it("refuses another co-signer, another payee and another passkey", () => {
+    const wrongKey =
+      "it lets a key other than Prydd's checkout key pay with your passkey";
+    expect(checkOtherAssets(staged({ cosigner: key() }), account)).toBe(
+      wrongKey
+    );
+    expect(checkOtherAssets(staged({ passkey: key() }), account)).toBe(
+      wrongKey
+    );
+    expect(checkOtherAssets(staged({ owner: key() }), account)).toBe(
+      "it lets a checkout pay someone other than Prydd"
+    );
+  });
+
+  it("refuses executing any other change waiting on the Account", () => {
+    const rotation = compile(
+      buildRotateApprovalSigner({
+        addresses,
+        aboveLimitSeed: 2n,
+        proposer: primary,
+        rentPayer: feePayer,
+        transactionIndex: 8n,
+        primary,
+        oldApproval: approval,
+        newApproval: key(),
+      }).propose
+    );
+    expect(checkOtherAssets(execute, account, onChain(rotation))).toBe(
+      "it changes more than paying with other assets needs"
+    );
+  });
+
+  it("refuses the Swap rewrite in its place", () => {
+    const swap = compile([
+      ...buildUpdateAboveLimitAllowlist({
+        addresses,
+        aboveLimitSeed: 2n,
+        proposer: primary,
+        rentPayer: feePayer,
+        transactionIndex: 8n,
+        primary,
+        approval,
+      }).propose,
+      ...approvals,
+    ]);
+    expect(checkOtherAssets(swap, account)).toBe(
+      "it changes more than paying with other assets needs"
     );
   });
 });

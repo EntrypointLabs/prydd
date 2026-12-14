@@ -16,6 +16,7 @@ export type MoneyFlow =
   | "naira_withdraw"
   | "payment_approval"
   | "spending_limit_change"
+  | "other_assets_change"
   | "recovery_change"
   | "passkey_replace"
   | "device_restore"

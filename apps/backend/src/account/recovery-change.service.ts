@@ -32,6 +32,7 @@ import type {
 import {
   OVERLAP_MESSAGE,
   overlapBlocker,
+  policyChangeIndexes,
   stillWaiting,
 } from './change-overlap';
 
@@ -496,13 +497,6 @@ export class RecoveryChangeService {
 
 /** How soon to ask again when the only thing left is another change landing. */
 const RECHECK_MS = 30_000;
-
-function policyChangeIndexes(account: SquadsAccountRow): string[] {
-  return [
-    account.pendingSpendingLimitChangeIndex,
-    account.pendingSwapAccessChangeIndex,
-  ].filter((index): index is string => !!index);
-}
 
 function preparedKey(userId: string): string {
   return `recovery-change:${userId}`;

@@ -47,6 +47,8 @@ export interface ProposalState {
   approved: string[];
   /** Signers who have rejected, base58. A signer here cannot vote again. */
   rejected: string[];
+  /** Base58 addresses that voted to cancel it after it was approved. */
+  cancelled: string[];
   /** Nothing further is owed to this proposal. See {@link UNFINISHED}. */
   settled: boolean;
   /** The program's own name for where this proposal stands. */
@@ -144,6 +146,7 @@ export function decodeProposal(info: AccountInfo<Buffer>): ProposalState {
     // Needed to build a rejection. A signer who has already voted cannot vote
     // again, so anything adding a rejection has to know who is left.
     rejected: proposal.rejected.map((key) => key.toBase58()),
+    cancelled: proposal.cancelled.map((key) => key.toBase58()),
     settled: !UNFINISHED.includes(status.__kind),
     status: status.__kind as ProposalStatusName,
     statusTimestamp:

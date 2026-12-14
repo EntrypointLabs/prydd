@@ -14,6 +14,7 @@ import { TurnkeyModule } from '../turnkey/turnkey.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AccountController } from './account.controller';
 import { AccountChangeService } from './account-change.service';
+import { OtherAssetsService } from './other-assets.service';
 import { DeviceRotationService } from './device-rotation.service';
 import { PrimaryRotationService } from './primary-rotation.service';
 import { AccountChangeWatcher } from './account-change.watcher';
@@ -55,6 +56,7 @@ import { AccountService } from './account.service';
     RecoveryChangeService,
     SpendingLimitChangeService,
     SwapAccessService,
+    OtherAssetsService,
     DeviceRotationService,
     PrimaryRotationService,
     { provide: ACCOUNT_CHAIN, useClass: Web3AccountChain },
@@ -70,6 +72,7 @@ import { AccountService } from './account.service';
     RecoveryChangeService,
     SpendingLimitChangeService,
     SwapAccessService,
+    OtherAssetsService,
     DeviceRotationService,
     PrimaryRotationService,
   ],

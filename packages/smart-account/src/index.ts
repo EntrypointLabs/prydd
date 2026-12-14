@@ -10,10 +10,12 @@ export {
 export {
   deriveVaultAddress,
   describeTransaction,
+  fetchCheckoutSwapPolicy,
   fetchStagedSettingsChange,
   type CheckoutSwapDescription,
   type DescribeContext,
   type DescribedCheckoutSwapPayment,
+  type HeldCheckoutSwapPolicy,
   type DescribedSwapPayment,
   type DescribedSpendRoute,
   type PolicyTerms,
@@ -28,6 +30,7 @@ export {
   type Vote,
   type VoteDescription,
   type PairedExecuteDescription,
+  type StopChangesDescription,
 } from "./describe.js";
 
 export {
@@ -41,6 +44,7 @@ export {
 export {
   buildAddRecoverySigner,
   buildApproveSettingsChange,
+  buildCancelSettingsChange,
   buildCreateAboveLimitPolicy,
   buildCreateSpendingLimitPolicy,
   buildExecuteSettingsChange,

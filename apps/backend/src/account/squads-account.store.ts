@@ -95,5 +95,7 @@ function toRow(row: typeof squadsAccounts.$inferSelect): SquadsAccountRow {
     pendingSpendingLimitPeriod: row.pendingSpendingLimitPeriod,
     pendingSpendingLimitPrevious: row.pendingSpendingLimitPrevious,
     pendingSwapAccessChangeIndex: row.pendingSwapAccessChangeIndex,
+    checkoutSwapPolicySeed: row.checkoutSwapPolicySeed,
+    pendingOtherAssetsChangeIndex: row.pendingOtherAssetsChangeIndex,
   };
 }

@@ -20,7 +20,7 @@ import {
 } from '@prydd/smart-account';
 
 import {
-  CHECKOUT_SWAP_POLICY_SEED,
+  checkoutSwapSeed,
   SQUADS_ACCOUNT_STORE,
   type SquadsAccountStore,
 } from '../account/account.interface';
@@ -100,6 +100,12 @@ export class CheckoutSwapService {
     if (!account) {
       throw new UnknownConsumerError(
         `no Account for consumer ${params.consumerId}`,
+      );
+    }
+    const seed = checkoutSwapSeed(account);
+    if (seed === null) {
+      throw new CheckoutSwapUnavailableError(
+        'this Account cannot pay with other assets',
       );
     }
     const guard = this.guard.address;
@@ -191,10 +197,7 @@ export class CheckoutSwapService {
         const route = await this.provider.route(price, addresses.vault);
         instruction = buildCheckoutSwap({
           addresses,
-          policy: derivePolicyAddress(
-            addresses.settings,
-            CHECKOUT_SWAP_POLICY_SEED,
-          ),
+          policy: derivePolicyAddress(addresses.settings, seed),
           signers: [new PublicKey(account.primarySigner), new PublicKey(guard)],
           route: route.instruction,
           settlementMint: usdc,

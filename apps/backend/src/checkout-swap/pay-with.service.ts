@@ -10,12 +10,14 @@ import {
 } from '@prydd/smart-account';
 
 import {
-  CHECKOUT_SWAP_POLICY_SEED,
-  mayHoldCheckoutSwapPolicy,
+  checkoutSwapSeed,
   SQUADS_ACCOUNT_STORE,
   type SquadsAccountStore,
 } from '../account/account.interface';
-import { checkoutSwapEnabled } from '../account/checkout-swap.config';
+import {
+  checkoutSwapEnabled,
+  otherAssetsAvailable,
+} from '../account/checkout-swap.config';
 import { InsufficientBalanceError } from '../capability/capability.errors';
 import { CoinGeckoClient } from '../coingecko/coingecko.client';
 import type { OnchainTokenInfo } from '../coingecko/coingecko.client';
@@ -100,9 +102,7 @@ export class PayWithService {
 
     const [balances, swapPolicy] = await Promise.all([
       this.solana.getTokenBalances(addresses.vault.toBase58()),
-      mayHoldCheckoutSwapPolicy(account)
-        ? this.swapPolicy(addresses.settings)
-        : 'unavailable',
+      this.swapPolicy(addresses.settings, checkoutSwapSeed(account)),
     ]);
 
     const options: RankedOption[] = [];
@@ -240,14 +240,13 @@ export class PayWithService {
    */
   private async swapPolicy(
     settings: PublicKey,
+    seed: bigint | null,
   ): Promise<'on' | 'off' | 'unavailable'> {
-    if (!this.enabled) return 'unavailable';
-    if (this.config.get<string>('SOLANA_CLUSTER') !== 'mainnet') {
-      return 'unavailable';
-    }
+    if (!otherAssetsAvailable(this.config)) return 'unavailable';
+    if (seed === null) return 'off';
     try {
       const [exists] = await this.chain.exists([
-        derivePolicyAddress(settings, CHECKOUT_SWAP_POLICY_SEED),
+        derivePolicyAddress(settings, seed),
       ]);
       return exists ? 'on' : 'off';
     } catch (err) {

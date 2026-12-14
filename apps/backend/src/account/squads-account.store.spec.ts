@@ -41,6 +41,8 @@ function dbRow(patch: Partial<DbRow> = {}): DbRow {
     pendingSpendingLimitPeriod: 'Daily',
     pendingSpendingLimitPrevious: '$100 a day',
     pendingSwapAccessChangeIndex: '11',
+    checkoutSwapPolicySeed: 5n,
+    pendingOtherAssetsChangeIndex: '12',
     createdAt: new Date(0),
     updatedAt: new Date(0),
     ...patch,

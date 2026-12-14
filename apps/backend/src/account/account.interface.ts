@@ -77,6 +77,13 @@ export interface SquadsAccountRow {
   pendingSpendingLimitPrevious?: string | null;
   /** Set only while the allowlist update is in flight. See SwapAccessService. */
   pendingSwapAccessChangeIndex?: string | null;
+  /**
+   * The seed of the checkout-swap policy when it is not the one signup writes.
+   * Read through {@link checkoutSwapSeed}.
+   */
+  checkoutSwapPolicySeed?: bigint | null;
+  /** Set only while that policy is being added. See OtherAssetsService. */
+  pendingOtherAssetsChangeIndex?: string | null;
 }
 
 export interface SquadsAccountStore {
@@ -138,16 +145,26 @@ export const ABOVE_LIMIT_POLICY_SEED = 2n;
 export const CHECKOUT_SWAP_POLICY_SEED = 3n;
 
 /**
- * Whether the policy at the checkout-swap seed can be the checkout-swap one.
+ * Where this Account's checkout-swap policy lives if it has one, or null when
+ * that seed belongs to its Spending Limit.
  *
- * An Account made without that policy gets the same seed for a Spending Limit
- * it removed and set again, and that must never be read as, or rewritten
- * into, permission to pay from held tokens.
+ * An Account made without the policy can spend the usual seed on a Spending
+ * Limit it removed and set again, and that must never be read as, or
+ * rewritten into, permission to pay with other assets.
  */
-export function mayHoldCheckoutSwapPolicy(
-  account: Pick<SquadsAccountRow, 'spendingLimitPolicySeed'>,
-): boolean {
-  return spendingLimitSeed(account) !== CHECKOUT_SWAP_POLICY_SEED;
+export function checkoutSwapSeed(
+  account: Pick<
+    SquadsAccountRow,
+    | 'checkoutSwapPolicySeed'
+    | 'spendingLimitPolicySeed'
+    | 'pendingSpendingLimitPolicySeed'
+  >,
+): bigint | null {
+  const seed = account.checkoutSwapPolicySeed ?? CHECKOUT_SWAP_POLICY_SEED;
+  return seed === spendingLimitSeed(account) ||
+    seed === account.pendingSpendingLimitPolicySeed
+    ? null
+    : seed;
 }
 
 /**
@@ -260,6 +277,8 @@ export interface ProposalState {
   approved: string[];
   /** Base58 addresses that have rejected. A signer here cannot vote again. */
   rejected: string[];
+  /** Base58 addresses that voted to cancel it after it was approved. */
+  cancelled: string[];
   /** Executed, rejected or cancelled: nothing more to do with this index. */
   settled: boolean;
   /** The program's own name for where this proposal stands. */
