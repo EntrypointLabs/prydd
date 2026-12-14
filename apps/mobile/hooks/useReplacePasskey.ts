@@ -86,6 +86,7 @@ export async function runPrimaryRotation(
         signers,
         transactionIndex: plan.checkoutChangeIndex,
         checkoutSwapMove: checkoutSwapConfig() ?? undefined,
+        checkoutPolicySeed: plan.checkoutPolicySeed,
       });
     } else {
       // Only the execute may land the move, and only beside the swap.
@@ -103,6 +104,7 @@ export async function runPrimaryRotation(
         transactionIndex: plan.changeIndex,
         ...(paired && {
           checkoutSwapMove: checkoutSwapConfig() ?? undefined,
+          checkoutPolicySeed: plan.checkoutPolicySeed,
           pairedMove: {
             transactionIndex: paired,
             staged: await readMove(plan.unsignedTxBase64, account.address),

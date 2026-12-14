@@ -303,7 +303,16 @@ function setUp(opts: {
     new OtherAssetsService(...policyChanges, prepared, config),
   );
 
-  return { service, patches, read, rebinds, recorded, compiled, consumed };
+  return {
+    service,
+    patches,
+    read,
+    rebinds,
+    recorded,
+    compiled,
+    consumed,
+    prepared,
+  };
 }
 
 function transactionOf(instructions: TransactionInstruction[]): string {
@@ -561,7 +570,8 @@ describe('PrimaryRotationService with the checkout-swap policy', () => {
       checkoutSeed: 5n,
       proposals: { '8': proposal(), '9': proposal() },
     });
-    await service.next(USER);
+    const plan = await service.next(USER);
+    expect(plan.checkoutPolicySeed).toBe('5');
     const [move] = compiled.at(-1)!;
     expect(move.keys.map((key) => key.pubkey.toBase58())).toContain(
       policyAt(row, 5n).toBase58(),
@@ -779,6 +789,34 @@ describe('PrimaryRotationService beside a waiting policy change', () => {
     expect(read().pendingSpendingLimitChangeIndex).toBeNull();
     expect(read().pendingPrimaryChangeIndex).toBe('8');
   });
+
+  it.each([
+    [
+      'Spending Limit',
+      `spending-limit-change:${USER}`,
+      { ...removal, pendingSpendingLimitChangeIndex: '8' },
+    ],
+    ['Swap', `swap_access:${USER}`, { pendingSwapAccessChangeIndex: '8' }],
+  ])(
+    'holds off while a %s change may still be on its way to the chain',
+    async (_kind, key, patch) => {
+      const { service, read, prepared } = setUp({
+        row: account(patch),
+        proposals: {},
+      });
+      await prepared.set(key, 'message', 60);
+
+      await expect(service.start(USER, 'grant-1', 'token')).rejects.toThrow(
+        'may still be going through',
+      );
+      expect(read().pendingPrimarySigner ?? null).toBeNull();
+
+      await prepared.delete(key);
+      expect((await service.start(USER, 'grant-1', 'token')).step).toBe(
+        'propose',
+      );
+    },
+  );
 
   it('records a change that landed unnoticed and swaps from what it left', async () => {
     const { service, read, recorded } = setUp({

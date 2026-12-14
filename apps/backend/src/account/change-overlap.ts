@@ -102,3 +102,7 @@ export const OVERLAP_MESSAGE: Record<OverlapBlocker | 'same-place', string> = {
 /** A key change is waiting, and anything staged behind it would be cancelled. */
 export const KEY_CHANGE_WAITING =
   'a change to the keys on this Account is waiting; this can start once it lands';
+
+/** A change was signed moments ago, and the chain may not show it yet. */
+export const STILL_SENDING =
+  'another change to this Account may still be going through; try again in a few minutes';

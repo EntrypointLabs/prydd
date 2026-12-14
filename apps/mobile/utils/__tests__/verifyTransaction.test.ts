@@ -1142,14 +1142,28 @@ describe("checkSettings on a passkey replacement that moves the checkout rule", 
     expect(checkSettings(propose(), moving)).toBeNull();
   });
 
-  it("accepts the move where turning it on later put the rule", () => {
-    expect(checkSettings(propose(moveOf({ seed: 5n })), moving)).toBeNull();
+  it.each([5n, 40n])(
+    "accepts the move where turning it on later put the rule, seed %s",
+    (seed) => {
+      const at = { ...moving, checkoutPolicySeed: seed.toString() };
+      expect(checkSettings(propose(moveOf({ seed })), at)).toBeNull();
+    }
+  );
+
+  it("refuses a move of a rule other than the one it was said to be", () => {
+    const reason = "it rewrites a checkout rule in a different place";
+    const move = propose(moveOf({ seed: 5n }));
+    expect(checkSettings(move, moving)).toBe(reason);
+    expect(checkSettings(move, { ...moving, checkoutPolicySeed: "4" })).toBe(
+      reason
+    );
   });
 
   it.each([1n, 2n])(
     "refuses a move written over the spending rule at seed %s",
     (seed) => {
-      expect(checkSettings(propose(moveOf({ seed })), moving)).toBe(
+      const at = { ...moving, checkoutPolicySeed: seed.toString() };
+      expect(checkSettings(propose(moveOf({ seed })), at)).toBe(
         "it rewrites a checkout rule in a different place"
       );
     }

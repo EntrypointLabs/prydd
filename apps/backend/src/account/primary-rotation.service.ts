@@ -88,6 +88,8 @@ export interface PrimaryRotationPlan {
    * `propose-checkout` stages it, and `execute` lands it just before the swap.
    */
   checkoutChangeIndex?: string;
+  /** Where that policy sits, so the phone can check the move's address. */
+  checkoutPolicySeed?: string;
 }
 
 /**
@@ -761,6 +763,10 @@ export class PrimaryRotationService {
       needsApprovalSignature: true,
       newPrimarySigner: account.pendingPrimarySigner ?? undefined,
       checkoutChangeIndex: checkoutChangeIndex?.toString(),
+      checkoutPolicySeed:
+        checkoutChangeIndex === undefined
+          ? undefined
+          : checkoutSwapSeed(account)?.toString(),
     };
   }
 

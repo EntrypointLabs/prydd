@@ -48,6 +48,7 @@ import {
   OVERLAP_MESSAGE,
   overlapBlocker,
   stillWaiting,
+  STILL_SENDING,
 } from './change-overlap';
 import { describeSpendingLimit } from './spending-limit.terms';
 
@@ -315,16 +316,24 @@ export class SpendingLimitChangeService {
   /**
    * Records how the change ended, when it has: landed, stopped, or never
    * proposed. One that can still land is left as it is.
+   *
+   * Throws while a transaction that stages it could still be on its way. The
+   * chain shows nothing for it yet, and handing its index to another change
+   * would leave the two claiming the same one.
    */
   async settleIfOver(userId: string): Promise<void> {
     const account = await this.requireAccount(userId);
     const staged = stagedOn(account);
     if (!staged) return;
+    // Read before the proposal: a submit clears it only once its transaction
+    // is confirmed, so one that is gone has nothing left to appear.
+    const inFlight = await this.prepared.get<string>(preparedKey(userId));
     const proposal = await this.chain.readProposal(
       account.settingsAddress,
       BigInt(staged.changeIndex),
     );
     if (proposal && !proposal.settled) return;
+    if (!proposal && inFlight) throw new AccountCreationError(STILL_SENDING);
     await this.settle(userId, staged, proposal?.status === 'Executed');
   }
 

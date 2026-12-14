@@ -34,6 +34,7 @@ import {
   KEY_CHANGE_WAITING,
   OVERLAP_MESSAGE,
   overlapBlocker,
+  STILL_SENDING,
 } from './change-overlap';
 
 export type PolicyUpgradeStep =
@@ -323,16 +324,24 @@ export abstract class PolicyUpgradeService {
   /**
    * Records how the change ended, when it has: landed, stopped, or never
    * proposed. One that can still land is left as it is.
+   *
+   * Throws while a transaction that stages it could still be on its way. The
+   * chain shows nothing for it yet, and handing its index to another change
+   * would leave the two claiming the same one.
    */
   async settleIfOver(userId: string): Promise<void> {
     const account = await this.requireAccount(userId);
     const changeIndex = this.pendingIndex(account);
     if (!changeIndex) return;
+    // Read before the proposal: a submit clears it only once its transaction
+    // is confirmed, so one that is gone has nothing left to appear.
+    const inFlight = await this.prepared.get<string>(this.preparedKey(userId));
     const proposal = await this.chain.readProposal(
       account.settingsAddress,
       BigInt(changeIndex),
     );
     if (proposal && !proposal.settled) return;
+    if (!proposal && inFlight) throw new AccountCreationError(STILL_SENDING);
     await this.settle(
       userId,
       account,

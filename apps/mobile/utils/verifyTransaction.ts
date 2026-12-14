@@ -127,6 +127,11 @@ export interface ExpectedSettings {
    */
   checkoutSwapMove?: ExpectedCheckoutSwap;
   /**
+   * Where the rule being moved sits, for an Account that turned it on after
+   * signup. Absent, it is where signup puts it.
+   */
+  checkoutPolicySeed?: string;
+  /**
    * The change that moves the checkout-swap rule, executed just before
    * `transactionIndex` in the same message. The move as read from the chain
    * must be the one `checkoutSwapMove` allows.
@@ -172,22 +177,20 @@ export function checkoutSwapConfig(): ExpectedCheckoutSwap | null {
 const CHECKOUT_SWAP_POLICY_SEED = 3n;
 
 /**
- * How many places past that one are looked in. Each limit removed and set
- * again moves the next free place along by one.
+ * Whether `policy` is the checkout rule at the place it was said to be. The
+ * place comes from the server and only counts once it derives to this very
+ * address. It is never where signup puts the two spending rules.
  */
-const CHECKOUT_SWAP_SEED_REACH = 32n;
-
-/**
- * Whether a policy is somewhere the checkout rule can live: where signup puts
- * it, or later on an Account that turned it on afterwards. Never where signup
- * puts the two spending rules.
- */
-function mayHoldCheckoutRule(policy: PublicKey, settings: PublicKey): boolean {
-  for (let i = 0n; i < CHECKOUT_SWAP_SEED_REACH; i++) {
-    const seed = CHECKOUT_SWAP_POLICY_SEED + i;
-    if (policy.equals(derivePolicyAddress(settings, seed))) return true;
-  }
-  return false;
+function isCheckoutRule(
+  policy: PublicKey,
+  settings: PublicKey,
+  seed = CHECKOUT_SWAP_POLICY_SEED.toString()
+): boolean {
+  const place = BigInt(seed);
+  return (
+    place >= CHECKOUT_SWAP_POLICY_SEED &&
+    policy.equals(derivePolicyAddress(settings, place))
+  );
 }
 
 interface Budget {
@@ -955,7 +958,7 @@ function checkoutSwapMoveAllowed(
   if (!rule || budget.checkoutSwapMoves <= 0) {
     return "it rewrites a checkout rule that was not part of this change";
   }
-  if (!mayHoldCheckoutRule(action.policy, settings)) {
+  if (!isCheckoutRule(action.policy, settings, expected.checkoutPolicySeed)) {
     return "it rewrites a checkout rule in a different place";
   }
   const mismatch = checkoutRuleMismatch(action.terms, rule, expected);
