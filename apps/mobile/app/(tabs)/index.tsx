@@ -501,7 +501,7 @@ function HomeScreenContent() {
                 known && !hasBalance && holdings.length === 0
                   ? {
                       key: "empty-account",
-                      title: "No activity yet",
+                      title: "Your balance is empty",
                       subtitle: swapEnabled
                         ? "Your money and assets show up here"
                         : "Your money shows up here",
