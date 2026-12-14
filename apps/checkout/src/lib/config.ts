@@ -33,7 +33,8 @@ const PUBLIC_RPC: Record<string, string> = {
 /**
  * The Solana RPC this page reads lookup tables from when checking a payment.
  * VITE_SOLANA_RPC_URL overrides it for the cluster the page is built for; it
- * ships in the bundle, so give it a key restricted to this origin.
+ * ships in the bundle, so it must never carry a key. Production points it at
+ * /pay/rpc, because public endpoints refuse browsers.
  */
 export function solanaRpcUrl(cluster: string): string {
   const configured = import.meta.env.VITE_SOLANA_RPC_URL;

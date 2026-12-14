@@ -16,6 +16,7 @@
       "source": "/pay/api/:path*",
       "destination": "https://api.prydd.co/:path*"
     },
+    { "source": "/pay/rpc", "destination": "/api/rpc" },
     { "source": "/pay/assets/:path*", "destination": "/assets/:path*" },
     { "source": "/pay", "destination": "/index.html" },
     { "source": "/pay/", "destination": "/index.html" }

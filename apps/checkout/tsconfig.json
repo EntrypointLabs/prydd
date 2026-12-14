@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["vite/client"]
   },
-  "include": ["src", "functions", "middleware.ts"]
+  "include": ["src", "api", "functions", "middleware.ts"]
 }
