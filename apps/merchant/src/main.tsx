@@ -73,7 +73,8 @@ type Dashboard = {
       kybStatus: string;
       kybSubmittedAt: string | null;
       kybReviewNote: string | null;
-      receivingWallet: string;
+      receivingWallet: string | null;
+      payoutWallet?: string | null;
       allowedOrigins?: string[] | null;
     };
   destination: Destination | null;
@@ -525,7 +526,9 @@ function MerchantWorkspace() {
                 <ReceivingAccount
                   client={client}
                   destination={data.destination}
-                  receivingWallet={data.merchant.receivingWallet}
+                  receivingWallet={
+                    data.merchant.payoutWallet ?? data.merchant.receivingWallet
+                  }
                   allowedOrigins={data.merchant.allowedOrigins}
                   cluster={data.cluster}
                   nairaAvailable={data.nairaSettlementAvailable === true}
