@@ -40,6 +40,7 @@ export function usePasskeyLogin() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** A ref, because the caller reads it right after an await resolves. */
+  const pendingSignup = useRef<{ token: string; id: string } | null>(null);
   const wrongAccount = useRef<string | null>(null);
 
   const { loginWithPasskey } = useLoginWithPasskey();
@@ -108,21 +109,34 @@ export function usePasskeyLogin() {
     setError(null);
     setBusy(true);
     try {
-      // Privy refuses to authenticate while a session is already open, and one
-      // can outlive the app's own: a sign-in that authenticated but failed to
-      // exchange leaves Privy logged in and Prydd logged out.
-      if (privyUser) await privyLogout();
-
-      const user = await authenticateWithRetry(
-        authenticate,
-        retryEmptyResponse ? closeHalfOpenSession : undefined
-      );
+      // Retry only the unfinished exchange for this exact signup. A new
+      // registration would leave another passkey on the device.
+      const pending = pendingSignup.current;
+      let user: { id?: string } | null | undefined;
+      if (
+        pending &&
+        pending.token === signupToken &&
+        pending.id === privyUser?.id
+      ) {
+        user = privyUser;
+      } else {
+        pendingSignup.current = null;
+        if (privyUser) await privyLogout();
+        user = await authenticateWithRetry(
+          authenticate,
+          retryEmptyResponse ? closeHalfOpenSession : undefined
+        );
+        if (signupToken && user?.id) {
+          pendingSignup.current = { token: signupToken, id: user.id };
+        }
+      }
       if (!user) {
         setError(noUser);
         report("failed");
         return "failed";
       }
       if (await completePasskeySession(user, signupToken, expectUserId)) {
+        pendingSignup.current = null;
         report("signed-in");
         return "signed-in";
       }

@@ -246,6 +246,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * marks the session authenticated.
    */
   const finalizeSession = async (
+    privyId: string,
     fallbackEmail: string | null,
     signupToken?: string,
     expectUserId?: string
@@ -254,7 +255,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Wait for the embedded Solana wallet to finish provisioning before the
       // exchange, so the backend verifies an identity that already has a linked
       // wallet (a fresh user otherwise races the wallet creation -> 422).
-      await ensureSolanaWalletReady();
+      await ensureSolanaWalletReady(privyId);
 
       const idToken = await getIdentityToken();
       if (!idToken) {
@@ -387,8 +388,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     privyUser: unknown,
     signupToken?: string,
     expectUserId?: string
-  ): Promise<boolean> =>
-    finalizeSession(emailArgFor(privyUser), signupToken, expectUserId);
+  ): Promise<boolean> => {
+    const id = (privyUser as { id?: unknown })?.id;
+    if (typeof id !== "string" || !id) return false;
+    return finalizeSession(
+      id,
+      emailArgFor(privyUser),
+      signupToken,
+      expectUserId
+    );
+  };
 
   /**
    * Persisted before any of it reaches React state, and in that order for a
