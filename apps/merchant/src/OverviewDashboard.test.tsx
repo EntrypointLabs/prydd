@@ -62,6 +62,43 @@ describe("Merchant overview", () => {
     expect(screen.getByText("Simulation")).toBeTruthy();
   });
 
+  it("uses the entire confirmed history in each date range", () => {
+    const now = new Date();
+    const ago = (days: number) =>
+      new Date(+now - days * 86400000).toISOString();
+    const confirmedPayments = [0, 0, 2, 12, 17, 23, 23].map((days, index) => ({
+      id: String(index),
+      amountRaw: "8000000",
+      createdAt: ago(days),
+    }));
+    const recentPayments = [
+      ...confirmedPayments
+        .slice(0, 2)
+        .map((p) => ({ ...p, status: "succeeded", mode: "live" })),
+      ...Array.from({ length: 18 }, (_, index) => ({
+        id: `expired-${index}`,
+        amountRaw: "8000000",
+        createdAt: ago(0),
+        status: "expired",
+        mode: "live",
+      })),
+    ];
+    render(
+      <OverviewDashboard
+        {...defaults}
+        payments={recentPayments}
+        confirmedPayments={confirmedPayments}
+      />,
+    );
+    const received = () =>
+      screen.getByText("Received").closest("article")?.textContent;
+    expect(received()).toContain("56.00");
+    fireEvent.click(screen.getByRole("radio", { name: "Today" }));
+    expect(received()).toContain("16.00");
+    fireEvent.click(screen.getByRole("radio", { name: "This week" }));
+    expect(received()).toContain("24.00");
+  });
+
   it("does not fabricate a chart or earnings for an empty account", () => {
     render(<OverviewDashboard {...defaults} payments={[]} />);
     expect(screen.queryByRole("img")).toBeNull();

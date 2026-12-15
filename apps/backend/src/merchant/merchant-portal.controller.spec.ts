@@ -305,7 +305,7 @@ describe('Merchant identity error mapping', () => {
 
 describe('Merchant portal cluster scope', () => {
   it('loads the destination and Payments only for the active cluster', async () => {
-    const captured: { destination?: SQL; payments?: SQL } = {};
+    const captured: { destination?: SQL; payments: SQL[] } = { payments: [] };
     const merchant = {
       id: 'merchant-owned',
       ownerProviderId: 'verified-owner',
@@ -338,10 +338,20 @@ describe('Merchant portal cluster scope', () => {
             }
             if (table === apiKeys)
               return { orderBy: () => Promise.resolve([]) };
-            captured.payments = condition;
+            captured.payments.push(condition);
             expect(table).toBe(paymentIntents);
             return {
-              orderBy: () => ({ limit: () => Promise.resolve([]) }),
+              orderBy: () =>
+                Object.assign(
+                  Promise.resolve([
+                    {
+                      id: 'older-confirmed',
+                      amountRaw: '8000000',
+                      createdAt: new Date('2026-11-22'),
+                    },
+                  ]),
+                  { limit: () => Promise.resolve([]) },
+                ),
             };
           },
         }),
@@ -378,9 +388,20 @@ describe('Merchant portal cluster scope', () => {
       } as unknown as MerchantLogoService,
     );
 
-    await controller.me('Bearer token');
+    const dashboard = await controller.me('Bearer token');
+    expect(dashboard.payments).toEqual([]);
+    expect(dashboard.confirmedPayments).toEqual([
+      {
+        id: 'older-confirmed',
+        amountRaw: '8000000',
+        createdAt: '2026-11-22T00:00:00.000Z',
+      },
+    ]);
+    expect(new PgDialect().sqlToQuery(captured.payments[1]).params).toEqual(
+      expect.arrayContaining(['succeeded', 'test']),
+    );
 
-    for (const condition of [captured.destination, captured.payments]) {
+    for (const condition of [captured.destination, ...captured.payments]) {
       const query = new PgDialect().sqlToQuery(condition as SQL);
       expect(query.params).toEqual(
         expect.arrayContaining(['merchant-owned', 'devnet']),
