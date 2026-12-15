@@ -91,7 +91,9 @@ export class CoinGeckoClient {
       const batch = stale.slice(i, i + MAX_PRICE_ADDRESSES);
       const body = await this.get<SimpleTokenPriceBody>(
         `/onchain/simple/networks/${NETWORK}/token_price/${batch.join(',')}` +
-          '?include_total_reserve_in_usd=true&include_24hr_vol=true',
+          // CoinGecko omits last_trade_timestamp without this flag.
+          // assessHolding still rejects missing or stale trades.
+          '?include_total_reserve_in_usd=true&include_24hr_vol=true&include_inactive_source=true',
       );
       const attrs = body?.data?.attributes;
       if (!attrs) continue;

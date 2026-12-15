@@ -298,11 +298,35 @@ describe('PayWithService.decide', () => {
   }
   const bonk = { mint: BONK, amountRaw: 10n ** 15n, decimals: 5 };
 
-  it('pays from the only payable asset without asking', async () => {
-    const { service, payable } = await optionsFor([usdc(1n), bonk]);
+  it('shows the $8 picker with ZEC eligible and Dollars short', async () => {
+    const zec = Keypair.generate().publicKey.toBase58();
+    const { service } = setup({
+      balances: [
+        usdc(3_000_167n),
+        { mint: zec, amountRaw: 1_467_000n, decimals: 8 },
+      ],
+      prices: { [zec]: liquid(610) },
+      infos: { [zec]: { ...info(), symbol: 'ZEC' } },
+    });
+    const result = await service.options('c1', '8000000');
+    expect(service.decide(result, undefined)).toMatchObject({
+      kind: 'choice',
+      options: [
+        { mint: zec, verdict: 'payable' },
+        { mint: USDC, verdict: 'not_enough' },
+      ],
+    });
+    expect(service.decide(result, zec)).toMatchObject({
+      kind: 'pay',
+      option: { mint: zec },
+    });
+  });
+
+  it('preserves the direct path for a single holding', async () => {
+    const { service, payable } = await optionsFor([usdc(15_000_000n)]);
     expect(service.decide(payable, undefined)).toMatchObject({
       kind: 'pay',
-      option: { mint: BONK },
+      option: { mint: USDC },
     });
   });
 
