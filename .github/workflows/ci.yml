@@ -21,6 +21,23 @@ jobs:
           node scripts/check-solana-packets.mjs
       - run: npx turbo run lint check-types test
 
+  checkout-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run build -w @prydd/checkout
+        env:
+          VITE_ENABLE_PRIVY: 'true'
+          VITE_PRIVY_APP_ID: c000000000000000000000000
+          VITE_API_BASE: /pay/api
+      - run: npm run test:browser -w @prydd/checkout
+
   migrate:
     runs-on: ubuntu-latest
     services:

@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "check-types": "tsc --noEmit",
     "test": "vitest run",
-    "size": "size-limit"
+    "size": "size-limit",
+    "test:browser": "node browser-smoke.mjs"
   },
   "dependencies": {
     "@privy-io/react-auth": "^3.34.0",
@@ -38,6 +39,7 @@
     "@types/react-dom": "19.2.2",
     "@vitejs/plugin-react": "^6.0.3",
     "jsdom": "^27.0.0",
+    "playwright": "^1.66.0",
     "prettier-plugin-tailwindcss": "^0.6.14",
     "size-limit": "^12.1.0",
     "tailwindcss": "^4.3.2",
