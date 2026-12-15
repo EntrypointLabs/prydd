@@ -559,8 +559,9 @@ export function OverviewDashboard({
 
       {allPayments.length > 0 && (
         <p className="dataset-note">
-          Based on the latest {allPayments.length} Payments returned by the
-          server. Not your account Balance or an all-time total.
+          {confirmedPayments
+            ? "Received includes all confirmed payments in the selected range. Recent activity and attempt counts use the latest 20 attempts."
+            : "This overview is based on the recent payments returned by the server."}
         </p>
       )}
     </div>
