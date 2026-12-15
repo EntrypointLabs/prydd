@@ -11,12 +11,14 @@ type Payment = {
   createdAt?: string;
 };
 
+export type ConfirmedPayment = Pick<Payment, "id" | "amountRaw" | "createdAt">;
+
 type Range = "today" | "week" | "all";
 
 const RANGES: { value: Range; label: string }[] = [
   { value: "today", label: "Today" },
   { value: "week", label: "This week" },
-  { value: "all", label: "All recent" },
+  { value: "all", label: "All time" },
 ];
 
 const W = 1000;
@@ -44,7 +46,11 @@ function cents(raw: bigint): string {
   return `${whole}.${(rounded % 100n).toString().padStart(2, "0")}`;
 }
 
-function inRange(payment: Payment, range: Range, now: number): boolean {
+function inRange(
+  payment: ConfirmedPayment,
+  range: Range,
+  now: number,
+): boolean {
   if (range === "all") return true;
   if (!payment.createdAt) return false;
   const at = new Date(payment.createdAt).getTime();
@@ -75,7 +81,7 @@ function VolumeChart({
   ordered,
   volume,
 }: {
-  ordered: Payment[];
+  ordered: ConfirmedPayment[];
   volume: bigint;
 }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -228,6 +234,7 @@ function VolumeChart({
 
 export function OverviewDashboard({
   payments: allPayments,
+  confirmedPayments,
   activeKeys,
   cluster,
   name,
@@ -239,6 +246,7 @@ export function OverviewDashboard({
   kybStatus,
 }: {
   payments: Payment[];
+  confirmedPayments?: ConfirmedPayment[];
   activeKeys: number;
   cluster: string;
   name: string;
@@ -252,9 +260,10 @@ export function OverviewDashboard({
   const [range, setRange] = useState<Range>("all");
   const [now] = useState(() => Date.now());
   const payments = allPayments.filter((p) => inRange(p, range, now));
-  const confirmed = payments.filter(
-    (p) => p.status === "succeeded" && p.mode !== "test",
-  );
+  const confirmed = (
+    confirmedPayments ??
+    allPayments.filter((p) => p.status === "succeeded" && p.mode !== "test")
+  ).filter((p) => inRange(p, range, now));
   const volume = confirmed.reduce((sum, p) => sum + BigInt(p.amountRaw), 0n);
   const awaiting = payments.filter((p) =>
     ["created", "authorized", "settling"].includes(p.status),
@@ -550,8 +559,9 @@ export function OverviewDashboard({
 
       {allPayments.length > 0 && (
         <p className="dataset-note">
-          Based on the latest {allPayments.length} Payments returned by the
-          server. Not your account Balance or an all-time total.
+          {confirmedPayments
+            ? "Received includes all confirmed payments in the selected range. Recent activity and attempt counts use the latest 20 attempts."
+            : "This overview is based on the recent payments returned by the server."}
         </p>
       )}
     </div>

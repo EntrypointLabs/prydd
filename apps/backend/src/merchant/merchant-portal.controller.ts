@@ -14,7 +14,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { DbService } from '../db/db.service';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
@@ -383,6 +383,24 @@ export class MerchantPortalController {
       )
       .orderBy(desc(paymentIntents.createdAt))
       .limit(20);
+    // The recent list includes abandoned attempts. It cannot be used to
+    // calculate received volume or a date range over the full history.
+    const confirmedPayments = await this.db.client
+      .select({
+        id: paymentIntents.id,
+        amountRaw: paymentIntents.usdcSettlementRaw,
+        createdAt: paymentIntents.createdAt,
+      })
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, merchant.id),
+          eq(paymentIntents.executionCluster, cluster),
+          eq(paymentIntents.status, 'succeeded'),
+          ne(paymentIntents.mode, 'test'),
+        ),
+      )
+      .orderBy(desc(paymentIntents.createdAt), desc(paymentIntents.id));
     const logo = await this.logos.describe(merchant.id);
     return {
       merchant: {
@@ -403,6 +421,10 @@ export class MerchantPortalController {
       nairaSettlementAvailable:
         this.config.get<boolean>('PAJ_ENABLED') === true,
       keys: keys.map(toApiKeyView),
+      confirmedPayments: confirmedPayments.map((payment) => ({
+        ...payment,
+        createdAt: payment.createdAt.toISOString(),
+      })),
       payments: payments.map((payment) => ({
         id: payment.id,
         status: payment.status,

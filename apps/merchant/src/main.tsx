@@ -11,7 +11,7 @@ import { KeyReveal } from "./KeyReveal";
 import { MerchantSessionBoundary } from "./MerchantSessionBoundary";
 import { MerchantEntryStory } from "./MerchantEntry";
 import { RevokeKey } from "./RevokeKey";
-import { OverviewDashboard } from "./OverviewDashboard";
+import { OverviewDashboard, type ConfirmedPayment } from "./OverviewDashboard";
 import { PortalRequestError } from "./PortalRequestError";
 import {
   BusinessProfileForm,
@@ -79,6 +79,7 @@ type Dashboard = {
   destination: Destination | null;
   nairaSettlementAvailable?: boolean;
   keys: ApiKey[];
+  confirmedPayments?: ConfirmedPayment[];
   payments: {
     id: string;
     status: string;
@@ -488,6 +489,7 @@ function MerchantWorkspace() {
             {page === "overview" ? (
               <OverviewDashboard
                 payments={data.payments}
+                confirmedPayments={data.confirmedPayments}
                 activeKeys={data.keys.filter((key) => !key.revokedAt).length}
                 cluster={data.cluster}
                 name={data.merchant.displayName}
