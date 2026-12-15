@@ -1,9 +1,6 @@
+import { readTransaction } from "@prydd/smart-account";
 import { Buffer } from "buffer";
-import {
-  VersionedTransaction,
-  type Connection,
-  type SignatureStatus,
-} from "@solana/web3.js";
+import { type Connection, type SignatureStatus } from "@solana/web3.js";
 
 export interface PendingEarnApproval {
   signed: string;
@@ -50,9 +47,7 @@ export async function readEarnApprovalOutcome(
     // Verify the signed blockhash too, rather than trusting unsigned height
     // metadata. Older saved approvals rely on this check alone. A fresh
     // confirmed hash may not exist in the finalized bank yet.
-    const tx = VersionedTransaction.deserialize(
-      Buffer.from(approval.signed, "base64")
-    );
+    const tx = readTransaction(Buffer.from(approval.signed, "base64"));
     const validity = await Promise.all(
       (["confirmed", "finalized"] as const).map((commitment) =>
         rpc.isBlockhashValid(tx.message.recentBlockhash, { commitment })

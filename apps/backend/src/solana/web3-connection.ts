@@ -1,3 +1,4 @@
+import { checkedPacket } from '@prydd/smart-account';
 import {
   ConfirmedSignatureInfo,
   Connection,
@@ -128,7 +129,7 @@ export async function sendRawTransactionViaConnection(
   // submit and let the cluster dedupe; idempotency on the same blockhash
   // is guaranteed by Solana itself.
   const raw = Buffer.from(signedTxBase64, 'base64');
-  return await conn.sendRawTransaction(raw, {
+  return await conn.sendRawTransaction(checkedPacket(raw), {
     // maxRetries stays unset so the RPC node rebroadcasts until the blockhash
     // expires. One forward to the leader is often dropped on a busy cluster,
     // and this call still returns as soon as the node takes the bytes.
@@ -156,10 +157,13 @@ export async function resendRawTransactionViaConnection(
   conn: Connection,
   signedTxBase64: string,
 ): Promise<string> {
-  return await conn.sendRawTransaction(Buffer.from(signedTxBase64, 'base64'), {
-    skipPreflight: true,
-    maxRetries: 0,
-  });
+  return await conn.sendRawTransaction(
+    checkedPacket(Buffer.from(signedTxBase64, 'base64')),
+    {
+      skipPreflight: true,
+      maxRetries: 0,
+    },
+  );
 }
 
 export async function accountExistsViaConnection(

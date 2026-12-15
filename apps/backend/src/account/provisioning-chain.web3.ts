@@ -1,13 +1,11 @@
+import { compilePricedPacket } from '../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   Connection,
-  PACKET_DATA_SIZE,
   PublicKey,
   type AccountInfo,
   TransactionInstruction,
-  TransactionMessage,
-  VersionedTransaction,
 } from '@solana/web3.js';
 import {
   decodeAllowedPrograms,
@@ -173,20 +171,8 @@ export class Web3ProvisioningChain implements ProvisioningChain, OnModuleInit {
       );
     }
 
-    // Measure the full packet, including every reserved signature. The
-    // checkout write fits alone but adding the price and its program key
-    // pushes it over the limit. Never drop any caller-supplied instruction.
-    const packet =
-      compilePacket(payerKey, blockhash, instructions) ??
-      compilePacket(payerKey, blockhash, params.instructions);
-    if (!packet) {
-      throw new AccountCreationError(
-        `Provisioning transaction exceeds the ${PACKET_DATA_SIZE}-byte packet limit`,
-      );
-    }
     return {
-      unsignedTxBase64: Buffer.from(packet.wire).toString('base64'),
-      messageBase64: Buffer.from(packet.message.serialize()).toString('base64'),
+      ...compilePricedPacket('provisioning', payerKey, blockhash, instructions),
       blockhash,
       lastValidBlockHeight,
     };
@@ -226,24 +212,4 @@ export class Web3ProvisioningChain implements ProvisioningChain, OnModuleInit {
 
 function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
-}
-
-function compilePacket(
-  payerKey: PublicKey,
-  recentBlockhash: string,
-  instructions: TransactionInstruction[],
-) {
-  const message = new TransactionMessage({
-    payerKey,
-    recentBlockhash,
-    instructions,
-  }).compileToV0Message();
-  try {
-    const wire = new VersionedTransaction(message).serialize();
-    return wire.length <= PACKET_DATA_SIZE ? { wire, message } : null;
-  } catch (error) {
-    // web3.js can exhaust its serialization buffer before returning bytes.
-    if (error instanceof RangeError) return null;
-    throw error;
-  }
 }

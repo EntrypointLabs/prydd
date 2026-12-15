@@ -1,5 +1,5 @@
+import { readTransaction } from "@prydd/smart-account";
 import * as Crypto from "expo-crypto";
-import { VersionedTransaction } from "@solana/web3.js";
 import { toByteArray } from "base64-js";
 
 import { hardwareKey, type SignPrompt } from "./index";
@@ -37,7 +37,7 @@ export async function signPresenceProof(
   unsignedTxBase64: string,
   prompt: SignPrompt
 ): Promise<string> {
-  const message = VersionedTransaction.deserialize(
+  const message = readTransaction(
     toByteArray(unsignedTxBase64)
   ).message.serialize();
 

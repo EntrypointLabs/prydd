@@ -4,8 +4,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { useQueryClient } from "@tanstack/react-query";
 import { Buffer } from "buffer";
-import { PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import {
+  serializePacket,
+  readTransaction,
   checkEarnMessage,
   earnAsset,
   earnAssetByMint,
@@ -270,7 +272,7 @@ export function useExecuteEarn() {
             .join("");
           if (!reviewedHashes.includes(hash))
             throw new Error("Earn is temporarily unavailable");
-          const tx = VersionedTransaction.deserialize(
+          const tx = readTransaction(
             Buffer.from(prepared.unsignedTxBase64, "base64")
           );
           const tables = await Promise.all(
@@ -318,7 +320,9 @@ export function useExecuteEarn() {
             signedHex = await signWithApprovalSigner({
               organizationId: account.approvalSubOrgId,
               signWith: account.signers.approval,
-              unsignedTransaction: Buffer.from(tx.serialize()).toString("hex"),
+              unsignedTransaction: Buffer.from(serializePacket(tx)).toString(
+                "hex"
+              ),
               prompt: SIGN_PROMPT.earn,
             });
           } catch (error) {
@@ -336,9 +340,7 @@ export function useExecuteEarn() {
           const { signedTransaction } = await providerApi.request({
             method: "signTransaction",
             params: {
-              transaction: VersionedTransaction.deserialize(
-                Buffer.from(signedHex, "hex")
-              ),
+              transaction: readTransaction(Buffer.from(signedHex, "hex")),
             },
           });
           if (!live.current) {
@@ -346,7 +348,7 @@ export function useExecuteEarn() {
             return { status: "cancelled" };
           }
           await save({
-            signed: Buffer.from(signedTransaction.serialize()).toString(
+            signed: Buffer.from(serializePacket(signedTransaction)).toString(
               "base64"
             ),
             provider,

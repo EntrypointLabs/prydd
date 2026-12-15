@@ -1,3 +1,4 @@
+import { checkedPacket } from '@prydd/smart-account';
 import { useCallback, useEffect, useRef } from 'react';
 import {
   useLoginWithPasskey,
@@ -113,6 +114,7 @@ export function usePasskeyCeremony() {
       signerAddress: string,
       executionCluster: string,
     ): Promise<string> => {
+      const transaction = checkedPacket(fromBase64(unsignedTxBase64));
       const chain = checkoutChain(executionCluster);
       if (!authedRef.current) {
         // A Session says the Consumer is recognised, not that a signer is
@@ -130,14 +132,14 @@ export function usePasskeyCeremony() {
         throw new Error(`no connected wallet for signer ${signerAddress}`);
       }
       const { signedTransaction } = await signTransaction({
-        transaction: fromBase64(unsignedTxBase64),
+        transaction,
         wallet,
         chain,
         // Prydd's purchase confirmation is the consent surface. This only hides
         // the redundant vendor transaction sheet, not passkey authentication.
         options: { uiOptions: { showWalletUIs: false } },
       });
-      return toBase64(signedTransaction);
+      return toBase64(checkedPacket(signedTransaction));
     },
     [loginWithPasskey, signTransaction],
   );

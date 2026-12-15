@@ -1,6 +1,6 @@
+import { serializePacket, readTransaction } from "@prydd/smart-account";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { VersionedTransaction } from "@solana/web3.js";
 import { fromByteArray, toByteArray } from "base64-js";
 
 import { useAccount } from "@/hooks/useAccount";
@@ -56,9 +56,7 @@ export function useSweepToVault() {
           amountRaw: balance.amountRaw,
         });
 
-        const tx = VersionedTransaction.deserialize(
-          toByteArray(prepared.unsignedTxBase64)
-        );
+        const tx = readTransaction(toByteArray(prepared.unsignedTxBase64));
         const { signedTransaction } = await provider.request({
           method: "signTransaction",
           params: { transaction: tx },
@@ -66,7 +64,7 @@ export function useSweepToVault() {
 
         await apiClient.submitTransfer({
           intentId: prepared.intentId,
-          signedTxBase64: fromByteArray(signedTransaction.serialize()),
+          signedTxBase64: fromByteArray(serializePacket(signedTransaction)),
         });
         swept++;
       }

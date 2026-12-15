@@ -195,3 +195,10 @@ export {
   type BuildCheckoutSwapParams,
   type CheckoutSwapTerms,
 } from "./checkout-swap.js";
+
+export {
+  checkedPacket,
+  readTransaction,
+  serializePacket,
+  TransactionSizeError,
+} from "./packet.js";

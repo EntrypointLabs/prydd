@@ -15,6 +15,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Enforce Solana wire size checks
+        run: |
+          node --test scripts/check-solana-packets.test.mjs
+          node scripts/check-solana-packets.mjs
       - run: npx turbo run lint check-types test
 
   migrate:
@@ -40,6 +44,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Build the smart account SDK for backend integration tests
+        run: npm run build -w @prydd/smart-account
       - name: Apply every migration to a fresh database
         working-directory: apps/backend
         env:

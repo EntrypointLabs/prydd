@@ -1,11 +1,9 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
+import { PublicKey, type TransactionInstruction } from '@solana/web3.js';
 import {
-  PublicKey,
-  VersionedTransaction,
-  type TransactionInstruction,
-} from '@solana/web3.js';
-import {
+  serializePacket,
+  readTransaction,
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
   buildRotateApprovalSigner,
@@ -431,14 +429,12 @@ export class DeviceRotationService {
 
     const transaction = await this.recovery.approveWithRecoverySigner(
       userId,
-      VersionedTransaction.deserialize(
-        Buffer.from(compiled.unsignedTxBase64, 'base64'),
-      ),
+      readTransaction(Buffer.from(compiled.unsignedTxBase64, 'base64')),
       signer.id,
     );
 
     const signature = await this.chain.submit(
-      Buffer.from(transaction.serialize()).toString('base64'),
+      Buffer.from(serializePacket(transaction)).toString('base64'),
     );
     await this.challenges.consume(grantId);
     this.logger.log(
@@ -661,7 +657,7 @@ export class DeviceRotationService {
     let submitted: string;
     try {
       submitted = Buffer.from(
-        VersionedTransaction.deserialize(
+        readTransaction(
           Buffer.from(signedTxBase64, 'base64'),
         ).message.serialize(),
       ).toString('base64');

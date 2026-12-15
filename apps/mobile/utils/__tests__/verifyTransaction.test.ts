@@ -863,7 +863,14 @@ describe("checkProvisioning", () => {
   const heap = ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 });
   const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 });
   const write = (checkout?: Parameters<typeof provision>[0]) =>
-    compile([price, provision(checkout).propose[0]!]);
+    compile([provision(checkout).propose[0]!]);
+
+  it("refuses the oversized priced write before signing", () => {
+    const priced = compile([price, provision({}).propose[0]!]);
+    expect(checkProvisioning(priced, expected)).toContain(
+      "1232-byte packet limit"
+    );
+  });
   const rest = (index = 1n) => {
     const { propose, policies } = provision({});
     return compile([

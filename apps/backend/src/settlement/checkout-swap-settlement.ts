@@ -1,3 +1,4 @@
+import { encodePacket } from '../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createTransferCheckedInstruction } from '@solana/spl-token';
@@ -11,7 +12,12 @@ import {
   VersionedTransaction,
 } from '@solana/web3.js';
 import { eq } from 'drizzle-orm';
-import { TOKEN_PROGRAM_ID, associatedTokenAddress } from '@prydd/smart-account';
+import {
+  serializePacket,
+  readTransaction,
+  TOKEN_PROGRAM_ID,
+  associatedTokenAddress,
+} from '@prydd/smart-account';
 
 import { DbService } from '../db/db.service';
 import { checkoutSwapForwards } from '../db/schema';
@@ -98,9 +104,7 @@ export class CheckoutSwapSettlement implements OnModuleInit {
     signedTxBase64: string,
     pinnedMessageBase64: string,
   ): Promise<string> {
-    const tx = VersionedTransaction.deserialize(
-      Buffer.from(signedTxBase64, 'base64'),
-    );
+    const tx = readTransaction(Buffer.from(signedTxBase64, 'base64'));
     const guard = this.guard.address;
     const feePayer = this.authority.address;
     const keys = tx.message.staticAccountKeys;
@@ -253,13 +257,12 @@ export class CheckoutSwapSettlement implements OnModuleInit {
       ],
     }).compileToV0Message();
     const tx = new VersionedTransaction(message);
+    serializePacket(tx);
     tx.sign([owner]);
     const signedTxBase64 = await this.authority.signTransaction(
-      Buffer.from(tx.serialize()).toString('base64'),
+      encodePacket(tx, 'checkout-settlement'),
     );
-    const signed = VersionedTransaction.deserialize(
-      Buffer.from(signedTxBase64, 'base64'),
-    );
+    const signed = readTransaction(Buffer.from(signedTxBase64, 'base64'));
     return {
       signature: getBase58Decoder().decode(signed.signatures[0]),
       signedTxBase64,

@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { eq } from 'drizzle-orm';
 import type { TransactionInstruction } from '@solana/web3.js';
 import {
+  serializePacket,
+  readTransaction,
   buildApproveSettingsChange,
   buildCancelSettingsChange,
   buildExecuteSettingsChange,
@@ -612,13 +614,11 @@ export class PrimaryRotationService {
     });
     const transaction = await this.recovery.approveWithRecoverySigner(
       userId,
-      VersionedTransaction.deserialize(
-        Buffer.from(compiled.unsignedTxBase64, 'base64'),
-      ),
+      readTransaction(Buffer.from(compiled.unsignedTxBase64, 'base64')),
       signer.id,
     );
     return this.chain.submit(
-      Buffer.from(transaction.serialize()).toString('base64'),
+      Buffer.from(serializePacket(transaction)).toString('base64'),
     );
   }
 
@@ -953,7 +953,7 @@ export class PrimaryRotationService {
     let submitted: string;
     try {
       submitted = Buffer.from(
-        VersionedTransaction.deserialize(
+        readTransaction(
           Buffer.from(signedTxBase64, 'base64'),
         ).message.serialize(),
       ).toString('base64');

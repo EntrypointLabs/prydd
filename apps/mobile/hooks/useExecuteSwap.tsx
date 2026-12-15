@@ -20,6 +20,8 @@ import {
   PublicKey,
 } from "@solana/web3.js";
 import {
+  serializePacket,
+  readTransaction,
   associatedTokenAddress,
   TOKEN_PROGRAM_ID,
   WRAPPED_SOL_MINT,
@@ -134,7 +136,7 @@ export function useExecuteSwap() {
           return { status: "failed", message };
         }
 
-        const unsigned = VersionedTransaction.deserialize(
+        const unsigned = readTransaction(
           toByteArray(prepared.unsignedTxBase64)
         );
         const [lookupTables, wrappedSolAccountExists] = await Promise.all([
@@ -186,12 +188,10 @@ export function useExecuteSwap() {
           const { signedTransaction } = await provider.request({
             method: "signTransaction",
             params: {
-              transaction: VersionedTransaction.deserialize(
-                Buffer.from(signedHex, "hex")
-              ),
+              transaction: readTransaction(Buffer.from(signedHex, "hex")),
             },
           });
-          signedBase64 = fromByteArray(signedTransaction.serialize());
+          signedBase64 = fromByteArray(serializePacket(signedTransaction));
         } catch (error) {
           // A dismissed prompt is a decision, not a fault, and nothing has
           // been signed.

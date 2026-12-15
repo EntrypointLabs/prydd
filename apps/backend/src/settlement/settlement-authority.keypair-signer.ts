@@ -1,9 +1,10 @@
+import { checkedPacket } from '@prydd/smart-account';
+import { encodeKitPacket } from '../solana/transaction-packet';
 import { Logger, type OnModuleInit } from '@nestjs/common';
 import {
   createKeyPairSignerFromBytes,
   getBase58Encoder,
   getBase64Encoder,
-  getBase64EncodedWireTransaction,
   getTransactionDecoder,
   partiallySignTransaction,
   type KeyPairSigner,
@@ -47,9 +48,9 @@ export abstract class SettlementAuthorityKeypairSigner
 
   async signTransaction(wireTxBase64: string): Promise<string> {
     const bytes = getBase64Encoder().encode(wireTxBase64);
-    const tx = getTransactionDecoder().decode(bytes);
+    const tx = getTransactionDecoder().decode(checkedPacket(bytes));
     const signed = await partiallySignTransaction([this.signer.keyPair], tx);
-    const signedWireBase64 = getBase64EncodedWireTransaction(signed);
+    const signedWireBase64 = encodeKitPacket(signed);
     return signedWireBase64;
   }
 

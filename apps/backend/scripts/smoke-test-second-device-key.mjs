@@ -21,6 +21,7 @@
  */
 import { generateKeyPairSync } from "node:crypto";
 
+import { serializePacket } from "@prydd/smart-account";
 import { Turnkey } from "@turnkey/sdk-server";
 import {
   PublicKey,
@@ -122,7 +123,7 @@ function unsignedTransaction(address, { outsideAllowlist = false } = {}) {
     recentBlockhash: "11111111111111111111111111111111",
     instructions,
   }).compileToV0Message();
-  return Buffer.from(new VersionedTransaction(message).serialize()).toString("hex");
+  return Buffer.from(serializePacket(new VersionedTransaction(message))).toString("hex");
 }
 
 const line = (text = "") => console.log(text);
