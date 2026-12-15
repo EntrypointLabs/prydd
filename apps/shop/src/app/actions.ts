@@ -31,6 +31,7 @@ async function siteUrl(): Promise<string | null> {
 
 export async function startCheckout(input: {
   lines: CartLine[];
+  attemptKey: string;
   email: string;
   name: string;
 }): Promise<StartCheckoutResult> {

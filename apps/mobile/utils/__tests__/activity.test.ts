@@ -1453,6 +1453,33 @@ describe("a Payment made from a held token", () => {
   const bought = leg({ id: "bought", direction: "RECEIVE" });
   const paid = leg({ id: "paid", kind: "payment", merchantName: "Acme" });
 
+  it("keeps the confirmed debit on the merchant payment", () => {
+    const debit = leg({
+      id: "sold",
+      mint: BONK,
+      status: "CONFIRMED",
+      decimals: 5,
+      tokenSymbol: "BONK",
+      amountRaw: "4200000000",
+    });
+    for (const rows of [
+      [debit, paid],
+      [paid, debit],
+    ]) {
+      expect(mapTransferRowsToActivityEntries(rows, ctx)).toEqual([
+        expect.objectContaining({
+          id: paid.id,
+          amountRaw: paid.amountRaw,
+          paidWith: expect.objectContaining({
+            mint: BONK,
+            decimals: 5,
+            amountRaw: "4200000000",
+          }),
+        }),
+      ]);
+    }
+  });
+
   it("is one entry, the USDC the Merchant was paid, in any order", () => {
     for (const rows of [
       [sold, bought, paid],
