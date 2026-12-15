@@ -232,7 +232,7 @@ function Review() {
       <main>
         {panel === "payments" && <PaymentsPanel client={stub} />}
         {panel === "payment" && (
-          <PaymentDetail client={stub} paymentId="pi_demo" />
+          <PaymentDetail client={stub} paymentId="pi_demo" cluster="devnet" />
         )}
         {panel === "webhooks" && (
           <WebhooksPanel

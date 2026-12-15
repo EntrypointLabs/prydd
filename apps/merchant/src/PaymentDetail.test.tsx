@@ -41,8 +41,16 @@ describe("PaymentDetail", () => {
   it("shows the confirmation reference, metadata and webhook delivery status", async () => {
     const get = vi.fn().mockResolvedValue(detail);
     const client = { get, post: vi.fn() } as unknown as PortalClient;
-    render(<PaymentDetail client={client} paymentId="pi_1" />);
-    await waitFor(() => expect(screen.getByText("sig-123")).toBeTruthy());
+    render(
+      <PaymentDetail client={client} paymentId="pi_1" cluster="mainnet" />,
+    );
+    const link = await screen.findByRole("link", {
+      name: "View on Solana Explorer",
+    });
+    expect(link.getAttribute("href")).toBe(
+      "https://explorer.solana.com/tx/sig-123",
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
     expect(get).toHaveBeenCalledWith("payments/pi_1");
     expect(screen.getByText("payment.succeeded")).toBeTruthy();
     expect(screen.getByText("abc")).toBeTruthy();
@@ -51,7 +59,9 @@ describe("PaymentDetail", () => {
   it("surfaces a load error", async () => {
     const get = vi.fn().mockRejectedValue(new Error("Payment not found"));
     const client = { get, post: vi.fn() } as unknown as PortalClient;
-    render(<PaymentDetail client={client} paymentId="pi_x" />);
+    render(
+      <PaymentDetail client={client} paymentId="pi_x" cluster="mainnet" />,
+    );
     await waitFor(() =>
       expect(screen.getByText("Payment not found")).toBeTruthy(),
     );

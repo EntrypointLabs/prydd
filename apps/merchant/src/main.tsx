@@ -507,7 +507,11 @@ function MerchantWorkspace() {
                 onDevelopers={() => navigate(pagePath("developers"))}
               />
             ) : page === "payment" && route.paymentId ? (
-              <PaymentDetail client={client} paymentId={route.paymentId} />
+              <PaymentDetail
+                client={client}
+                paymentId={route.paymentId}
+                cluster={data.cluster}
+              />
             ) : page === "webhooks" ? (
               <WebhooksPanel
                 client={client}
