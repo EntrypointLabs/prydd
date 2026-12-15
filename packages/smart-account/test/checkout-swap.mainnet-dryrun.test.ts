@@ -70,6 +70,7 @@ import {
   JUPITER_SHARED_ROUTE_DISCRIMINATOR,
   TOKEN_PROGRAM_ID,
 } from "../src/index.js";
+import { Web3ProvisioningChain } from "../../../apps/backend/src/account/provisioning-chain.web3";
 import { ProvisioningService } from "../../../apps/backend/src/account/provisioning.service";
 import { PRICE_BUFFER } from "../../../apps/backend/src/coingecko/payable-holding";
 import { CheckoutSwapUnavailableError } from "../../../apps/backend/src/checkout-swap/checkout-swap.errors";
@@ -527,22 +528,23 @@ async function payWith(
       ) => TransactionInstruction[];
     }
   ).build;
-  execute(
-    chain,
-    compileLocal(
-      provisionStep.call(provisioning, row, "write", 1n, { afterWrite: false }),
-      [primary],
-    ),
-  );
-  execute(
-    chain,
-    compileLocal(
-      provisionStep.call(provisioning, row, "provision", 1n, {
-        afterWrite: true,
-      }),
-      [primary, approval],
-    ),
-  );
+  // Run both signup packets through the same priority-fee and wire-size
+  // decisions as production before signing them locally.
+  const signupChain = new Web3ProvisioningChain(config, authority);
+  (signupChain as unknown as { rpc: Connection }).rpc = chain.connection();
+  for (const step of ["write", "provision"] as const) {
+    const instructions = provisionStep.call(provisioning, row, step, 1n, {
+      afterWrite: step === "provision",
+    });
+    const { unsignedTxBase64 } = await signupChain.compile({ instructions });
+    const tx = VersionedTransaction.deserialize(
+      Buffer.from(unsignedTxBase64, "base64"),
+    );
+    tx.sign(
+      step === "write" ? [feePayer, primary] : [feePayer, primary, approval],
+    );
+    execute(chain, tx);
+  }
 
   // The shopper holds twice what the order needs.
   await chain.hydrate([input, usdc]);
