@@ -65,7 +65,7 @@ function messageOf(error: unknown, fallback: string): string {
 export function ReceivingAccount(props: {
   client: PortalClient;
   destination: Destination | null;
-  receivingWallet: string;
+  receivingWallet: string | null;
   allowedOrigins?: readonly string[] | null;
   cluster: string;
   nairaAvailable: boolean;
@@ -151,20 +151,12 @@ export function ReceivingAccount(props: {
           <p className="card-body">
             Merchant-controlled USDC on Solana, {props.cluster}.
           </p>
-          <div className="copy-field">
-            <code>{destination?.address ?? props.receivingWallet}</code>
-            <CopyButton
-              value={destination?.address ?? props.receivingWallet}
-              label="Copy address"
-            />
-          </div>
-          {destination && (
-            <PayoutFileWarnings
-              origins={props.allowedOrigins}
-              cluster={props.cluster}
-              wallet={props.receivingWallet}
-            />
-          )}
+          <UsdcAddresses
+            origins={destination ? props.allowedOrigins : undefined}
+            cluster={props.cluster}
+            wallet={props.receivingWallet}
+            usdcAccount={destination?.address ?? null}
+          />
           {!destination && (
             <button
               disabled={busy}
@@ -193,16 +185,42 @@ function shortAddress(address: string): string {
     : address;
 }
 
-function PayoutFileWarnings(props: {
+function AddressField({
+  label,
+  address,
+}: {
+  label: string;
+  address: string | null;
+}) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {address ? (
+          <span className="copy-field">
+            <code>{address}</code>
+            <CopyButton value={address} label={`Copy ${label.toLowerCase()}`} />
+          </span>
+        ) : (
+          "Unavailable"
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function UsdcAddresses(props: {
   origins: readonly string[] | null | undefined;
   cluster: string;
-  wallet: string;
+  wallet: string | null;
+  usdcAccount: string | null;
 }) {
-  const { cluster, wallet } = props;
+  const { cluster, wallet, usdcAccount } = props;
   const sites = storeSites(props.origins).join(" ");
   const [checks, setChecks] = useState<[string, PayoutFileCheck][]>([]);
 
   useEffect(() => {
+    if (!wallet) return;
     const controller = new AbortController();
     const origins = sites ? sites.split(" ") : [];
     Promise.all(
@@ -222,9 +240,12 @@ function PayoutFileWarnings(props: {
   }, [sites, cluster, wallet]);
 
   const problems = checks.filter(([, check]) => check.state !== "match");
-  if (problems.length === 0) return null;
   return (
     <div className="payout-warnings">
+      <dl className="kv">
+        <AddressField label="Payout wallet" address={wallet} />
+        <AddressField label="USDC receiving account" address={usdcAccount} />
+      </dl>
       {problems.map(([origin, check]) => {
         const host = new URL(origin).host;
         return (

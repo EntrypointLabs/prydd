@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SolanaModule } from '../solana/solana.module';
 import { PaymentModule } from '../payment/payment.module';
 import { FxModule } from '../fx/fx.module';
 import { SettlementModule } from '../settlement/settlement.module';
@@ -30,7 +31,13 @@ import { MerchantLogoService } from './merchant-logo.service';
 import { MerchantLogoController } from './merchant-logo.controller';
 
 @Module({
-  imports: [PaymentModule, FxModule, SettlementModule, WebhookModule],
+  imports: [
+    SolanaModule,
+    PaymentModule,
+    FxModule,
+    SettlementModule,
+    WebhookModule,
+  ],
   providers: [
     MerchantIdentityService,
     MerchantOwnerService,

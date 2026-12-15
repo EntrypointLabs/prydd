@@ -312,7 +312,7 @@ describe('Merchant portal cluster scope', () => {
       name: 'Store',
       displayName: 'Store',
       status: 'active',
-      receivingWallet: 'owner-wallet',
+      receivingWallet: null,
       allowedOrigins: null,
       kybStatus: 'pending',
       kybVerifiedAt: null,
@@ -325,6 +325,9 @@ describe('Merchant portal cluster scope', () => {
       businessProfile: {},
       createdAt: new Date('2026-01-01'),
     };
+    const usdcAccount = '2QqxFqzZAwioKhYjQczxbAJCfEmPySQ1QcvimmSYP1u8';
+    const payoutWallet = '4yrim3y4svgpp3bEZjrDrC2UihXDdQH3fiWdS1i45zkH';
+    const getTokenAccountOwner = jest.fn().mockResolvedValue(payoutWallet);
     const client = {
       select: jest.fn().mockReturnValue({
         from: (table: unknown) => ({
@@ -334,7 +337,16 @@ describe('Merchant portal cluster scope', () => {
             }
             if (table === settlementAccounts) {
               captured.destination = condition;
-              return { limit: () => Promise.resolve([]) };
+              return {
+                limit: () =>
+                  Promise.resolve([
+                    {
+                      address: usdcAccount,
+                      provider: 'direct_usdc',
+                      currency: 'USDC',
+                    },
+                  ]),
+              };
             }
             if (table === apiKeys)
               return { orderBy: () => Promise.resolve([]) };
@@ -386,9 +398,16 @@ describe('Merchant portal cluster scope', () => {
         upload: jest.fn(),
         remove: jest.fn(),
       } as unknown as MerchantLogoService,
+      undefined,
+      {
+        getTokenAccountOwner,
+      } as unknown as import('../solana/solana-rpc.interface').SolanaRpc,
     );
 
     const dashboard = await controller.me('Bearer token');
+    expect(getTokenAccountOwner).toHaveBeenCalledWith(usdcAccount);
+    expect(dashboard.merchant.payoutWallet).toBe(payoutWallet);
+    expect(dashboard.destination?.address).toBe(usdcAccount);
     expect(dashboard.payments).toEqual([]);
     expect(dashboard.confirmedPayments).toEqual([
       {
