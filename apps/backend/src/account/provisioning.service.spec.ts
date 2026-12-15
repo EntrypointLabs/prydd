@@ -1,7 +1,9 @@
 import { ConfigService } from '@nestjs/config';
 import { getBase58Decoder } from '@solana/kit';
 import {
+  AddressLookupTableAccount,
   ComputeBudgetProgram,
+  SystemProgram,
   Connection,
   PACKET_DATA_SIZE,
   Keypair,
@@ -615,6 +617,41 @@ describe('checkout signup packet size with production priority fees', () => {
       }
     },
   );
+
+  it('measures the priced write with shared and account-specific lookup tables', async () => {
+    const { chain, compiled } = fakeChain();
+    await service(chain, checkoutConfig).prepareNext(USER);
+    const [write] = compiled[0].instructions as TransactionInstruction[];
+    const draft = new TransactionMessage({
+      payerKey: new PublicKey(AUTHORITY),
+      recentBlockhash: SETTINGS,
+      instructions: [
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1000 }),
+        write,
+      ],
+    });
+    const size = (addresses: PublicKey[]) => {
+      const table = new AddressLookupTableAccount({
+        key: Keypair.generate().publicKey,
+        state: {
+          addresses,
+          deactivationSlot: (1n << 64n) - 1n,
+          lastExtendedSlot: 0,
+          lastExtendedSlotStartIndex: 0,
+        },
+      });
+      return new VersionedTransaction(
+        draft.compileToV0Message([table]),
+      ).serialize().length;
+    };
+    // Signers and invoked programs stay static. Only the System Program is
+    // shared. The phone currently rejects lookups for settings changes.
+    expect(size([SystemProgram.programId, write.programId])).toBe(1263);
+    expect(size([SystemProgram.programId, ADDRESSES.settings])).toBe(
+      PACKET_DATA_SIZE,
+    );
+    expect(size(write.keys.map((k) => k.pubkey))).toBe(1201);
+  });
 
   it('refuses a packet that is still oversized without the optional fee', async () => {
     const { chain, compiled } = fakeChain();

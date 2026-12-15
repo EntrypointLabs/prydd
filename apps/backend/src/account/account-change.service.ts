@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import {
+  readTransaction,
   buildRejectSettingsChange,
   deriveAccountAddresses,
   SETTINGS_TIME_LOCK_SECONDS,
@@ -322,7 +323,7 @@ export class AccountChangeService {
     let submitted: string;
     try {
       submitted = Buffer.from(
-        VersionedTransaction.deserialize(
+        readTransaction(
           Buffer.from(signedTxBase64, 'base64'),
         ).message.serialize(),
       ).toString('base64');

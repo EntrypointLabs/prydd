@@ -1,3 +1,4 @@
+import { encodePacket } from '../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -10,6 +11,7 @@ import {
   VersionedTransaction,
 } from '@solana/web3.js';
 import {
+  TransactionSizeError,
   decodeAllowedPrograms,
   JUPITER_PROGRAM_ID,
 } from '@prydd/smart-account';
@@ -22,7 +24,6 @@ import { withPriorityFee } from '../solana/priority-fee';
 import { NoSwapRouteError, SwapPriceMovedError } from './swap.errors';
 import type { CompiledSwap, SwapChain } from './swap.interface';
 
-const MAX_TRANSACTION_BYTES = 1232;
 const MAX_COMPUTE_UNITS = 1_400_000;
 
 /**
@@ -157,10 +158,12 @@ export class Web3SwapChain implements SwapChain, OnModuleInit {
         units,
       });
 
-    const simulated = await this.rpc.simulateTransaction(
-      build(MAX_COMPUTE_UNITS),
-      { sigVerify: false, commitment: 'confirmed' },
-    );
+    const candidate = build(MAX_COMPUTE_UNITS);
+    wire(candidate);
+    const simulated = await this.rpc.simulateTransaction(candidate, {
+      sigVerify: false,
+      commitment: 'confirmed',
+    });
     if (simulated.value.err) {
       this.logger.warn(
         `swap.simulation_failed err=${JSON.stringify(simulated.value.err)}` +
@@ -223,14 +226,10 @@ function pastItsFloor(logs: readonly string[]): boolean {
  * that will be broadcast.
  */
 function wire(transaction: VersionedTransaction): string {
-  let bytes: Uint8Array;
   try {
-    bytes = transaction.serialize();
-  } catch {
+    return encodePacket(transaction, 'swap');
+  } catch (error) {
+    if (!(error instanceof TransactionSizeError)) throw error;
     throw new NoSwapRouteError('The route is too large to send');
   }
-  if (bytes.length > MAX_TRANSACTION_BYTES) {
-    throw new NoSwapRouteError('The route is too large to send');
-  }
-  return Buffer.from(bytes).toString('base64');
 }

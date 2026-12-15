@@ -1,3 +1,4 @@
+import { checkedWire } from "../packet";
 import { Logger, OnModuleInit } from "@nestjs/common";
 import {
   createKeyPairSignerFromBytes,
@@ -58,12 +59,12 @@ export class KeypairFeePayerSigner implements FeePayerSigner, OnModuleInit {
   }
 
   async signTransaction(wireTxBase64: string): Promise<string> {
-    const txBytes = getBase64Encoder().encode(wireTxBase64);
+    const txBytes = getBase64Encoder().encode(checkedWire(wireTxBase64));
     const tx = getTransactionDecoder().decode(txBytes);
     // partiallySignTransaction adds the fee-payer signature and preserves
     // every existing signature (the Consumer's), because it signs the same
     // messageBytes without recompiling the message.
     const signed = await partiallySignTransaction([this.signer.keyPair], tx);
-    return getBase64EncodedWireTransaction(signed);
+    return checkedWire(getBase64EncodedWireTransaction(signed));
   }
 }

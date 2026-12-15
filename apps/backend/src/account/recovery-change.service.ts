@@ -1,11 +1,8 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
+import { PublicKey, type TransactionInstruction } from '@solana/web3.js';
 import {
-  PublicKey,
-  VersionedTransaction,
-  type TransactionInstruction,
-} from '@solana/web3.js';
-import {
+  readTransaction,
   buildAddRecoverySigner,
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
@@ -477,7 +474,7 @@ export class RecoveryChangeService {
     let submitted: string;
     try {
       submitted = Buffer.from(
-        VersionedTransaction.deserialize(
+        readTransaction(
           Buffer.from(signedTxBase64, 'base64'),
         ).message.serialize(),
       ).toString('base64');

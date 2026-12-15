@@ -1,3 +1,4 @@
+import { serializePacket, readTransaction } from "@prydd/smart-account";
 import React, { useCallback } from "react";
 import { ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -7,7 +8,6 @@ import * as Sentry from "@sentry/react-native";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { Buffer } from "buffer";
 import { toByteArray, fromByteArray } from "base64-js";
-import { VersionedTransaction } from "@solana/web3.js";
 import { useAccount, ACCOUNT_QUERY_KEY } from "@/hooks/useAccount";
 import { sendRefusal } from "@/utils/sendRefusal";
 import { settleTransferInFeed } from "@/utils/transferFeed";
@@ -360,9 +360,7 @@ export function useSendExecutor() {
           needsApproval = prep.needsApprovalSignature;
           try {
             const provider = await embeddedWallet.getProvider();
-            let tx = VersionedTransaction.deserialize(
-              toByteArray(prep.unsignedTxBase64)
-            );
+            let tx = readTransaction(toByteArray(prep.unsignedTxBase64));
 
             // A send from inside the app carries both keys. The approval signer
             // has to go first: Turnkey's policy engine evaluates the payload it
@@ -380,9 +378,7 @@ export function useSendExecutor() {
                 ).toString("hex"),
                 prompt: SIGN_PROMPT.send,
               });
-              tx = VersionedTransaction.deserialize(
-                Buffer.from(signedHex, "hex")
-              );
+              tx = readTransaction(Buffer.from(signedHex, "hex"));
             } else {
               // The signature below comes from a Privy session and asks the
               // Consumer for nothing, so this is the only thing standing
@@ -397,7 +393,7 @@ export function useSendExecutor() {
               method: "signTransaction",
               params: { transaction: tx },
             });
-            signedBase64 = fromByteArray(signedTransaction.serialize());
+            signedBase64 = fromByteArray(serializePacket(signedTransaction));
           } catch (err) {
             // A dismissed prompt is a decision, not a fault, and nothing has
             // been signed.

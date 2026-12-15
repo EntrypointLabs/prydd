@@ -1,7 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { createHash } from 'node:crypto';
 import {
+  readTransaction,
   buildSpend,
   deriveAccountAddresses,
   derivePolicyAddress,
@@ -339,7 +340,7 @@ export class SpendService {
 function messageOf(signedTxBase64: string): string {
   try {
     return Buffer.from(
-      VersionedTransaction.deserialize(
+      readTransaction(
         Buffer.from(signedTxBase64, 'base64'),
       ).message.serialize(),
     ).toString('base64');

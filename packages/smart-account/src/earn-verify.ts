@@ -1,8 +1,8 @@
+import { readTransaction } from "./packet.js";
 import { Buffer } from "buffer";
 import {
   ComputeBudgetProgram,
   TransactionMessage,
-  VersionedTransaction,
   type AddressLookupTableAccount,
 } from "@solana/web3.js";
 import { buildEarnInstructions, type BuildEarnParams } from "./earn.js";
@@ -13,7 +13,7 @@ export function checkEarnMessage(
   tables: AddressLookupTableAccount[],
 ): string | null {
   try {
-    const tx = VersionedTransaction.deserialize(Buffer.from(wire, "base64"));
+    const tx = readTransaction(Buffer.from(wire, "base64"));
     if (
       !tx.message.staticAccountKeys[0]?.equals(expected.feePayer) ||
       expected.signers.some((s) => s.equals(expected.feePayer)) ||

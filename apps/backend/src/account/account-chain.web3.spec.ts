@@ -7,6 +7,9 @@ import { Web3AccountChain } from './account-chain.web3';
 import { AccountCreationError, SeedTakenError } from './account.errors';
 
 jest.mock('@prydd/smart-account', () => ({
+  ...jest.requireActual<typeof import('@prydd/smart-account')>(
+    '@prydd/smart-account',
+  ),
   buildCreateAccount: jest.fn(),
   fetchProgramConfig: jest.fn(),
   nextSettingsSeed: jest.fn(() => 42n),

@@ -19,6 +19,7 @@
  * later. Entries can be added but never changed, so a payment built against
  * the table reads the same accounts for as long as the table exists.
  */
+import { serializePacket } from '@prydd/smart-account';
 import { readFileSync } from 'node:fs';
 
 import {
@@ -36,7 +37,6 @@ import {
   extendCheckoutLookupTable,
 } from '../src/checkout-swap/checkout-lookup-table';
 
-const MAX_TRANSACTION_BYTES = 1232;
 /** A table's header before its addresses. */
 const LOOKUP_TABLE_META_BYTES = 56;
 
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
       }).compileToV0Message(),
     );
   const planned = transactions.map((instructions) =>
-    compile(instructions, blockhash),
+    serializePacket(compile(instructions, blockhash)),
   );
   const entries = present.size + addresses.length;
   const rent = await rpc.getMinimumBalanceForRentExemption(
@@ -150,17 +150,14 @@ async function main(): Promise<void> {
         adding: addresses.map((k) => k.toBase58()),
         rentLamports: rent - rentBefore,
         transactions: planned.map((tx) => ({
-          bytes: tx.serialize().length,
-          unsignedBase64: Buffer.from(tx.serialize()).toString('base64'),
+          bytes: tx.length,
+          unsignedBase64: Buffer.from(tx).toString('base64'),
         })),
       },
       null,
       2,
     ),
   );
-  if (planned.some((tx) => tx.serialize().length > MAX_TRANSACTION_BYTES)) {
-    throw new Error('A transaction is too large to send. Nothing was sent.');
-  }
   if (!execute || !payer) return;
 
   // In order, each confirmed before the next: an extension needs the table
@@ -168,8 +165,11 @@ async function main(): Promise<void> {
   for (const instructions of transactions) {
     const latest = await rpc.getLatestBlockhash('confirmed');
     const transaction = compile(instructions, latest.blockhash);
+    serializePacket(transaction);
     transaction.sign([payer]);
-    const signature = await rpc.sendTransaction(transaction);
+    const signature = await rpc.sendRawTransaction(
+      serializePacket(transaction),
+    );
     const confirmed = await rpc.confirmTransaction(
       { signature, ...latest },
       'confirmed',

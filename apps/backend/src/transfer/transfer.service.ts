@@ -1,4 +1,5 @@
-import { WRAPPED_SOL_MINT } from '@prydd/smart-account';
+import { encodePacket } from '../solana/transaction-packet';
+import { readTransaction, WRAPPED_SOL_MINT } from '@prydd/smart-account';
 import {
   Inject,
   Injectable,
@@ -353,7 +354,7 @@ export class TransferService {
       instructions,
     }).compileToV0Message();
     const tx = new VersionedTransaction(messageV0);
-    const unsignedTxBase64 = Buffer.from(tx.serialize()).toString('base64');
+    const unsignedTxBase64 = encodePacket(tx, 'transfer');
     const messageBase64 = Buffer.from(messageV0.serialize()).toString('base64');
 
     // 8. Persist the intent with a TTL.
@@ -647,9 +648,7 @@ export class TransferService {
     //    on-chain effect.
     let signedTx: VersionedTransaction;
     try {
-      signedTx = VersionedTransaction.deserialize(
-        Buffer.from(req.signedTxBase64, 'base64'),
-      );
+      signedTx = readTransaction(Buffer.from(req.signedTxBase64, 'base64'));
     } catch {
       throw new IntentMismatchError(
         'signedTxBase64 is not a valid transaction',
@@ -1016,9 +1015,7 @@ export class TransferService {
   ): Promise<void> {
     let signedTx: VersionedTransaction;
     try {
-      signedTx = VersionedTransaction.deserialize(
-        Buffer.from(signedTxBase64, 'base64'),
-      );
+      signedTx = readTransaction(Buffer.from(signedTxBase64, 'base64'));
     } catch {
       throw new PresenceProofInvalidError('the signed Payment does not parse');
     }

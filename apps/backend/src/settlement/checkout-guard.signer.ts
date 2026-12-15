@@ -1,7 +1,8 @@
+import { serializePacket, readTransaction } from '@prydd/smart-account';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { getBase58Encoder } from '@solana/kit';
-import { Keypair, VersionedTransaction } from '@solana/web3.js';
+import { Keypair } from '@solana/web3.js';
 
 import { checkoutSwapEnabled } from '../account/checkout-swap.config';
 import { SettlementMessageMismatchError } from './settlement.errors';
@@ -41,9 +42,7 @@ export class CheckoutGuardSigner {
     if (!this.keypair || !this.enabled) {
       throw new Error('paying from held tokens is switched off');
     }
-    const tx = VersionedTransaction.deserialize(
-      Buffer.from(wireTxBase64, 'base64'),
-    );
+    const tx = readTransaction(Buffer.from(wireTxBase64, 'base64'));
     const message = Buffer.from(tx.message.serialize()).toString('base64');
     if (message !== pinnedMessageBase64) {
       throw new SettlementMessageMismatchError(
@@ -60,6 +59,6 @@ export class CheckoutGuardSigner {
       );
     }
     tx.sign([this.keypair]);
-    return Buffer.from(tx.serialize()).toString('base64');
+    return Buffer.from(serializePacket(tx)).toString('base64');
   }
 }
