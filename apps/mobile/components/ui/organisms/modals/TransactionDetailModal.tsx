@@ -19,6 +19,7 @@ import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareRecei
 import { useContacts } from "@/hooks/useContacts";
 import {
   activityDetailTimestamp,
+  paidAssetLabel,
   statusLabel,
   type ActivityEntry,
 } from "@/utils/activity";
@@ -149,6 +150,7 @@ export function TransactionDetailModal({
   const counterpartyLabel = item.direction === "send" ? "To" : "From";
   const contact = contacts.find((c) => c.address === item.counterparty);
   const isPayment = item.kind === "payment";
+  const paidAsset = paidAssetLabel(item);
   // A Payment is to a Merchant, so it names them, as its Activity row does.
   const counterpartyDisplay =
     (item.fee ? "Prydd" : null) ??
@@ -259,6 +261,17 @@ export function TransactionDetailModal({
               </Typography>
             </View>
           ) : null}
+
+          {paidAsset && (
+            <View className={rowClass}>
+              <Typography weight="600" className="text-foreground/30">
+                Asset
+              </Typography>
+              <Typography weight="600" className="text-foreground">
+                {paidAsset}
+              </Typography>
+            </View>
+          )}
 
           <View className={rowClass}>
             <Typography weight="600" className="text-foreground/30">

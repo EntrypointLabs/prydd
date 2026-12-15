@@ -18,6 +18,7 @@ import {
   EARN_PROVIDER_NAMES,
   earnAmountLabel,
   earnUsdLabel,
+  paidAssetLabel,
   rampTokenAmountLabel,
   rampTokenSymbol,
   rampSoldSide,
@@ -108,6 +109,7 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
 
   const isSend = entry.direction === "send";
   const isPayment = entry.kind === "payment";
+  const paidAsset = paidAssetLabel(entry);
   const isInactive = entry.status === "pending" || entry.status === "failed";
 
   const amount = formatAmount(entry.amountRaw, entry.decimals);
@@ -185,6 +187,11 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
               ? formatDollarsMinor(entry.amountRaw, entry.decimals)
               : `${amount}${symbol ? ` ${symbol}` : ""}`}
           </Typography>
+          {paidAsset && (
+            <Typography weight="500" className={cn("text-xs", tone.muted)}>
+              {paidAsset}
+            </Typography>
+          )}
           {usd !== null && (
             // What it was worth when it happened, not what the same tokens
             // would fetch today. Shown for every asset, since "5 SOL" alone
