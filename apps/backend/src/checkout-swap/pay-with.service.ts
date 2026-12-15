@@ -172,7 +172,8 @@ export class PayWithService {
         otherAssetsOff,
       );
     }
-    if (payable.length === 1) return { kind: 'pay', option: payable[0] };
+    // Show disabled holdings too, even when just one can cover the order.
+    if (options.length === 1) return { kind: 'pay', option: payable[0] };
     return { kind: 'choice', options };
   }
 
