@@ -224,3 +224,30 @@ export {
   type NonceInstruction,
   type NonceState,
 } from "./nonce.js";
+
+export {
+  assertGroupMembers,
+  buildApproveGroupPayment,
+  buildCloseGroupPayment,
+  buildCreateGroup,
+  buildDeclineGroupPayment,
+  buildProposeGroupPayment,
+  buildProvisionGroup,
+  deriveGroupPaymentAddress,
+  deriveGroupPolicies,
+  groupPaymentMessage,
+  groupPaymentTransfers,
+  GROUP_MAX_MEMBERS,
+  GROUP_MIN_MEMBERS,
+  GROUP_SHARED_PROGRAMS,
+  GROUP_THRESHOLD,
+  groupPolicySeeds,
+  InvalidGroupError,
+  readGroupPaymentMessage,
+  type GroupMemberTerms,
+  type GroupPolicies,
+  type ProposeGroupPaymentParams,
+  type ProvisionGroupParams,
+} from "./group.js";
+
+export { checkGroupMessage, type GroupCheck } from "./group-verify.js";
