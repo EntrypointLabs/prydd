@@ -6,6 +6,7 @@ import {
   derivePolicyAddress,
   deriveProposalAddress,
   describeTransaction,
+  maxScheduledTransferFee,
   NEW_RECIPIENT_FEE_RAW,
   PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -247,6 +248,17 @@ export function checkSpend(
       ? `it is not a payment (${description.reason})`
       : `it is not a payment (${description.kind})`;
   }
+  // A nonce keeps the signature good forever, which only a schedule asks for.
+  if (description.durableNonce) {
+    return "it could be sent at any later time";
+  }
+  return spendMismatch(description, expected);
+}
+
+function spendMismatch(
+  description: Extract<TransactionDescription, { kind: "spend" }>,
+  expected: ExpectedSpend
+): string | null {
   if (description.vault.toBase58() !== expected.vault) {
     return "it moves money out of another account";
   }
@@ -262,6 +274,62 @@ export function checkSpend(
   }
   if ((description.fee ?? 0n) !== BigInt(expected.feeRaw ?? 0)) {
     return "it charges a different fee";
+  }
+  return null;
+}
+
+/**
+ * One payment of a schedule: the Spend the Consumer reviewed, held on a
+ * durable nonce whose authority is the primary signer, so they can void it
+ * alone. Every run of a schedule is checked with this before the one biometric
+ * that approves them all.
+ */
+export function checkScheduledRun(
+  base64: string,
+  expected: ExpectedSpend & { primarySigner: string }
+): string | null {
+  let description: TransactionDescription;
+  try {
+    description = describe(
+      base64,
+      expected.vault,
+      undefined,
+      maxScheduledTransferFee(BigInt(expected.amountRaw))
+    );
+  } catch (err) {
+    return `it could not be read (${(err as Error).message})`;
+  }
+  if (description.kind !== "spend") {
+    return description.kind === "unknown"
+      ? `it is not a payment (${description.reason})`
+      : `it is not a payment (${description.kind})`;
+  }
+  if (!description.durableNonce) return "it is not a scheduled payment";
+  if (
+    description.durableNonce.authority.toBase58() !== expected.primarySigner
+  ) {
+    return "someone else could cancel it";
+  }
+  return spendMismatch(description, expected);
+}
+
+/**
+ * Cancelling a schedule: the primary signer closes one payment's nonce and
+ * returns its rent to Prydd, and does nothing else.
+ */
+export function checkNonceClose(
+  base64: string,
+  vault: string,
+  primarySigner: string
+): string | null {
+  const description = describe(base64, vault);
+  if (description.kind !== "close-nonce") {
+    return description.kind === "unknown"
+      ? `it is not a cancellation (${description.reason})`
+      : `it is not a cancellation (${description.kind})`;
+  }
+  if (description.authority.toBase58() !== primarySigner) {
+    return "it is signed for someone else";
   }
   return null;
 }
