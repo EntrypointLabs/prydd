@@ -2,7 +2,7 @@ import { checkedPacket } from "@prydd/smart-account";
 import { Buffer } from "buffer";
 import type { SignPrompt } from "./index";
 import { withKeystoreQuiet } from "./keystoreQuiet";
-import { stamp } from "./stamper";
+import { stamp, stampMany } from "./stamper";
 
 /**
  * Adds the approval signer's signature (S2) to a Solana transaction.
@@ -52,14 +52,13 @@ export class ApprovalSignerRefusedError extends Error {
   }
 }
 
-export async function signWithApprovalSigner({
-  organizationId,
-  signWith,
-  unsignedTransaction,
-  prompt,
-}: TurnkeySignParams): Promise<string> {
+function requestBody(
+  organizationId: string,
+  signWith: string,
+  unsignedTransaction: string
+): string {
   checkedPacket(Buffer.from(unsignedTransaction, "hex"));
-  const body = JSON.stringify({
+  return JSON.stringify({
     type: "ACTIVITY_TYPE_SIGN_TRANSACTION_V2",
     timestampMs: String(Date.now()),
     organizationId,
@@ -69,16 +68,15 @@ export async function signWithApprovalSigner({
       type: "TRANSACTION_TYPE_SOLANA",
     },
   });
+}
 
-  // Stamped over the exact bytes sent. Serialising twice would risk a
-  // different key order and a stamp that does not match the body.
-  //
-  // Quiet, because the stamp is where the fingerprint is asked for, and the
-  // Keystore operation waiting on it can be evicted by the app's own polling.
-  const { stampHeaderName, stampHeaderValue } = await withKeystoreQuiet(() =>
-    stamp(body, prompt)
-  );
-
+async function submit(
+  body: string,
+  {
+    stampHeaderName,
+    stampHeaderValue,
+  }: { stampHeaderName: string; stampHeaderValue: string }
+): Promise<string> {
   const response = await fetch(ENDPOINT, {
     method: "POST",
     headers: {
@@ -87,20 +85,15 @@ export async function signWithApprovalSigner({
     },
     body,
   });
-
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApprovalSignerRefusedError(
       String(payload?.message ?? response.status)
     );
   }
-
   const signed =
     payload?.activity?.result?.signTransactionResult?.signedTransaction;
   if (typeof signed !== "string" || signed.length === 0) {
-    // A pending activity means Turnkey wants another approval, which for this
-    // sub-org shape should never happen. Failing here is better than returning
-    // the unsigned transaction and letting it be rejected on chain.
     throw new Error(
       `Approval signer returned no signature (status ${
         payload?.activity?.status ?? "unknown"
@@ -108,4 +101,50 @@ export async function signWithApprovalSigner({
     );
   }
   return signed;
+}
+
+/**
+ * The approval signer's signature on several transactions, behind one
+ * biometric. Turnkey signs one transaction per request, so every request is
+ * stamped up front under the one prompt and then sent in turn; each still goes
+ * through the Policy Engine on its own.
+ */
+export async function signManyWithApprovalSigner({
+  organizationId,
+  signWith,
+  unsignedTransactions,
+  prompt,
+}: Omit<TurnkeySignParams, "unsignedTransaction"> & {
+  unsignedTransactions: string[];
+}): Promise<string[]> {
+  const bodies = unsignedTransactions.map((tx) =>
+    requestBody(organizationId, signWith, tx)
+  );
+  const stamps = await withKeystoreQuiet(() => stampMany(bodies, prompt));
+  const signed: string[] = [];
+  for (let i = 0; i < bodies.length; i++) {
+    signed.push(await submit(bodies[i], stamps[i]));
+  }
+  return signed;
+}
+
+export async function signWithApprovalSigner({
+  organizationId,
+  signWith,
+  unsignedTransaction,
+  prompt,
+}: TurnkeySignParams): Promise<string> {
+  const body = requestBody(organizationId, signWith, unsignedTransaction);
+
+  // Stamped over the exact bytes sent. Serialising twice would risk a
+  // different key order and a stamp that does not match the body.
+  //
+  // Quiet, because the stamp is where the fingerprint is asked for, and the
+  // Keystore operation waiting on it can be evicted by the app's own polling.
+  const stamped = await withKeystoreQuiet(() => stamp(body, prompt));
+
+  // A pending activity means Turnkey wants another approval, which for this
+  // sub-org shape should never happen; `submit` fails rather than returning the
+  // unsigned transaction to be rejected on chain.
+  return submit(body, stamped);
 }

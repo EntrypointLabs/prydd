@@ -59,6 +59,17 @@ interface NativeHardwareKey {
     account: string
   ): Promise<string>;
 
+  /**
+   * Signs several digests behind one biometric. Rejects with ERR_PER_USE_KEY on
+   * an Android key that can only finish one signature per prompt.
+   */
+  signMany(
+    payloadHexes: string[],
+    title: string,
+    reason: string,
+    account: string
+  ): Promise<string[]>;
+
   /** Discards the key. Used when enrolment fails part-way. */
   reset(account: string): Promise<void>;
 }
@@ -87,6 +98,26 @@ export const hardwareKey = {
     return withSystemPrompt(() =>
       native.sign(payloadHex, title, reason, scope)
     );
+  },
+  /** One prompt where the key allows it, otherwise one per digest. */
+  signMany: async (payloadHexes: string[], title: string, reason: string) => {
+    const scope = await accountScope();
+    try {
+      return await withSystemPrompt(() =>
+        native.signMany(payloadHexes, title, reason, scope)
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code !== "ERR_PER_USE_KEY") throw error;
+      const signatures: string[] = [];
+      for (const payload of payloadHexes) {
+        signatures.push(
+          await withSystemPrompt(() =>
+            native.sign(payload, title, reason, scope)
+          )
+        );
+      }
+      return signatures;
+    }
   },
   reset: async () => native.reset(await accountScope()),
 };
@@ -133,6 +164,11 @@ export const SIGN_PROMPT = {
   // Worded as stopping rather than approving. This is the one prompt a
   // Consumer may reach while being attacked, and "approve" is the last word
   // they should read on the way to refusing something.
+  // One prompt approves every payment of a schedule, so it says so.
+  schedule: {
+    title: "Approve scheduled payments",
+    reason: "Confirm it is you before Prydd sends these on their dates",
+  },
   rejectChange: {
     title: "Stop this change",
     reason: "Confirm it is you before Prydd refuses it",
