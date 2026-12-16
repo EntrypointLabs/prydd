@@ -1,0 +1,85 @@
+import {
+  dollarsToRaw,
+  GroupDetailSchema,
+  looksLikeAddress,
+  normaliseName,
+  personLabel,
+  rawToDollars,
+} from "../groups";
+
+describe("group money", () => {
+  it("turns dollars into raw USDC to the cent, without float drift", () => {
+    expect(dollarsToRaw(200)).toBe("200000000");
+    expect(dollarsToRaw(0.1 + 0.2)).toBe("300000");
+    expect(dollarsToRaw(19.999)).toBe("20000000");
+  });
+
+  it("reads raw USDC back as dollars", () => {
+    expect(rawToDollars("1240500000")).toBe(1240.5);
+    expect(rawToDollars(null)).toBeNull();
+  });
+});
+
+describe("people in a group", () => {
+  it("labels members by name, with the reader as You", () => {
+    expect(personLabel({ name: "tolu", isMe: false })).toBe("@tolu");
+    expect(personLabel({ name: "tolu", isMe: true })).toBe("You");
+    expect(personLabel({ name: null, isMe: false })).toBe("Someone");
+  });
+
+  it("takes a typed name with or without the @", () => {
+    expect(normaliseName("  @Tolu ")).toBe("tolu");
+    expect(looksLikeAddress("tolu")).toBe(false);
+    expect(
+      looksLikeAddress("So11111111111111111111111111111111111111112")
+    ).toBe(true);
+  });
+});
+
+describe("a group from the server", () => {
+  const person = { userId: "u1", name: "tolu", isMe: false };
+  const detail = {
+    id: "00000000-0000-4000-8000-00000000b001",
+    name: "Our home",
+    kind: "joint",
+    art: "home",
+    status: "active",
+    memberCount: 2,
+    balanceRaw: "1000000",
+    waitingCount: 1,
+    settingsAddress: "S",
+    vaultAddress: "V",
+    dailyLimitRaw: "200000000",
+    myRemainingTodayRaw: "200000000",
+    members: [{ ...person, isCreator: true, position: 0, signer: "K" }],
+    waiting: [
+      {
+        id: "p1",
+        amountRaw: "450000000",
+        recipientLabel: "@ade",
+        destination: "D",
+        note: null,
+        proposedBy: person,
+        createdAt: "2026-12-16T08:40:00.000Z",
+        transactionIndex: "3",
+        myVote: "declined",
+      },
+    ],
+    activity: [],
+  };
+
+  it("keeps the reader's own vote on a waiting payment", () => {
+    expect(GroupDetailSchema.parse(detail).waiting[0].myVote).toBe("declined");
+  });
+
+  it("treats a missing vote, or an art it does not know, as harmless", () => {
+    const { myVote: _ignored, ...older } = detail.waiting[0];
+    const parsed = GroupDetailSchema.parse({
+      ...detail,
+      art: "spaceship",
+      waiting: [older],
+    });
+    expect(parsed.waiting[0].myVote).toBeNull();
+    expect(parsed.art).toBe("home");
+  });
+});

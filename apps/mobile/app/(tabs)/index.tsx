@@ -18,6 +18,7 @@ import { useModalFlow } from "@/contexts/ModalFlowContext";
 import { BalanceChart } from "@/components/ui/organisms/BalanceChart";
 import { useBalanceDelta, useBalanceHistory } from "@/hooks/useBalanceHistory";
 import { useEarnHeadlineApy, useEarnPosition } from "@/hooks/useEarn";
+import { useGroups } from "@/hooks/useGroups";
 import { useInvestments } from "@/hooks/useInvestments";
 import { useSendGate } from "@/hooks/useSendGate";
 import { formatMoney, selectPortfolioTotal } from "@/utils/balances";
@@ -150,6 +151,9 @@ function HomeScreenContent() {
     refetch: refetchEarn,
   } = useEarnPosition();
   const { holdings } = useInvestments();
+  const { data: groups } = useGroups();
+  const groupsUsd =
+    groups?.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0) ?? 0;
   const gateSend = useSendGate();
   const [hidden, setHidden] = useState(false);
   const { data: rates, isError: ratesFailed } = useDisplayRates();
@@ -164,11 +168,13 @@ function HomeScreenContent() {
     []
   );
 
-  // Everything the Consumer owns, in USD: cash, investments, Earn and Jars. The Card
-  // joins this sum when it holds a balance of its own.
+  // Everything the Consumer can spend from, in USD: cash, investments, Earn,
+  // Jars and their groups' shared money. The Card joins this sum when it holds
+  // a balance of its own.
   const total = selectPortfolioTotal(
     isBalanceLoading || isBalanceError ? null : portfolio,
-    earnDisplayBalance
+    earnDisplayBalance,
+    groupsUsd
   );
   const totalDisplay =
     total?.toLocaleString("en-US", {
