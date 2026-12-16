@@ -19,6 +19,7 @@ import {
   NONCE_ACCOUNT_SPACE,
   readNonce,
   readTransaction,
+  serializePacket,
   wrapWithNonce,
 } from '@prydd/smart-account';
 
@@ -223,10 +224,9 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
           : 'refused',
       };
     }
-    const signature = await this.rpc.sendRawTransaction(
-      Buffer.from(complete, 'base64'),
-      { skipPreflight: true },
-    );
+    const signature = await this.rpc.sendRawTransaction(serializePacket(tx), {
+      skipPreflight: true,
+    });
     return { kind: 'sent', signature };
   }
 
@@ -277,7 +277,7 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
     );
     if (extraSigners.length) tx.sign(extraSigners);
     const signature = await this.authority.signAndSend(
-      Buffer.from(tx.serialize()).toString('base64'),
+      Buffer.from(serializePacket(tx)).toString('base64'),
     );
     const confirmed = await this.rpc.confirmTransaction(
       { signature, blockhash, lastValidBlockHeight },
