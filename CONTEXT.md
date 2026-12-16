@@ -74,6 +74,10 @@ The state of a single **Spend** as an **Activity**. Three values, no commitment-
 **Balance** only updates when the change actually occurs on-chain — never optimistically. While **Pending**, the **Activity** appears but the **Balance** has not yet moved.
 _Avoid_: transaction state, tx status
 
+**Scheduled transfer**:
+A **Send** set up now to go out on a later date, once or on repeat (daily, weekly, monthly). Each payment is a **Spend** the **Consumer** approved in advance, and each appears in **Activity** when it goes out. To a bank, it is a reminder on the day instead, approved then at that day's rate. The Do more name; "scheduled payment" is fine in a sentence.
+_Avoid_: recurring payment, standing order, direct debit, autopay
+
 **Receive**:
 The umbrella concept for any inflow to a **Consumer**'s **Account** — from another **Consumer**, an on-ramp (card → USDC), a bank deposit, or an external crypto wallet. One word covers all sources; the **Consumer** does not distinguish "top up" from "deposit" from "incoming P2P".
 _Avoid_: top up, deposit, fund, add cash, incoming
