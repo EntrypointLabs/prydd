@@ -145,7 +145,7 @@ function HomeScreenContent() {
   } = useBalances();
   const {
     balance: earnBalance,
-    displayBalance: earnDisplayBalance,
+    displayHeld: earnDisplayBalance,
     isError: isEarnError,
     refetch: refetchEarn,
   } = useEarnPosition();
@@ -164,7 +164,7 @@ function HomeScreenContent() {
     []
   );
 
-  // Everything the Consumer owns, in USD: cash, investments and Earn. The Card
+  // Everything the Consumer owns, in USD: cash, investments, Earn and Jars. The Card
   // joins this sum when it holds a balance of its own.
   const total = selectPortfolioTotal(
     isBalanceLoading || isBalanceError ? null : portfolio,

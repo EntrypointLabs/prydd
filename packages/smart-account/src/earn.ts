@@ -5,7 +5,7 @@ import {
   SYSVAR_INSTRUCTIONS_PUBKEY,
   TransactionInstruction,
 } from "@solana/web3.js";
-import { associatedTokenAddress } from "./spend.js";
+import { associatedTokenAddress, transferChecked } from "./spend.js";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -163,6 +163,12 @@ export interface BuildEarnParams
    * chain by whoever builds the message, phone and backend alike.
    */
   wrappedSolAccountExists?: boolean;
+  /**
+   * A redemption only: part of the redeemed asset paid to the fee payer in the
+   * same policy call, the charge for taking money out of a Jar before its date.
+   * Riding inside the redemption is what makes it impossible to skip.
+   */
+  penaltyRaw?: bigint;
 }
 export function earnAuthority(vault: PublicKey, program: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
@@ -351,6 +357,23 @@ export function buildEarnInstructions(
             ]),
       ]
     : [];
+  const penalty = params.penaltyRaw ?? 0n;
+  if (penalty < 0n || (penalty > 0n && (action !== "redeem" || sol)))
+    throw new Error("Invalid Earn penalty");
+  const charge =
+    penalty > 0n
+      ? [
+          transferChecked({
+            source: associatedTokenAddress(addresses.vault, mint, tokenProgram),
+            mint,
+            destination: associatedTokenAddress(feePayer, mint, tokenProgram),
+            authority: addresses.vault,
+            amount: penalty,
+            decimals: earnAsset(provider, asset).decimals,
+            tokenProgram,
+          }),
+        ]
+      : [];
   const allowance = buildTokenAllowance({
     ...params,
     delegate: authority,
@@ -371,7 +394,7 @@ export function buildEarnInstructions(
             }),
           ]
         : [],
-    afterRevoke: unwrap,
+    afterRevoke: [...unwrap, ...charge],
   });
   const data = Buffer.alloc(19);
   data[0] = 1;

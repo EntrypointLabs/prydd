@@ -21,7 +21,7 @@ export interface DoMoreItem {
   tile: string;
   glyph: string;
   /** A built screen to open, or the intro page for one that is not built. */
-  route?: "/earn" | "/swap" | "/scheduled";
+  route?: "/earn" | "/swap" | "/scheduled" | "/jars";
   intro?: Omit<FeatureIntroProps, "cta">;
   /** Hidden unless this feature flag is on. */
   flag?: "swap";
@@ -36,14 +36,15 @@ export const DO_MORE_ITEMS: DoMoreItem[] = [
     icon: "jar",
     tile: "#163300",
     glyph: "#9FE870",
+    route: "/jars",
     intro: {
       illustration: "jar",
       headline: "Set money aside in a jar",
       benefits: [
         {
-          icon: "pie-chart-outline",
-          title: "Keep it apart from spending",
-          body: "Money in a jar stays out of your everyday balance.",
+          icon: "trending-up-outline",
+          title: "Earn while it waits",
+          body: "Jar money earns interest the same way Earn does.",
         },
         {
           icon: "flag-outline",
@@ -51,9 +52,9 @@ export const DO_MORE_ITEMS: DoMoreItem[] = [
           body: "Rent, a trip, or just a rainy day. Give each jar a target.",
         },
         {
-          icon: "swap-horizontal",
-          title: "Move it when you are ready",
-          body: "Send it back to your account whenever you want to use it.",
+          icon: "lock-closed-outline",
+          title: "Keep it until a date",
+          body: "Pick a date and the jar holds on to it. Or take it out any time.",
         },
       ],
     },

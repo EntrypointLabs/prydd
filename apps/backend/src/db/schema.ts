@@ -2119,8 +2119,43 @@ export const earnOperations = pgTable(
     usdValue: text('usd_value'),
     confirmedAt: timestamp('confirmed_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
+    /** Set when the move put money into, or took it out of, a Jar. */
+    jarId: uuid('jar_id').references((): AnyPgColumn => jars.id),
   },
-  (table) => ({ userIdx: index('earn_operations_user_idx').on(table.userId) }),
+  (table) => ({
+    userIdx: index('earn_operations_user_idx').on(table.userId),
+    jarIdx: index('earn_operations_jar_idx').on(table.jarId),
+  }),
+);
+
+/**
+ * A Jar: money set aside inside the Consumer's Earn position. It owns the
+ * receipt shares its own deposits bought, read off `earn_operations`, so its
+ * interest is exact and nothing is apportioned. The Account holds one Earn
+ * position; the split between Jars and plain Earn exists only here.
+ */
+export const jars = pgTable(
+  'jars',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** One of the app's illustrated jar pictures, by key. */
+    art: text('art').notNull(),
+    /** In the lent asset's base units. */
+    targetMinor: text('target_minor'),
+    /** Nothing comes out before this day unless the early-break charge is paid. */
+    keepUntil: date('keep_until', { mode: 'string' }),
+    provider: text('provider').$type<'kamino' | 'jupiter'>().notNull(),
+    mint: text('mint').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+  },
+  (table) => [index('jars_user_idx').on(table.userId)],
 );
 
 /** One Earn position's closing value per UTC day, for the earnings chart. */

@@ -49,3 +49,21 @@ corner badge.
 | `recovery-key-added`   | Added Recovery Key      | Three chunky keys of slightly different shapes on one thick ring, with a round charm on the ring carrying an embossed plus. Rendered violet, then turned glossy graphite so it pairs with the grey removed mark: dark means the key is there, light grey means it is gone. Graphite rather than near-black so the plus on the charm survives at 40pt. |
 | `recovery-key-removed` | Removed Recovery Key    | The same render with the plus swapped for an embossed cross, then desaturated to neutral grey so a removed key reads as gone.                                                                                                                                                                                                                         |
 | `account-renamed`      | Renamed / Named Account | A chunky blank name tag with a pencil resting on it mid-stroke and a short written squiggle, so it reads as "gave it a new name". Rendered in soft blue, then turned glossy graphite to sit with the key marks; lighter than charcoal so the pencil and its squiggle stay distinct at 40pt.                                                           |
+
+## Jar marks
+
+The ten pictures a Consumer picks from when making a Jar, in `jars/`. Same
+style as the feature set above, each matched to `jar.webp`, at 720px WebP.
+
+| File        | Subject                                                                     |
+| ----------- | --------------------------------------------------------------------------- |
+| `rent`      | A chunky house key on a thick round key ring, one gold coin on the ring.    |
+| `travel`    | A chunky rounded suitcase standing upright, a gold coin resting against it. |
+| `rainy-day` | A chunky open umbrella tilted slightly, two fat raindrops beside it.        |
+| `home`      | A chunky rounded little house with a pitched roof and a round window.       |
+| `car`       | A chunky toy-like small car seen three-quarter from the front.              |
+| `education` | A chunky graduation cap resting on a short stack of two thick books.        |
+| `wedding`   | Two chunky interlocked rings standing on their edges, one with a gem.       |
+| `gift`      | A chunky gift box with a thick ribbon and a big rounded bow.                |
+| `health`    | A chunky rounded heart with a thick raised plus on its front.               |
+| `business`  | A chunky rounded briefcase with a short handle, a gold coin leaning on it.  |

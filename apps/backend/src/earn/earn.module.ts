@@ -12,6 +12,9 @@ import { Web3SwapChain } from '../swap/swap-chain.web3';
 import { EarnController } from './earn.controller';
 import { EarnService } from './earn.service';
 import { EarnSnapshotJob } from './earn-snapshot.job';
+import { DrizzleJarRecords, JAR_RECORDS } from './jar-records';
+import { JarsController } from './jars.controller';
+import { JarsService } from './jars.service';
 @Module({
   imports: [
     SendLimitsModule,
@@ -23,12 +26,14 @@ import { EarnSnapshotJob } from './earn-snapshot.job';
     PricesModule,
     TokensModule,
   ],
-  controllers: [EarnController],
+  controllers: [EarnController, JarsController],
   providers: [
     EarnService,
     EarnSnapshotJob,
     Web3SwapChain,
+    JarsService,
     { provide: EARN_RECORDS, useClass: DrizzleEarnRecords },
+    { provide: JAR_RECORDS, useClass: DrizzleJarRecords },
   ],
 })
 export class EarnModule {}
