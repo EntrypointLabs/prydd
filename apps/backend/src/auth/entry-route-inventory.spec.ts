@@ -36,6 +36,8 @@ const ENTRY_ALLOWED: readonly string[] = [
   'GET /wallet/me/balances',
   'GET /earn',
   'GET /earn/history',
+  'GET /jars',
+  'GET /jars/:id',
   'GET /tokens/:mint/overview',
   'GET /transfers',
   'GET /account/me',
@@ -150,6 +152,11 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'POST /scheduled-transfers/:id/cancel',
   'POST /scheduled-transfers/:id/cancel/confirm',
   'POST /scheduled-transfers/runs/:runId/retry',
+  // A jar's goal and lock decide when its money can come back out early, so
+  // opening, changing or closing one waits for the passkey like Earn moves.
+  'POST /jars',
+  'PATCH /jars/:id',
+  'DELETE /jars/:id',
   'POST /scheduled-transfers/runs/:runId/bank-sent',
   // A public name points at the Account, so choosing or dropping one waits
   // for the passkey; so do the reads, which only serve that screen.
