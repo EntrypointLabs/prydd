@@ -25,6 +25,8 @@ export const EarnAssetSchema = z.object({
 });
 export const EarnCatalogSchema = z.object({
   depositableMinor: integer,
+  /** What the Jars hold, which the products leave out. Absent from older servers. */
+  jarsMinor: integer.optional(),
   lifetimeMinor: z
     .string()
     .regex(/^-?\d+$/)
@@ -71,6 +73,12 @@ export const EarnQuoteSchema = z.object({
   expectedOutRaw: integer,
   minimumOutRaw: integer,
   expiresAt: z.number().int(),
+  /** Set when the move is into or out of this Jar. */
+  jarId: z.string().uuid().optional(),
+  /** The early-break charge paid out of this redemption, in USDC base units. */
+  penaltyRaw: integer.optional(),
+  /** Receipt shares this redemption leaves where they are. */
+  reservedSharesRaw: integer.optional(),
 });
 export type EarnQuote = z.infer<typeof EarnQuoteSchema>;
 export const EarnPreparedSchema = z.object({

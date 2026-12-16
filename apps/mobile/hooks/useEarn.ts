@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserId } from "@/hooks/useUserId";
 import { apiClient } from "@/utils/apiClient";
-import { SEED_DEMO } from "@/utils/devSeed";
+import { SEED_DEMO, seedJars } from "@/utils/devSeed";
 import {
   formatEarnedMinor,
   productEarnings,
@@ -105,13 +105,16 @@ export const EARN_PRODUCTS: EarnProduct[] = [
 const savedEarnBalanceKey = (userId: string) => `earn.balance.${userId}`;
 async function saveEarnBalance(
   userId: string | null | undefined,
-  data: { products: Parameters<typeof selectEarnBalance>[0] }
+  data: {
+    products: Parameters<typeof selectEarnBalance>[0];
+    jarsMinor?: string;
+  }
 ) {
   const balance = selectEarnBalance(data.products);
   if (!userId || balance === null) return;
   await AsyncStorage.setItem(
     savedEarnBalanceKey(userId),
-    String(balance)
+    JSON.stringify({ balance, jars: Number(data.jarsMinor ?? "0") / 1e6 })
   ).catch(() => undefined);
 }
 /** The last Earn balance this phone read for the user, kept across launches. */
@@ -121,8 +124,14 @@ function useSavedEarnBalance() {
     queryKey: ["earn", userId, "saved"],
     queryFn: async () => {
       const raw = await AsyncStorage.getItem(savedEarnBalanceKey(userId!));
-      const balance = raw === null ? NaN : Number(raw);
-      return Number.isFinite(balance) ? balance : null;
+      if (raw === null) return null;
+      // Phones from before Jars saved the bare number.
+      const saved = raw.startsWith("{")
+        ? (JSON.parse(raw) as { balance: number; jars: number })
+        : { balance: Number(raw), jars: 0 };
+      return Number.isFinite(saved.balance) && Number.isFinite(saved.jars)
+        ? saved
+        : null;
     },
     enabled: !!userId && !SEED_DEMO,
     staleTime: Infinity,
@@ -248,6 +257,10 @@ export interface EarnPosition {
    * read. For headline figures only, never for limits or account deletion.
    */
   displayBalance: number | null;
+  /** What the Jars hold, which `balance` leaves out. */
+  jarsBalance: number | null;
+  /** Earn and the Jars together, for totals of everything held. */
+  displayHeld: number | null;
   depositableMinor: string | null;
   hasExternalReceipts: boolean;
   isLoading: boolean;
@@ -266,6 +279,17 @@ export function useEarnPosition(): EarnPosition {
     products?.map((p) => [p.id, Number(p.withdrawableMinor) / 1e6]) ?? []
   );
   const balance = SEED_DEMO ? 0 : selectEarnBalance(products, query.isError);
+  const jarsBalance = SEED_DEMO
+    ? Number(seedJars().totalMinor) / 1e6
+    : query.data && !query.isError
+      ? Number(query.data.jarsMinor ?? "0") / 1e6
+      : null;
+  const displayBalance =
+    balance ??
+    (!SEED_DEMO && query.isPending ? (saved.data?.balance ?? null) : null);
+  const displayJars =
+    jarsBalance ??
+    (!SEED_DEMO && query.isPending ? (saved.data?.jars ?? null) : null);
   // Each held token at its own rate, weighted by what it is worth.
   const held = (products ?? []).flatMap((p) =>
     p.assets?.length
@@ -293,8 +317,12 @@ export function useEarnPosition(): EarnPosition {
     ),
     hasExternalReceipts: !!products?.some(productHasExternalReceipts),
     balance,
-    displayBalance:
-      balance ?? (!SEED_DEMO && query.isPending ? (saved.data ?? null) : null),
+    displayBalance,
+    jarsBalance,
+    displayHeld:
+      displayBalance === null || displayJars === null
+        ? null
+        : displayBalance + displayJars,
     depositableMinor: query.isError
       ? null
       : (query.data?.depositableMinor ?? null),
