@@ -28,6 +28,8 @@ function setUp({
   account = {},
   recovery = [] as { settingsAddress: string; changeIndex: string }[],
   transactionMissing = false,
+  provisioned = true,
+  readSettings = () => Promise.resolve({ timeLockSeconds: 60 }),
   submit = jest.fn().mockResolvedValue('signature'),
 } = {}) {
   const compile = jest.fn(({ instructions }: { instructions: unknown[] }) =>
@@ -37,6 +39,8 @@ function setUp({
     rentPayer: collector.toBase58(),
     compile,
     submit,
+    readSettings,
+    policyExists: () => Promise.resolve(provisioned),
   } as unknown as ProvisioningChain;
   const store = {
     listAll: () =>
@@ -110,6 +114,21 @@ describe('RentReclaimService', () => {
 
   it('skips a proposal with no settings transaction to close', async () => {
     const { service } = setUp({ transactionMissing: true });
+
+    await expect(service.reclaim(NOW)).resolves.toBe(0);
+  });
+
+  it('leaves the records of an Account still setting up', async () => {
+    const { service, submit } = setUp({ provisioned: false });
+
+    await expect(service.reclaim(NOW)).resolves.toBe(0);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('leaves the records of an Account it cannot read', async () => {
+    const { service } = setUp({
+      readSettings: () => Promise.reject(new Error('rpc down')),
+    });
 
     await expect(service.reclaim(NOW)).resolves.toBe(0);
   });

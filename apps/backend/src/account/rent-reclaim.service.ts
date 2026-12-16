@@ -15,6 +15,7 @@ import type {
   SquadsAccountRow,
   SquadsAccountStore,
 } from './account.interface';
+import { isProvisioned } from './provisioned';
 import { RENT_RECLAIM_CHAIN } from './rent-reclaim.chain';
 import type { RentReclaimChain } from './rent-reclaim.chain';
 
@@ -33,7 +34,9 @@ interface Close {
  * Takes back the rent the fee wallet paid for settings changes that are over.
  *
  * A change the database still names is left alone: the flows read a missing
- * proposal as one that was never sent, and would send it again.
+ * proposal as one that was never sent, and would send it again. So is every
+ * change of an Account that has not finished setting up, where provisioning
+ * reads a missing proposal as one written and not yet proposed.
  */
 @Injectable()
 export class RentReclaimService {
@@ -88,8 +91,13 @@ export class RentReclaimService {
     if (finished.length === 0) return [];
 
     // Read after the chain: a change named since then has a higher index.
-    const named = await this.namedByTheDatabase();
-    const free = finished.filter((proposal) => !named.has(idOf(proposal)));
+    const accounts = await this.store.listAll();
+    const named = await this.namedByTheDatabase(accounts);
+    const unnamed = finished.filter((proposal) => !named.has(idOf(proposal)));
+    const unfinished = await this.stillSettingUp(accounts, unnamed);
+    const free = unnamed.filter(
+      (proposal) => !unfinished.has(proposal.settings.toBase58()),
+    );
     const collectors = await this.transactionCollectors(free);
 
     return free.flatMap((proposal, i) => {
@@ -124,9 +132,38 @@ export class RentReclaimService {
     return collectors;
   }
 
-  private async namedByTheDatabase(): Promise<Set<string>> {
+  /**
+   * The settings addresses among these whose Account is not set up yet. One
+   * that cannot be read counts as not set up.
+   */
+  private async stillSettingUp(
+    accounts: SquadsAccountRow[],
+    proposals: FinishedProposal[],
+  ): Promise<Set<string>> {
+    const candidates = new Set(proposals.map((p) => p.settings.toBase58()));
+    const unfinished = new Set<string>();
+    for (const account of accounts) {
+      if (!candidates.has(account.settingsAddress)) continue;
+      try {
+        const { timeLockSeconds } = await this.chain.readSettings(
+          account.settingsAddress,
+        );
+        if (await isProvisioned(this.chain, account, timeLockSeconds)) continue;
+      } catch (err) {
+        this.logger.warn(
+          `rent_reclaim.account_unreadable settings=${account.settingsAddress} ${describe(err)}`,
+        );
+      }
+      unfinished.add(account.settingsAddress);
+    }
+    return unfinished;
+  }
+
+  private async namedByTheDatabase(
+    accounts: SquadsAccountRow[],
+  ): Promise<Set<string>> {
     const named = new Set<string>();
-    for (const account of await this.store.listAll()) {
+    for (const account of accounts) {
       for (const index of pendingIndexes(account)) {
         named.add(`${account.settingsAddress}:${index}`);
       }
