@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: "Montserrat";
+    font-weight: 500;
+    src: url("fonts/Montserrat-Medium.ttf") format("truetype");
+  }
+  @font-face {
+    font-family: "Montserrat";
+    font-weight: 700;
+    src: url("fonts/Montserrat-Bold.ttf") format("truetype");
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1100px;
+    height: 615px;
+    font-family: "Montserrat", sans-serif;
+    font-weight: 500;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .board {
+    width: 1100px;
+    height: 615px;
+    padding: 22px;
+    display: grid;
+    gap: 14px;
+    grid-template-columns: 1fr 1.04fr 1fr;
+    grid-template-rows: repeat(20, 1fr);
+  }
+  .slot-a    { grid-column: 1; grid-row: 1 / 12; }
+  .slot-b    { grid-column: 1; grid-row: 12 / 21; }
+  .slot-hero { grid-column: 2; grid-row: 1 / 21; }
+  .slot-c    { grid-column: 3; grid-row: 1 / 9; }
+  .slot-d    { grid-column: 3; grid-row: 9 / 21; }
+  .n-4 .slot-d { grid-row: 1 / 21; }
+
+  .card {
+    position: relative;
+    overflow: hidden;
+    border-radius: 20px;
+    padding: 26px 24px;
+    display: flex;
+    flex-direction: column;
+    color: var(--fg);
+    isolation: isolate;
+  }
+  .text { position: relative; z-index: 2; }
+  .title {
+    font-weight: 500;
+    font-size: 36px;
+    line-height: 0.98;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+  }
+  .body {
+    margin-top: 12px;
+    font-size: 16px;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    color: var(--muted);
+    text-wrap: pretty;
+    max-width: 260px;
+  }
+  .art {
+    position: absolute;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .pill {
+    position: absolute;
+    z-index: 2;
+    background: #fff;
+    color: #0c0c0d;
+    border-radius: 12px;
+    padding: 14px 20px;
+    font-size: 20px;
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 8px 8px rgba(0,0,0,0.08);
+  }
+  .pill .arrow { opacity: 0.45; font-size: 18px; }
+
+  .chips { position: absolute; z-index: 1; display: flex; flex-direction: column; gap: 10px; }
+  .chip {
+    border-radius: 12px;
+    padding: 12px 16px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+  }
+  .chip .addr { font-size: 13px; letter-spacing: 0.04em; opacity: 0.5; }
+
+  /* ---------- Bright: coral, mint, sky, light grey, black ---------- */
+  .v-bright { background: #ececed; }
+  .v-bright .title { font-weight: 700; }
+  .v-bright .body { display: none; }
+
+  .v-bright .slot-a {
+    --fg: #fff;
+    background: linear-gradient(170deg, #ffa29c 0%, #f8736b 100%);
+    align-items: center;
+    text-align: center;
+  }
+  .v-bright .slot-a .title { font-size: 40px; text-shadow: 0 2px 12px rgba(190,40,30,0.18); }
+  .v-bright .slot-a .art { width: 190px; left: 50%; bottom: -18px; transform: translateX(-50%); filter: drop-shadow(0 14px 18px rgba(150,30,20,0.3)); }
+
+  .v-bright .slot-b {
+    --fg: #22b45a;
+    background: linear-gradient(180deg, #f4fbf6 0%, #dcf3e3 100%);
+    align-items: center;
+    justify-content: flex-end;
+    text-align: center;
+  }
+  .v-bright .slot-b .title { font-size: 38px; }
+  .v-bright .slot-b .pill { top: 26px; left: 50%; transform: translateX(-50%); color: #22b45a; box-shadow: 0 8px 8px rgba(30,120,60,0.1); }
+
+  .v-bright .slot-hero {
+    --fg: #8ea8c8;
+    background: linear-gradient(180deg, #c7d5e6 0%, #e4ebf3 55%, #f3f6f9 100%);
+    align-items: center;
+    text-align: center;
+  }
+  .v-bright .slot-hero .title { font-size: 54px; color: #fff; text-shadow: 0 1px 0 rgba(120,150,190,0.35), 0 6px 22px rgba(110,140,180,0.35); }
+  .v-bright .slot-hero .art { width: 330px; left: 50%; bottom: 24px; transform: translateX(-50%); filter: drop-shadow(0 24px 26px rgba(70,100,140,0.28)); }
+
+  .v-bright .slot-c {
+    --fg: #0c0c0d;
+    background: linear-gradient(180deg, #ffffff 0%, #e9e9eb 100%);
+    justify-content: flex-end;
+  }
+  .v-bright .slot-c .title { font-size: 34px; }
+  .v-bright .slot-c .art { width: 170px; right: -26px; top: -6px; transform: rotate(-12deg); filter: drop-shadow(0 12px 14px rgba(0,0,0,0.18)); }
+
+  .v-bright .slot-d {
+    --fg: #fff;
+    background: radial-gradient(90% 70% at 50% 30%, #3a3a3d 0%, #0c0c0d 70%);
+    justify-content: flex-end;
+  }
+  .v-bright .slot-d .title { font-size: 40px; }
+  .v-bright .slot-d .chips { display: none; }
+  .v-bright .slot-d .ghost {
+    position: absolute;
+    z-index: 1;
+    top: 30%;
+    left: 18px;
+    font-size: 76px;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    white-space: nowrap;
+    color: transparent;
+    background: linear-gradient(90deg, #8b8b90 0%, #f2f2f4 45%, #ffffff 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+
+  /* ---------- Dark: black, charcoal, one pale yellow, one white ---------- */
+  .v-dark { background: #e9e9ea; }
+  .v-dark .title { letter-spacing: -0.04em; }
+  .v-dark .ghost { display: none; }
+
+  .v-dark .slot-a {
+    --fg: #fff; --muted: rgba(255,255,255,0.6);
+    background: radial-gradient(70% 60% at 50% 35%, #2c2c30 0%, #0c0c0d 75%);
+    justify-content: flex-end;
+  }
+  .v-dark .slot-a .art { width: 150px; left: 50%; top: 14px; transform: translateX(-50%); filter: drop-shadow(0 16px 24px rgba(0,0,0,0.6)); }
+
+  .v-dark .slot-b {
+    --fg: #1a1a1a; --muted: rgba(26,26,26,0.6);
+    background: #fdf9ea;
+  }
+  .v-dark .slot-b .pill { right: 22px; bottom: 26px; box-shadow: 0 8px 8px rgba(160,130,30,0.12); border: 1px solid #f1e6bd; color: #6b5a12; }
+
+  .v-dark .slot-hero {
+    --fg: #fff; --muted: rgba(255,255,255,0.6);
+    background: linear-gradient(180deg, #2a2a2d 0%, #1b1b1d 45%, #4a4a4e 100%);
+    justify-content: flex-end;
+  }
+  .v-dark .slot-hero .title { font-size: 48px; }
+  .v-dark .slot-hero .art { width: 300px; left: 50%; top: 40px; transform: translateX(-50%); filter: drop-shadow(0 24px 30px rgba(0,0,0,0.55)); }
+
+  .v-dark .slot-c {
+    --fg: #1a1a1a; --muted: rgba(26,26,26,0.6);
+    background: linear-gradient(180deg, #ffffff 0%, #ececee 100%);
+  }
+  .v-dark .slot-c .title { font-size: 32px; }
+  .v-dark .slot-c .body { max-width: 230px; }
+  .v-dark .slot-c .art { width: 150px; right: 14px; bottom: -40px; filter: drop-shadow(0 10px 14px rgba(0,0,0,0.15)); }
+
+  .v-dark .slot-d {
+    --fg: #fff; --muted: rgba(255,255,255,0.6);
+    background: radial-gradient(80% 60% at 80% 100%, #2e2e32 0%, #0c0c0d 70%);
+  }
+  .v-dark .slot-d .chips { left: 24px; right: 24px; bottom: 24px; }
+  .v-dark .slot-d .chip { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #fff; }
+
+  .v-dark.n-4 .slot-d {
+    --fg: #1a1a1a; --muted: rgba(26,26,26,0.6);
+    background: linear-gradient(180deg, #ffffff 0%, #ececee 100%);
+  }
+  .v-dark.n-4 .slot-d .chip { background: #fff; border: 1px solid #e2e2e5; color: #1a1a1a; box-shadow: 0 6px 8px rgba(0,0,0,0.05); }
+</style>
+</head>
+<body>
+<main class="board" id="board"></main>
+<script>
+  const data = window.__BENTO__;
+  document.body.className = `v-${data.variant} n-${data.cards.length}`;
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function extras(card) {
+    let html = "";
+    if (card.art) html += `<img class="art" src="${esc(card.art)}">`;
+    if (card.pill) html += `<div class="pill">${esc(card.pill)}<span class="arrow">↗</span></div>`;
+    if (card.chips) {
+      html += `<div class="chips">${card.chips
+        .map((c) => `<div class="chip"><span>${esc(c.label)}</span><span class="addr">${esc(c.addr)}</span></div>`)
+        .join("")}</div>`;
+    }
+    if (card.ghost) html += `<div class="ghost">${esc(card.ghost)}</div>`;
+    return html;
+  }
+
+  document.getElementById("board").innerHTML = data.cards
+    .map((card) => `<section class="card slot-${card.slot}">
+        ${extras(card)}
+        <div class="text">
+          <h2 class="title">${card.title.map(esc).join("<br>")}</h2>
+          <p class="body">${esc(card.body)}</p>
+        </div>
+      </section>`)
+    .join("");
+</script>
+</body>
+</html>
