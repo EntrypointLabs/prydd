@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, eq, asc, desc, gt, gte, lte, sql } from 'drizzle-orm';
+import { and, eq, asc, desc, gt, gte, isNull, lte, sql } from 'drizzle-orm';
 import {
   Connection,
   PublicKey,
@@ -42,6 +42,8 @@ export interface EarnPending {
   messageHash: string;
   quote: Record<string, string | number>;
   blockHeight: number;
+  /** The Jar this move put money into or took it out of. */
+  jarId?: string | null;
 }
 export interface EarnRecords {
   recover(
@@ -284,7 +286,11 @@ export class DrizzleEarnRecords implements EarnRecords {
       this.db.client
         .select()
         .from(earnOperations)
-        .where(eq(earnOperations.userId, userId)),
+        // A Jar's moves are the Jar's, and its shares are left out of the
+        // position this is measured against.
+        .where(
+          and(eq(earnOperations.userId, userId), isNull(earnOperations.jarId)),
+        ),
       this.baselines(userId, weekAgoDay(now)),
     ]);
     return positions.map((p) => ({
