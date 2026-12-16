@@ -1,5 +1,11 @@
 import type { AccountInfo, Connection, PublicKey } from "@solana/web3.js";
-import { accounts, getProposalPda } from "@sqds/smart-account";
+import {
+  accounts,
+  generated,
+  getProposalPda,
+  getTransactionPda,
+  PROGRAM_ID,
+} from "@sqds/smart-account";
 
 import type { SpendingLimit } from "./spend.js";
 
@@ -84,6 +90,65 @@ export type ProposalStatusName =
  * visible; the loop looked like slowness.
  */
 const UNFINISHED = ["Draft", "Active", "Approved", "Executing"];
+
+/** Where a proposal account records who its rent goes back to. */
+export const PROPOSAL_RENT_COLLECTOR_OFFSET = 8 + 32 + 8;
+
+export interface FinishedProposal {
+  settings: PublicKey;
+  transactionIndex: bigint;
+  transaction: PublicKey;
+  rentCollector: PublicKey;
+  finishedAt: bigint;
+}
+
+const hasDiscriminator = (data: Buffer, discriminator: number[]) =>
+  data.subarray(0, 8).equals(Buffer.from(discriminator));
+
+/** The proposal behind a change that can no longer move, or null. */
+export function decodeFinishedProposal(
+  info: AccountInfo<Buffer>,
+): FinishedProposal | null {
+  if (
+    !info.owner.equals(PROGRAM_ID) ||
+    !hasDiscriminator(info.data, generated.proposalDiscriminator)
+  ) {
+    return null;
+  }
+  const [proposal] = accounts.Proposal.fromAccountInfo(info);
+  const status = proposal.status as { __kind: string; timestamp?: unknown };
+  if (UNFINISHED.includes(status.__kind) || status.timestamp === undefined) {
+    return null;
+  }
+  const transactionIndex = toBigInt(proposal.transactionIndex);
+  return {
+    settings: proposal.settings,
+    transactionIndex,
+    transaction: getTransactionPda({
+      settingsPda: proposal.settings,
+      transactionIndex,
+    })[0],
+    rentCollector: proposal.rentCollector,
+    finishedAt: toBigInt(status.timestamp),
+  };
+}
+
+/**
+ * Who gets the rent of a settings transaction, or null when the account is gone
+ * or holds some other kind of transaction, which this cannot close.
+ */
+export function settingsTransactionRentCollector(
+  info: AccountInfo<Buffer> | null,
+): PublicKey | null {
+  if (
+    !info ||
+    !info.owner.equals(PROGRAM_ID) ||
+    !hasDiscriminator(info.data, generated.settingsTransactionDiscriminator)
+  ) {
+    return null;
+  }
+  return accounts.SettingsTransaction.fromAccountInfo(info)[0].rentCollector;
+}
 
 export async function fetchSettings(
   connection: Connection,

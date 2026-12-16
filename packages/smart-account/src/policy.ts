@@ -1,6 +1,12 @@
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { instructions, types } from "@sqds/smart-account";
-import type { generated } from "@sqds/smart-account";
+import {
+  generated,
+  getProposalPda,
+  getTransactionPda,
+  instructions,
+  PROGRAM_ID,
+  types,
+} from "@sqds/smart-account";
 
 import { ROLE_PERMISSIONS } from "./account.js";
 import {
@@ -165,6 +171,37 @@ export function buildExecuteSettingsChange({
     rentPayer: rentPayer ?? signer,
     policies,
   });
+}
+
+/**
+ * Closes a finished settings change and returns the rent of its two accounts.
+ * The program needs no signer for this and pays only the recorded collectors.
+ */
+export function buildCloseSettingsChange({
+  settings,
+  transactionIndex,
+  proposalRentCollector,
+  transactionRentCollector,
+}: {
+  settings: PublicKey;
+  transactionIndex: bigint;
+  proposalRentCollector: PublicKey;
+  transactionRentCollector: PublicKey;
+}): TransactionInstruction {
+  return generated.createCloseSettingsTransactionInstruction(
+    {
+      settings,
+      proposal: getProposalPda({ settingsPda: settings, transactionIndex })[0],
+      transaction: getTransactionPda({
+        settingsPda: settings,
+        transactionIndex,
+      })[0],
+      proposalRentCollector,
+      transactionRentCollector,
+      program: PROGRAM_ID,
+    },
+    PROGRAM_ID,
+  );
 }
 
 /** Rejects a pending settings change. The defence against a stolen quorum. */

@@ -28,6 +28,9 @@ import {
   buildAddRecoverySigner,
   buildApproveSettingsChange,
   buildCancelSettingsChange,
+  buildCloseSettingsChange,
+  decodeFinishedProposal,
+  settingsTransactionRentCollector,
   buildCreateAboveLimitPolicy,
   buildCreateAccount,
   buildCreateSpendingLimitPolicy,
@@ -3649,3 +3652,126 @@ describe.skipIf(!haveEarn)("Jupiter Earn beyond USDC", () => {
   );
 });
 const LAMPORTS_PER_SOL_BIG = 1_000_000_000n;
+
+describe.skipIf(!HAVE_FIXTURES)(
+  "reclaiming the rent of a finished change",
+  () => {
+    function provision({ approveOnly = false } = {}) {
+      const h = setUp({ timeLockSeconds: 0 });
+      const payer = Keypair.generate();
+      h.svm.airdrop(payer.publicKey, BigInt(LAMPORTS_PER_SOL));
+      const transactionIndex = 1n;
+      const { propose, policies } = buildProvisionAccount({
+        addresses: h.addresses,
+        spendingLimitSeed: LIMIT_POLICY_SEED,
+        aboveLimitSeed: ABOVE_LIMIT_POLICY_SEED,
+        primary: h.primary.publicKey,
+        approval: h.approval.publicKey,
+        proposer: h.primary.publicKey,
+        rentPayer: payer.publicKey,
+        transactionIndex,
+        timeLockSeconds: SETTINGS_TIME_LOCK,
+        terms: {
+          mint: Keypair.generate().publicKey,
+          maxPerPeriod: 100_000_000n,
+          maxPerUse: 100_000_000n,
+          period: "Daily",
+          destinations: [],
+        },
+      });
+      const votes = [h.primary, h.approval].map((signer) =>
+        buildApproveSettingsChange({
+          addresses: h.addresses,
+          transactionIndex,
+          signer: signer.publicKey,
+        }),
+      );
+      const execute = buildExecuteSettingsChange({
+        addresses: h.addresses,
+        transactionIndex,
+        signer: h.primary.publicKey,
+        rentPayer: payer.publicKey,
+        policies,
+      });
+      const result = send(
+        h.svm,
+        payer,
+        [...propose, ...votes, ...(approveOnly ? [] : [execute])],
+        [payer, h.primary, h.approval],
+      );
+      expect(failed(result)).toBe(false);
+      return { h, payer, transactionIndex };
+    }
+
+    const read = (svm: LiteSVM, address: PublicKey) => {
+      const account = svm.getAccount(address);
+      return account && account.lamports > 0
+        ? { ...account, data: Buffer.from(account.data) }
+        : null;
+    };
+
+    it("pays both accounts back to the fee payer with no other signature", () => {
+      const { h, payer, transactionIndex } = provision();
+      const proposalAddress = deriveProposalAddress(
+        h.addresses.settings,
+        transactionIndex,
+      );
+      const proposal = decodeFinishedProposal(read(h.svm, proposalAddress)!)!;
+      const collector = settingsTransactionRentCollector(
+        read(h.svm, proposal.transaction),
+      )!;
+      expect(collector.equals(payer.publicKey)).toBe(true);
+      const held =
+        read(h.svm, proposalAddress)!.lamports +
+        read(h.svm, proposal.transaction)!.lamports;
+      const before = read(h.svm, payer.publicKey)!.lamports;
+
+      h.svm.expireBlockhash();
+      const result = send(
+        h.svm,
+        payer,
+        [
+          buildCloseSettingsChange({
+            settings: h.addresses.settings,
+            transactionIndex,
+            proposalRentCollector: proposal.rentCollector,
+            transactionRentCollector: collector,
+          }),
+        ],
+        [payer],
+      );
+
+      expect(failed(result)).toBe(false);
+      expect(read(h.svm, proposalAddress)).toBeNull();
+      expect(read(h.svm, proposal.transaction)).toBeNull();
+      expect(read(h.svm, payer.publicKey)!.lamports).toBe(before + held - 5000);
+    });
+
+    it("will not close a change that is still waiting", () => {
+      const { h, payer, transactionIndex } = provision({ approveOnly: true });
+      const proposalAddress = deriveProposalAddress(
+        h.addresses.settings,
+        transactionIndex,
+      );
+      expect(decodeFinishedProposal(read(h.svm, proposalAddress)!)).toBeNull();
+
+      h.svm.expireBlockhash();
+      const result = send(
+        h.svm,
+        payer,
+        [
+          buildCloseSettingsChange({
+            settings: h.addresses.settings,
+            transactionIndex,
+            proposalRentCollector: payer.publicKey,
+            transactionRentCollector: payer.publicKey,
+          }),
+        ],
+        [payer],
+      );
+
+      expect(failed(result)).toBe(true);
+      expect(read(h.svm, proposalAddress)).not.toBeNull();
+    });
+  },
+);
