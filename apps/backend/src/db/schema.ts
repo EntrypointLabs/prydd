@@ -2187,6 +2187,109 @@ export const earnPositionSnapshots = pgTable(
 );
 
 /**
+ * A shared Account that 2 to 5 Consumers spend from together. Each member's
+ * primary signer is on it; no Prydd key is.
+ */
+export const groups = pgTable(
+  'groups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    kind: text('kind').$type<'joint' | 'trip'>().notNull(),
+    art: text('art').notNull(),
+    settingsSeed: bigint('settings_seed', { mode: 'bigint' }).notNull(),
+    settingsAddress: text('settings_address').notNull().unique(),
+    vaultAddress: text('vault_address').notNull().unique(),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id),
+    memberCount: integer('member_count').notNull(),
+    /** What each member may pay alone per day, in USDC base units. */
+    dailyLimitRaw: bigint('daily_limit_raw', { mode: 'bigint' }).notNull(),
+    status: text('status').$type<'setting-up' | 'active'>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    activatedAt: timestamp('activated_at', { withTimezone: true }),
+  },
+  (table) => [
+    check('groups_kind_check', sql`${table.kind} IN ('joint', 'trip')`),
+    check(
+      'groups_status_check',
+      sql`${table.status} IN ('setting-up', 'active')`,
+    ),
+  ],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    /** The member's primary signer when they joined: the key the group holds. */
+    signer: text('signer').notNull(),
+    /** Which spending-limit policy is theirs. The creator is 0. */
+    position: integer('position').notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.groupId, table.userId] }),
+    uniqueIndex('group_members_position_key').on(table.groupId, table.position),
+    index('group_members_user_idx').on(table.userId),
+  ],
+);
+
+export const groupPayments = pgTable(
+  'group_payments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    proposedBy: text('proposed_by')
+      .notNull()
+      .references(() => users.id),
+    route: text('route').$type<'alone' | 'shared'>().notNull(),
+    /** The proposal's index under the shared policy. Shared payments only. */
+    transactionIndex: bigint('transaction_index', { mode: 'bigint' }),
+    amountRaw: bigint('amount_raw', { mode: 'bigint' }).notNull(),
+    /** The recipient's wallet. */
+    destination: text('destination').notNull(),
+    destinationTokenAccount: text('destination_token_account').notNull(),
+    recipientLabel: text('recipient_label').notNull(),
+    note: text('note'),
+    status: text('status').$type<'waiting' | 'sent' | 'declined'>().notNull(),
+    decidedBy: text('decided_by').references(() => users.id),
+    signature: text('signature').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('group_payments_group_idx').on(table.groupId, table.createdAt),
+    uniqueIndex('group_payments_proposal_key').on(
+      table.groupId,
+      table.transactionIndex,
+    ),
+    check(
+      'group_payments_route_check',
+      sql`${table.route} IN ('alone', 'shared')`,
+    ),
+    check(
+      'group_payments_status_check',
+      sql`${table.status} IN ('waiting', 'sent', 'declined')`,
+    ),
+  ],
+);
+
+/**
  * referral_codes: the one code a Consumer shares to bring someone to Prydd.
  *
  * Minted the first time they look at it rather than at sign-up, so Accounts

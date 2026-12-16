@@ -1,0 +1,298 @@
+import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  getAssociatedTokenAddressSync,
+  unpackAccount,
+} from '@solana/spl-token';
+import {
+  Connection,
+  PublicKey,
+  type AccountInfo,
+  type TransactionError,
+} from '@solana/web3.js';
+import { createHash } from 'node:crypto';
+import {
+  buildCreateGroup,
+  decodeProposal,
+  decodeSpendingLimit,
+  deriveProposalAddress,
+  fetchProgramConfig,
+  fetchSettings,
+  nextSettingsSeed,
+  PROGRAM_ID,
+  readTransaction,
+  type ProposalState,
+} from '@prydd/smart-account';
+
+import { SeedTakenError } from '../account/account.errors';
+import { isSeedTaken, isSeedTakenOnChain } from '../account/account-chain.web3';
+import {
+  SETTLEMENT_AUTHORITY_SIGNER,
+  type SettlementAuthoritySigner,
+} from '../settlement/settlement-authority.interface';
+import { withPriorityFee } from '../solana/priority-fee';
+import { compilePricedPacket } from '../solana/transaction-packet';
+import { GroupError } from './groups.errors';
+import type {
+  CreatedGroup,
+  GroupSetupState,
+  GroupsChain,
+} from './groups-chain';
+
+/** getMultipleAccounts takes at most this many addresses. */
+const MAX_ACCOUNTS_PER_READ = 100;
+
+/**
+ * Where a Policy account keeps its transaction index: after the
+ * discriminator, the settings key, the seed and the bump. Every field before
+ * it has a fixed size, so the offset holds whatever the policy contains.
+ */
+const POLICY_DISCRIMINATOR = createHash('sha256')
+  .update('account:Policy')
+  .digest()
+  .subarray(0, 8);
+const POLICY_TRANSACTION_INDEX_OFFSET = 8 + 32 + 8 + 1;
+
+@Injectable()
+export class Web3GroupsChain implements GroupsChain, OnModuleInit {
+  private readonly logger = new Logger(Web3GroupsChain.name);
+  private rpc!: Connection;
+
+  constructor(
+    private readonly config: ConfigService,
+    @Inject(SETTLEMENT_AUTHORITY_SIGNER)
+    private readonly authority: SettlementAuthoritySigner,
+  ) {}
+
+  onModuleInit(): void {
+    this.rpc = new Connection(
+      this.config.getOrThrow<string>('HELIUS_RPC_URL'),
+      'confirmed',
+    );
+  }
+
+  async createGroup(creator: string): Promise<CreatedGroup> {
+    const feePayer = new PublicKey(this.authority.address);
+    const programConfig = await fetchProgramConfig(this.rpc);
+    const settingsSeed = nextSettingsSeed(programConfig);
+    const { instruction, addresses } = buildCreateGroup({
+      creator: new PublicKey(creator),
+      feePayer,
+      treasury: programConfig.treasury,
+      settingsSeed,
+    });
+    const instructions = await withPriorityFee(
+      this.rpc,
+      this.config,
+      feePayer,
+      [instruction],
+    );
+    const { blockhash, lastValidBlockHeight } =
+      await this.rpc.getLatestBlockhash('confirmed');
+    const { unsignedTxBase64 } = compilePricedPacket(
+      'group-create',
+      feePayer,
+      blockhash,
+      instructions,
+    );
+
+    let signature: string;
+    try {
+      signature = await this.authority.signAndSend(unsignedTxBase64);
+    } catch (cause) {
+      const message = describe(cause);
+      if (isSeedTaken(message)) {
+        this.logger.warn(`group.seed_taken seed=${settingsSeed}`);
+        throw new SeedTakenError(`settings seed ${settingsSeed} was taken`);
+      }
+      throw chainFailed(`Could not create the group: ${message}`);
+    }
+
+    const landed = await this.confirm(
+      signature,
+      blockhash,
+      lastValidBlockHeight,
+    );
+    if (landed && isSeedTakenOnChain(landed)) {
+      this.logger.warn(`group.seed_taken seed=${settingsSeed} landed`);
+      throw new SeedTakenError(`settings seed ${settingsSeed} was taken`);
+    }
+    if (landed) {
+      throw chainFailed(
+        `Group creation ${signature} failed on chain: ${JSON.stringify(landed)}`,
+      );
+    }
+    return {
+      settingsSeed,
+      settingsAddress: addresses.settings.toBase58(),
+      vaultAddress: addresses.vault.toBase58(),
+      signature,
+    };
+  }
+
+  async readSetup(
+    settingsAddress: string,
+    policies: string[],
+    memberCount: number,
+  ): Promise<GroupSetupState> {
+    const [infos, settings] = await Promise.all([
+      this.readMany(policies.map((p) => new PublicKey(p))),
+      fetchSettings(this.rpc, new PublicKey(settingsAddress)).catch(
+        (cause: unknown) => {
+          throw chainFailed(
+            `Could not read the group settings: ${describe(cause)}`,
+          );
+        },
+      ),
+    ]);
+    return {
+      policies: new Set(policies.filter((_, i) => infos[i] !== null)),
+      membersAdded:
+        settings.signers.length === memberCount && settings.timeLockSeconds > 0,
+    };
+  }
+
+  async tokenBalances(
+    owners: string[],
+    mint: PublicKey,
+    tokenProgram: PublicKey,
+  ): Promise<Map<string, bigint>> {
+    const accounts = owners.map((owner) =>
+      getAssociatedTokenAddressSync(
+        mint,
+        new PublicKey(owner),
+        true,
+        tokenProgram,
+      ),
+    );
+    const infos = await this.readMany(accounts);
+    const balances = new Map<string, bigint>();
+    owners.forEach((owner, i) => {
+      const info = infos[i];
+      balances.set(
+        owner,
+        info ? unpackAccount(accounts[i], info, tokenProgram).amount : 0n,
+      );
+    });
+    return balances;
+  }
+
+  async readLimit(policy: string) {
+    const address = new PublicKey(policy);
+    const [info] = await this.readMany([address]);
+    if (!info) return null;
+    try {
+      return decodeSpendingLimit(address, info);
+    } catch (cause) {
+      throw chainFailed(describe(cause));
+    }
+  }
+
+  async readTransactionIndex(policy: string): Promise<bigint> {
+    const [info] = await this.readMany([new PublicKey(policy)]);
+    if (
+      !info ||
+      !info.owner.equals(PROGRAM_ID) ||
+      info.data.length < POLICY_TRANSACTION_INDEX_OFFSET + 8 ||
+      !info.data.subarray(0, 8).equals(POLICY_DISCRIMINATOR)
+    ) {
+      throw chainFailed(`No policy account at ${policy}`);
+    }
+    return info.data.readBigUInt64LE(POLICY_TRANSACTION_INDEX_OFFSET);
+  }
+
+  async readProposals(
+    policy: string,
+    indexes: bigint[],
+  ): Promise<Map<bigint, ProposalState>> {
+    const consensus = new PublicKey(policy);
+    const infos = await this.readMany(
+      indexes.map((index) => deriveProposalAddress(consensus, index)),
+    );
+    const proposals = new Map<bigint, ProposalState>();
+    indexes.forEach((index, i) => {
+      const info = infos[i];
+      if (info) proposals.set(index, decodeProposal(info));
+    });
+    return proposals;
+  }
+
+  async submit(
+    signedTxBase64: string,
+    lastValidBlockHeight: number,
+  ): Promise<string> {
+    const blockhash = readTransaction(Buffer.from(signedTxBase64, 'base64'))
+      .message.recentBlockhash;
+    let signature: string;
+    try {
+      signature = await this.authority.signAndSend(signedTxBase64);
+    } catch (cause) {
+      throw chainFailed(`The transaction was refused: ${describe(cause)}`);
+    }
+    const landed = await this.confirm(
+      signature,
+      blockhash,
+      lastValidBlockHeight,
+    );
+    if (landed) {
+      throw chainFailed(
+        `Transaction ${signature} failed on chain: ${JSON.stringify(landed)}`,
+      );
+    }
+    this.logger.log(`group.submitted signature=${signature}`);
+    return signature;
+  }
+
+  /** The error a landed transaction carries, or null when it succeeded. */
+  private async confirm(
+    signature: string,
+    blockhash: string,
+    lastValidBlockHeight: number,
+  ): Promise<TransactionError | null> {
+    try {
+      const confirmation = await this.rpc.confirmTransaction(
+        { signature, blockhash, lastValidBlockHeight },
+        'confirmed',
+      );
+      return confirmation.value.err;
+    } catch (cause) {
+      throw chainFailed(
+        `Transaction ${signature} did not confirm: ${describe(cause)}`,
+      );
+    }
+  }
+
+  private async readMany(
+    addresses: PublicKey[],
+  ): Promise<(AccountInfo<Buffer> | null)[]> {
+    const out: (AccountInfo<Buffer> | null)[] = [];
+    try {
+      for (let i = 0; i < addresses.length; i += MAX_ACCOUNTS_PER_READ) {
+        out.push(
+          ...(await this.rpc.getMultipleAccountsInfo(
+            addresses.slice(i, i + MAX_ACCOUNTS_PER_READ),
+            'confirmed',
+          )),
+        );
+      }
+    } catch (cause) {
+      throw chainFailed(`Could not read accounts: ${describe(cause)}`);
+    }
+    return out;
+  }
+}
+
+const failures = new Logger('GroupsChain');
+
+/** The detail is logged, not returned: RPC errors can carry the provider URL. */
+function chainFailed(detail: string): GroupError {
+  failures.warn(`group.chain_failed ${detail}`);
+  return new GroupError(
+    'GROUP_CHAIN_FAILED',
+    "That didn't go through. Try again.",
+  );
+}
+
+function describe(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}

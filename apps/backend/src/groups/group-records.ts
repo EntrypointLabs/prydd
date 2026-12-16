@@ -1,0 +1,255 @@
+import { Injectable } from '@nestjs/common';
+import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm';
+import { DbService } from '../db/db.service';
+import { groupMembers, groupPayments, groups } from '../db/schema';
+import type {
+  GroupKind,
+  GroupPaymentRoute,
+  GroupPaymentStatus,
+  GroupStatus,
+} from './groups';
+
+export const GROUP_RECORDS = Symbol('GroupRecords');
+
+export interface Group {
+  id: string;
+  name: string;
+  kind: GroupKind;
+  art: string;
+  settingsSeed: bigint;
+  settingsAddress: string;
+  vaultAddress: string;
+  createdBy: string;
+  memberCount: number;
+  dailyLimitRaw: bigint;
+  status: GroupStatus;
+  createdAt: Date;
+  activatedAt: Date | null;
+}
+
+export interface GroupMember {
+  groupId: string;
+  userId: string;
+  signer: string;
+  position: number;
+  joinedAt: Date;
+}
+
+export interface GroupPayment {
+  id: string;
+  groupId: string;
+  proposedBy: string;
+  route: GroupPaymentRoute;
+  transactionIndex: bigint | null;
+  amountRaw: bigint;
+  destination: string;
+  destinationTokenAccount: string;
+  recipientLabel: string;
+  note: string | null;
+  status: GroupPaymentStatus;
+  decidedBy: string | null;
+  signature: string | null;
+  createdAt: Date;
+  decidedAt: Date | null;
+}
+
+export type NewGroup = Omit<
+  Group,
+  'id' | 'status' | 'createdAt' | 'activatedAt'
+>;
+export type NewGroupMember = Pick<
+  GroupMember,
+  'userId' | 'signer' | 'position'
+>;
+export type NewGroupPayment = Omit<
+  GroupPayment,
+  'id' | 'createdAt' | 'decidedBy' | 'decidedAt'
+> & { decidedAt: Date | null };
+
+export interface GroupOutcome {
+  status: Exclude<GroupPaymentStatus, 'waiting'>;
+  decidedBy: string | null;
+  /** Left as it was when omitted. */
+  signature?: string;
+  at: Date;
+}
+
+export interface GroupRecords {
+  /** Runs `fn` with every other group creation by this Consumer held back. */
+  oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T>;
+  /** How many groups each of these Consumers is in. Absent means none. */
+  countFor(userIds: string[]): Promise<Map<string, number>>;
+  create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
+  /** The groups this Consumer is a member of, oldest first. */
+  forUser(userId: string): Promise<Group[]>;
+  find(groupId: string): Promise<Group | null>;
+  /** In policy order, the creator first. */
+  members(groupId: string): Promise<GroupMember[]>;
+  activate(groupId: string, at: Date): Promise<void>;
+  /** Per group, the waiting payments someone other than `userId` asked for. */
+  waitingCounts(
+    groupIds: string[],
+    userId: string,
+  ): Promise<Map<string, number>>;
+  /** Oldest first. */
+  waiting(groupId: string): Promise<GroupPayment[]>;
+  /** Newest first. */
+  recent(groupId: string, limit: number): Promise<GroupPayment[]>;
+  findPayment(groupId: string, paymentId: string): Promise<GroupPayment | null>;
+  /** The existing row when one with the same signature was already written. */
+  insertPayment(payment: NewGroupPayment): Promise<GroupPayment>;
+  /** False when the payment was no longer waiting. */
+  decide(paymentId: string, outcome: GroupOutcome): Promise<boolean>;
+}
+
+@Injectable()
+export class DrizzleGroupRecords implements GroupRecords {
+  constructor(private readonly db: DbService) {}
+
+  oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+    return this.db.withAdvisoryLock(`group-create:${userId}`, fn);
+  }
+
+  async countFor(userIds: string[]) {
+    if (!userIds.length) return new Map<string, number>();
+    const rows = await this.db.client
+      .select({ userId: groupMembers.userId, n: count() })
+      .from(groupMembers)
+      .where(inArray(groupMembers.userId, userIds))
+      .groupBy(groupMembers.userId);
+    return new Map(rows.map((r) => [r.userId, Number(r.n)]));
+  }
+
+  create(group: NewGroup, members: NewGroupMember[]) {
+    return this.db.withTransaction(async () => {
+      const [row] = await this.db.client
+        .insert(groups)
+        .values({ ...group, status: 'setting-up' })
+        .returning();
+      await this.db.client
+        .insert(groupMembers)
+        .values(members.map((m) => ({ ...m, groupId: row.id })));
+      return row as Group;
+    });
+  }
+
+  async forUser(userId: string) {
+    const rows = await this.db.client
+      .select({ group: groups })
+      .from(groups)
+      .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
+      .where(eq(groupMembers.userId, userId))
+      .orderBy(asc(groups.createdAt));
+    return rows.map((r) => r.group as Group);
+  }
+
+  async find(groupId: string) {
+    const [row] = await this.db.client
+      .select()
+      .from(groups)
+      .where(eq(groups.id, groupId))
+      .limit(1);
+    return (row as Group | undefined) ?? null;
+  }
+
+  async members(groupId: string) {
+    return this.db.client
+      .select()
+      .from(groupMembers)
+      .where(eq(groupMembers.groupId, groupId))
+      .orderBy(asc(groupMembers.position));
+  }
+
+  async activate(groupId: string, at: Date) {
+    await this.db.client
+      .update(groups)
+      .set({ status: 'active', activatedAt: at })
+      .where(and(eq(groups.id, groupId), eq(groups.status, 'setting-up')));
+  }
+
+  async waitingCounts(groupIds: string[], userId: string) {
+    if (!groupIds.length) return new Map<string, number>();
+    const rows = await this.db.client
+      .select({ groupId: groupPayments.groupId, n: count() })
+      .from(groupPayments)
+      .where(
+        and(
+          inArray(groupPayments.groupId, groupIds),
+          eq(groupPayments.status, 'waiting'),
+          ne(groupPayments.proposedBy, userId),
+        ),
+      )
+      .groupBy(groupPayments.groupId);
+    return new Map(rows.map((r) => [r.groupId, Number(r.n)]));
+  }
+
+  async waiting(groupId: string) {
+    return (await this.db.client
+      .select()
+      .from(groupPayments)
+      .where(
+        and(
+          eq(groupPayments.groupId, groupId),
+          eq(groupPayments.status, 'waiting'),
+        ),
+      )
+      .orderBy(asc(groupPayments.createdAt))) as GroupPayment[];
+  }
+
+  async recent(groupId: string, limit: number) {
+    return (await this.db.client
+      .select()
+      .from(groupPayments)
+      .where(eq(groupPayments.groupId, groupId))
+      .orderBy(desc(groupPayments.createdAt))
+      .limit(limit)) as GroupPayment[];
+  }
+
+  async findPayment(groupId: string, paymentId: string) {
+    const [row] = await this.db.client
+      .select()
+      .from(groupPayments)
+      .where(
+        and(
+          eq(groupPayments.id, paymentId),
+          eq(groupPayments.groupId, groupId),
+        ),
+      )
+      .limit(1);
+    return (row as GroupPayment | undefined) ?? null;
+  }
+
+  async insertPayment(payment: NewGroupPayment) {
+    const [row] = await this.db.client
+      .insert(groupPayments)
+      .values(payment)
+      .onConflictDoNothing({ target: groupPayments.signature })
+      .returning();
+    if (row) return row as GroupPayment;
+    const [existing] = await this.db.client
+      .select()
+      .from(groupPayments)
+      .where(eq(groupPayments.signature, payment.signature!))
+      .limit(1);
+    return existing as GroupPayment;
+  }
+
+  async decide(paymentId: string, outcome: GroupOutcome) {
+    const rows = await this.db.client
+      .update(groupPayments)
+      .set({
+        status: outcome.status,
+        decidedBy: outcome.decidedBy,
+        decidedAt: outcome.at,
+        ...(outcome.signature ? { signature: outcome.signature } : {}),
+      })
+      .where(
+        and(
+          eq(groupPayments.id, paymentId),
+          eq(groupPayments.status, 'waiting'),
+        ),
+      )
+      .returning({ id: groupPayments.id });
+    return rows.length > 0;
+  }
+}

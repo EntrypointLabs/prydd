@@ -1,0 +1,188 @@
+/** Opt-in real PostgreSQL checks; only this test's random schema is touched. */
+import type { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pool } from 'pg';
+import { DbService } from '../db/db.service';
+import { users } from '../db/schema';
+import { DrizzleGroupRecords, type NewGroupPayment } from './group-records';
+
+const DATABASE_URL = process.env.CONSUMER_PG_TEST_DATABASE_URL;
+const describePg = DATABASE_URL ? describe : describe.skip;
+
+const DRIZZLE = join(__dirname, '..', '..', 'drizzle');
+
+describePg('Group records, on PostgreSQL', () => {
+  const namespace = `groups_test_${randomBytes(6).toString('hex')}`;
+  let admin: Pool;
+  let db: DbService;
+  let records: DrizzleGroupRecords;
+  let next = 0;
+  let seeds = 0;
+
+  beforeAll(async () => {
+    admin = new Pool({ connectionString: DATABASE_URL });
+    await admin.query(`CREATE SCHEMA "${namespace}"`);
+    const scoped = new URL(DATABASE_URL!);
+    scoped.searchParams.set('options', `-c search_path=${namespace}`);
+    const migrate = new Pool({ connectionString: scoped.toString(), max: 1 });
+    const journal = JSON.parse(
+      readFileSync(join(DRIZZLE, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: { tag: string }[] };
+    for (const { tag } of journal.entries) {
+      const migration = readFileSync(join(DRIZZLE, `${tag}.sql`), 'utf8');
+      for (const statement of migration
+        .replaceAll('"public".', `"${namespace}".`)
+        .split('--> statement-breakpoint')) {
+        if (statement.trim() !== '') await migrate.query(statement);
+      }
+    }
+    await migrate.end();
+    db = new DbService({
+      getOrThrow: () => scoped.toString(),
+      get: () => undefined,
+    } as unknown as ConfigService);
+    await db.onModuleInit();
+    records = new DrizzleGroupRecords(db);
+  }, 120_000);
+
+  afterAll(async () => {
+    await db?.onModuleDestroy();
+    if (admin) {
+      await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
+      await admin.end();
+    }
+  });
+
+  async function consumer(): Promise<string> {
+    next += 1;
+    const [row] = await db.client
+      .insert(users)
+      .values({ email: `groups-${namespace}-${next}@example.com` })
+      .returning({ id: users.id });
+    return row.id;
+  }
+
+  async function group(members: string[]) {
+    seeds += 1;
+    const seed = BigInt(seeds);
+    return records.create(
+      {
+        name: 'Flat',
+        kind: 'joint',
+        art: 'home',
+        settingsSeed: seed,
+        settingsAddress: `settings-${namespace}-${seed}`,
+        vaultAddress: `vault-${namespace}-${seed}`,
+        createdBy: members[0],
+        memberCount: members.length,
+        dailyLimitRaw: 50_000_000n,
+      },
+      members.map((userId, position) => ({
+        userId,
+        signer: `signer-${userId}`,
+        position,
+      })),
+    );
+  }
+
+  const payment = (
+    groupId: string,
+    proposedBy: string,
+    change: Partial<NewGroupPayment>,
+  ): NewGroupPayment => ({
+    groupId,
+    proposedBy,
+    route: 'shared',
+    transactionIndex: 1n,
+    amountRaw: 400_000_000n,
+    destination: 'wallet',
+    destinationTokenAccount: 'token-account',
+    recipientLabel: 'tolu',
+    note: null,
+    status: 'waiting',
+    signature: `sig-${randomBytes(4).toString('hex')}`,
+    decidedAt: null,
+    ...change,
+  });
+
+  it('creates a group with its members in policy order, and lists it for each of them', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const created = await group([ada, bayo]);
+    expect(created).toMatchObject({
+      status: 'setting-up',
+      dailyLimitRaw: 50_000_000n,
+    });
+    expect(typeof created.settingsSeed).toBe('bigint');
+    expect((await records.members(created.id)).map((m) => m.userId)).toEqual([
+      ada,
+      bayo,
+    ]);
+    expect((await records.forUser(bayo)).map((g) => g.id)).toEqual([
+      created.id,
+    ]);
+    expect(await records.forUser(chi)).toEqual([]);
+    await group([bayo, chi]);
+    const counts = await records.countFor([ada, bayo, chi]);
+    expect([counts.get(ada), counts.get(bayo), counts.get(chi)]).toEqual([
+      1, 2, 1,
+    ]);
+    await records.activate(created.id, new Date());
+    expect(await records.find(created.id)).toMatchObject({ status: 'active' });
+  });
+
+  it('writes a payment once per signature, and decides it only while it waits', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id } = await group([ada, bayo]);
+    const first = await records.insertPayment(payment(id, ada, {}));
+    const again = await records.insertPayment(
+      payment(id, ada, { signature: first.signature, amountRaw: 1n }),
+    );
+    expect(again).toMatchObject({ id: first.id, amountRaw: 400_000_000n });
+    expect(await records.waitingCounts([id], bayo)).toEqual(new Map([[id, 1]]));
+    expect(await records.waitingCounts([id], ada)).toEqual(new Map());
+
+    const at = new Date();
+    await expect(
+      records.decide(first.id, {
+        status: 'sent',
+        decidedBy: bayo,
+        signature: 'executed',
+        at,
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      records.decide(first.id, { status: 'declined', decidedBy: bayo, at }),
+    ).resolves.toBe(false);
+    expect(await records.findPayment(id, first.id)).toMatchObject({
+      status: 'sent',
+      decidedBy: bayo,
+      signature: 'executed',
+    });
+    expect(await records.waiting(id)).toEqual([]);
+
+    await records.insertPayment(
+      payment(id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+      }),
+    );
+    await records.insertPayment(
+      payment(id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+      }),
+    );
+    expect(await records.recent(id, 2)).toHaveLength(2);
+    await expect(
+      records.insertPayment(payment(id, ada, { transactionIndex: 1n })),
+    ).rejects.toThrow();
+  });
+});

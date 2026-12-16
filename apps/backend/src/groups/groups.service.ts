@@ -1,0 +1,960 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PublicKey, type TransactionInstruction } from '@solana/web3.js';
+import { createHash } from 'node:crypto';
+import {
+  associatedTokenAddress,
+  buildApproveGroupPayment,
+  buildCloseGroupPayment,
+  buildDeclineGroupPayment,
+  buildProposeGroupPayment,
+  buildProvisionGroup,
+  buildSpend,
+  deriveAccountAddresses,
+  deriveGroupPolicies,
+  GROUP_THRESHOLD,
+  groupPaymentTransfers,
+  readTransaction,
+  resolveSpendRoute,
+  SETTINGS_TIME_LOCK_SECONDS,
+  type AccountAddresses,
+  type ProposalState,
+} from '@prydd/smart-account';
+
+import { SeedTakenError } from '../account/account.errors';
+import {
+  SPEND_CHAIN,
+  SQUADS_ACCOUNT_STORE,
+} from '../account/account.interface';
+import type {
+  SpendChain,
+  SquadsAccountStore,
+} from '../account/account.interface';
+import type { JarArt } from '../earn/jars';
+import { normalizeName } from '../names/name-rules';
+import { NamesService } from '../names/names.service';
+import { NAMES_STORE, type NamesStore } from '../names/names.store';
+import {
+  PREPARED_TX_STORE,
+  PREPARED_TX_TTL_SECONDS,
+  type PreparedTxStore,
+} from '../prepared/prepared-tx.interface';
+import { TransferService } from '../transfer/transfer.service';
+import {
+  GROUP_RECORDS,
+  type Group,
+  type GroupMember,
+  type GroupPayment,
+  type GroupRecords,
+} from './group-records';
+import { GroupError } from './groups.errors';
+import {
+  GROUPS_CHAIN,
+  type GroupSetupState,
+  type GroupsChain,
+} from './groups-chain';
+import {
+  ACTIVITY_LIMIT,
+  MAX_GROUPS_PER_USER,
+  settledAs,
+  shortAddress,
+  USDC_DECIMALS,
+  type GroupKind,
+  type GroupPaymentRoute,
+} from './groups';
+
+/** The seed comes from a counter every creator shares, so a lost race is retried. */
+const SEED_RETRIES = 3;
+
+export interface GroupInput {
+  name: string;
+  kind: GroupKind;
+  art: JarArt;
+  /** Prydd names of everyone but the caller. */
+  memberNames: string[];
+  dailyLimitRaw: string;
+}
+
+export interface PaymentInput {
+  recipientName?: string;
+  recipientAddress?: string;
+  amountRaw: string;
+  note?: string | null;
+}
+
+type PaymentPin = {
+  amountRaw: string;
+  destination: string;
+  destinationTokenAccount: string;
+  recipientLabel: string;
+  note: string | null;
+  transactionIndex: string | null;
+};
+
+/** What a prepared message was built to do, held until it comes back signed. */
+type Pin = { groupId: string; userId: string; lastValidBlockHeight: number } & (
+  | { kind: 'setup'; final: boolean }
+  | ({ kind: 'alone' | 'propose' } & PaymentPin)
+  | { kind: 'approve' | 'decline'; paymentId: string }
+);
+
+interface Unsigned {
+  unsignedTxBase64: string;
+  messageBase64: string;
+  lastValidBlockHeight: number;
+}
+
+/**
+ * Groups: one Squads Account shared by 2 to 5 Consumers. Each member pays
+ * alone up to their own daily limit; anything above it waits for a second
+ * member. Every transaction is signed on the members' phones with their
+ * primary signers. Prydd only pays fees and rent, so the settlement authority
+ * completes what a phone signed, and only ever a message this service built.
+ */
+@Injectable()
+export class GroupsService {
+  private readonly logger = new Logger(GroupsService.name);
+  private usdcTerms?: Promise<{ mint: PublicKey; tokenProgram: PublicKey }>;
+
+  constructor(
+    @Inject(GROUP_RECORDS) private readonly records: GroupRecords,
+    @Inject(GROUPS_CHAIN) private readonly chain: GroupsChain,
+    @Inject(SPEND_CHAIN) private readonly spend: SpendChain,
+    @Inject(SQUADS_ACCOUNT_STORE) private readonly accounts: SquadsAccountStore,
+    @Inject(NAMES_STORE) private readonly nameRecords: NamesStore,
+    private readonly names: NamesService,
+    @Inject(PREPARED_TX_STORE) private readonly prepared: PreparedTxStore,
+    private readonly transfers: TransferService,
+    private readonly config: ConfigService,
+  ) {}
+
+  async list(userId: string) {
+    const groups = await this.records.forUser(userId);
+    if (!groups.length) return { groups: [] };
+    const [balances, waiting] = await Promise.all([
+      this.balances(groups.map((g) => g.vaultAddress)),
+      this.records.waitingCounts(
+        groups.map((g) => g.id),
+        userId,
+      ),
+    ]);
+    return {
+      groups: groups.map((g) =>
+        summary(g, balances.get(g.vaultAddress) ?? 0n, waiting.get(g.id) ?? 0),
+      ),
+    };
+  }
+
+  async get(userId: string, groupId: string) {
+    const { group, members, me } = await this.membership(userId, groupId);
+    const waiting = await this.reconcile(
+      group,
+      members,
+      await this.records.waiting(groupId),
+    );
+    const voteOf = (proposal: ProposalState | undefined) =>
+      proposal?.approved.includes(me.signer)
+        ? ('approved' as const)
+        : proposal?.rejected.includes(me.signer)
+          ? ('declined' as const)
+          : null;
+    const [recent, balances] = await Promise.all([
+      this.records.recent(groupId, ACTIVITY_LIMIT),
+      this.balances([group.vaultAddress]),
+    ]);
+    const names = await this.nameRecords.activeNamesFor([
+      ...new Set([
+        ...members.map((m) => m.userId),
+        ...recent.map((p) => p.proposedBy),
+      ]),
+    ]);
+    const balance = balances.get(group.vaultAddress) ?? 0n;
+    const person = (id: string) => ({
+      userId: id,
+      name: names.get(id) ?? null,
+      isMe: id === userId,
+    });
+    return {
+      ...summary(
+        group,
+        balance,
+        waiting.filter(
+          ({ payment, proposal }) =>
+            payment.proposedBy !== userId && !voteOf(proposal),
+        ).length,
+      ),
+      settingsAddress: group.settingsAddress,
+      vaultAddress: group.vaultAddress,
+      dailyLimitRaw: group.dailyLimitRaw.toString(),
+      myRemainingTodayRaw: (
+        await this.remainingToday(group, me, balance)
+      ).toString(),
+      members: members.map((m) => ({
+        ...person(m.userId),
+        isCreator: m.userId === group.createdBy,
+        position: m.position,
+        signer: m.signer,
+      })),
+      waiting: waiting.map(({ payment: p, proposal }) => ({
+        id: p.id,
+        amountRaw: p.amountRaw.toString(),
+        recipientLabel: p.recipientLabel,
+        destination: p.destination,
+        note: p.note,
+        proposedBy: person(p.proposedBy),
+        createdAt: p.createdAt.toISOString(),
+        transactionIndex: p.transactionIndex!.toString(),
+        myVote: voteOf(proposal),
+      })),
+      activity: recent.map((p) => ({
+        id: p.id,
+        amountRaw: p.amountRaw.toString(),
+        recipientLabel: p.recipientLabel,
+        by: person(p.proposedBy),
+        status: p.status,
+        route: p.route,
+        createdAt: p.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async create(userId: string, input: GroupInput) {
+    const mine = await this.accounts.findByUserId(userId);
+    if (!mine)
+      throw new GroupError(
+        'GROUP_NEEDS_ACCOUNT',
+        'Finish setting up your Account before starting a group.',
+      );
+    const others = await this.resolveMembers(userId, input.memberNames);
+    const members = [
+      { userId, signer: mine.primarySigner, name: null as string | null },
+      ...others,
+    ];
+
+    return this.records.oneAtATime(userId, async () => {
+      const counts = await this.records.countFor(members.map((m) => m.userId));
+      const full = members.find(
+        (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_PER_USER,
+      );
+      if (full)
+        throw new GroupError(
+          'GROUP_LIMIT',
+          full.name
+            ? `${full.name} is already in ${MAX_GROUPS_PER_USER} groups.`
+            : `You can be in up to ${MAX_GROUPS_PER_USER} groups.`,
+          full.name ? { name: full.name } : {},
+        );
+
+      const created = await this.createOnChain(mine.primarySigner);
+      const group = await this.records.create(
+        {
+          name: input.name.trim(),
+          kind: input.kind,
+          art: input.art,
+          settingsSeed: created.settingsSeed,
+          settingsAddress: created.settingsAddress,
+          vaultAddress: created.vaultAddress,
+          createdBy: userId,
+          memberCount: members.length,
+          dailyLimitRaw: BigInt(input.dailyLimitRaw),
+        },
+        members.map((m, position) => ({
+          userId: m.userId,
+          signer: m.signer,
+          position,
+        })),
+      );
+      this.logger.log(
+        `group.created group_id=${group.id} user_id=${userId} members=${members.length} signature=${created.signature}`,
+      );
+      return { id: group.id };
+    });
+  }
+
+  /**
+   * The next provisioning step, worked out from the chain rather than
+   * remembered, so an interrupted setup resumes wherever it actually got to.
+   */
+  async prepareSetup(userId: string, groupId: string) {
+    const { group, members } = await this.membership(userId, groupId);
+    if (group.createdBy !== userId)
+      throw new GroupError(
+        'GROUP_NOT_CREATOR',
+        'Only the person who started this group can set it up.',
+      );
+    if (group.status === 'active') return { done: true as const };
+
+    const addresses = deriveAccountAddresses(group.settingsSeed);
+    const { mint } = await this.usdc();
+    const { steps, policies } = buildProvisionGroup({
+      addresses,
+      members: members.map((m) => ({
+        signer: new PublicKey(m.signer),
+        maxPerPeriod: group.dailyLimitRaw,
+        period: 'Daily',
+      })),
+      mint,
+      feePayer: new PublicKey(this.spend.feePayer),
+      timeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+    });
+    const policyAddresses = [...policies.limits, policies.shared].map((p) =>
+      p.toBase58(),
+    );
+    const state = await this.chain.readSetup(
+      addresses.settings.toBase58(),
+      policyAddresses,
+      group.memberCount,
+    );
+    const next = steps.findIndex(
+      (step) => !applied(step, policyAddresses, state),
+    );
+    if (next < 0) {
+      await this.records.activate(group.id, new Date());
+      this.logger.log(`group.active group_id=${group.id}`);
+      return { done: true as const };
+    }
+
+    const unsigned = await this.spend.compile({ instructions: [steps[next]] });
+    await this.pin(unsigned, {
+      kind: 'setup',
+      groupId,
+      userId,
+      final: next === steps.length - 1,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    });
+    return {
+      done: false as const,
+      step: next + 1,
+      steps: steps.length,
+      transactionBase64: unsigned.unsignedTxBase64,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    };
+  }
+
+  async preparePayment(userId: string, groupId: string, input: PaymentInput) {
+    const { group, me } = await this.activeMembership(userId, groupId);
+    const amount = BigInt(input.amountRaw);
+    const { destination, recipientLabel } = await this.recipient(input);
+    const { mint, tokenProgram } = await this.usdc();
+    const balance =
+      (await this.balances([group.vaultAddress])).get(group.vaultAddress) ?? 0n;
+    if (amount > balance)
+      throw new GroupError(
+        'GROUP_BALANCE_SHORT',
+        "The group doesn't have enough for this payment.",
+        { balanceRaw: balance.toString() },
+      );
+
+    const addresses = deriveAccountAddresses(group.settingsSeed);
+    const policies = deriveGroupPolicies(addresses.settings, group.memberCount);
+    const limitPolicy = policies.limits[me.position];
+    const signer = new PublicKey(me.signer);
+    const recipient = new PublicKey(destination);
+    const request = { mint, amount, destination: recipient };
+
+    const route = await this.route(
+      addresses,
+      limitPolicy,
+      policies.shared,
+      signer,
+      request,
+      tokenProgram,
+    );
+    let transactionIndex: bigint | null = null;
+    let payment: TransactionInstruction[];
+    if (route === 'alone') {
+      payment = [
+        buildSpend({
+          addresses,
+          request,
+          route: { kind: 'spending-limit', policy: limitPolicy },
+          signers: [signer],
+          decimals: USDC_DECIMALS,
+          tokenProgram,
+        }),
+      ];
+    } else {
+      transactionIndex =
+        (await this.chain.readTransactionIndex(policies.shared.toBase58())) +
+        1n;
+      payment = buildProposeGroupPayment({
+        addresses,
+        policy: policies.shared,
+        transactionIndex,
+        proposer: signer,
+        rentPayer: new PublicKey(this.spend.feePayer),
+        transfers: groupPaymentTransfers({
+          addresses,
+          mint,
+          tokenProgram,
+          decimals: USDC_DECIMALS,
+          amount,
+          destination: recipient,
+        }),
+      });
+    }
+
+    // A recipient who has never held USDC has no account to receive it, and
+    // neither route opens one. Rent falls to the fee payer, as for a Send.
+    const open = await this.spend.createDestinationTokenAccount({
+      mint: mint.toBase58(),
+      destination,
+      tokenProgram,
+    });
+    const unsigned = await this.spend.compile({
+      instructions: open ? [open, ...payment] : payment,
+    });
+    await this.pin(unsigned, {
+      kind: route === 'alone' ? 'alone' : 'propose',
+      groupId,
+      userId,
+      amountRaw: amount.toString(),
+      destination,
+      destinationTokenAccount: associatedTokenAddress(
+        recipient,
+        mint,
+        tokenProgram,
+      ).toBase58(),
+      recipientLabel,
+      note: input.note?.trim() || null,
+      transactionIndex: transactionIndex?.toString() ?? null,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    });
+    this.logger.log(
+      `group.payment_prepared group_id=${groupId} user_id=${userId} route=${route}`,
+    );
+    return {
+      route,
+      transactionBase64: unsigned.unsignedTxBase64,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+      destination,
+      recipientLabel,
+      transactionIndex: transactionIndex?.toString() ?? null,
+    };
+  }
+
+  prepareApprove(userId: string, groupId: string, paymentId: string) {
+    return this.prepareDecision(userId, groupId, paymentId, 'approve');
+  }
+
+  prepareDecline(userId: string, groupId: string, paymentId: string) {
+    return this.prepareDecision(userId, groupId, paymentId, 'decline');
+  }
+
+  async submit(
+    userId: string,
+    groupId: string,
+    signedTxBase64: string,
+    presenceProof?: string,
+  ) {
+    const key = preparedKey(messageOf(signedTxBase64));
+    const pin = await this.prepared.get<Pin>(key);
+    if (!pin || pin.userId !== userId || pin.groupId !== groupId)
+      throw notPrepared();
+
+    // The primary signer signs from a session without asking, so anything
+    // that moves money also needs the device key, as a Send does.
+    if (pin.kind === 'alone' || pin.kind === 'propose')
+      await this.transfers.requirePaymentPresence(
+        userId,
+        groupId,
+        signedTxBase64,
+        presenceProof,
+      );
+    if (pin.kind === 'approve')
+      await this.transfers.requirePaymentPresence(
+        userId,
+        pin.paymentId,
+        signedTxBase64,
+        presenceProof,
+      );
+
+    const signature = await this.chain.submit(
+      signedTxBase64,
+      pin.lastValidBlockHeight,
+    );
+    await this.prepared.delete(key);
+    this.logger.log(
+      `group.submitted group_id=${groupId} user_id=${userId} kind=${pin.kind} signature=${signature}`,
+    );
+    const at = new Date();
+
+    switch (pin.kind) {
+      case 'setup':
+        if (pin.final) await this.records.activate(groupId, at);
+        return { signature };
+      case 'alone':
+      case 'propose': {
+        const payment = await this.records.insertPayment({
+          groupId,
+          proposedBy: userId,
+          route: pin.kind === 'alone' ? 'alone' : 'shared',
+          transactionIndex:
+            pin.transactionIndex === null ? null : BigInt(pin.transactionIndex),
+          amountRaw: BigInt(pin.amountRaw),
+          destination: pin.destination,
+          destinationTokenAccount: pin.destinationTokenAccount,
+          recipientLabel: pin.recipientLabel,
+          note: pin.note,
+          status: pin.kind === 'alone' ? 'sent' : 'waiting',
+          signature,
+          decidedAt: pin.kind === 'alone' ? at : null,
+        });
+        return { signature, status: payment.status, paymentId: payment.id };
+      }
+      case 'approve':
+        await this.records.decide(pin.paymentId, {
+          status: 'sent',
+          decidedBy: userId,
+          signature,
+          at,
+        });
+        return { signature, status: 'sent', paymentId: pin.paymentId };
+      case 'decline': {
+        // In a bigger group one decline is a vote: the others can still
+        // approve, so the payment only closes once the chain says so.
+        if (!(await this.settledByDecline(groupId, pin.paymentId)))
+          return { signature, status: 'waiting', paymentId: pin.paymentId };
+        await this.records.decide(pin.paymentId, {
+          status: 'declined',
+          decidedBy: userId,
+          at,
+        });
+        return { signature, status: 'declined', paymentId: pin.paymentId };
+      }
+    }
+  }
+
+  private async prepareDecision(
+    userId: string,
+    groupId: string,
+    paymentId: string,
+    kind: 'approve' | 'decline',
+  ) {
+    const { group, members, me } = await this.activeMembership(userId, groupId);
+    const payment = await this.records.findPayment(groupId, paymentId);
+    if (!payment)
+      throw new GroupError('GROUP_PAYMENT_NOT_FOUND', 'No such payment.');
+    if (payment.proposedBy === userId)
+      throw new GroupError(
+        'GROUP_OWN_PAYMENT',
+        'Another member of the group decides on this payment.',
+      );
+    const [entry] =
+      payment.status === 'waiting' && payment.transactionIndex !== null
+        ? await this.reconcile(group, members, [payment])
+        : [];
+    if (!entry)
+      throw new GroupError(
+        'GROUP_PAYMENT_NOT_WAITING',
+        'This payment is no longer waiting for approval.',
+      );
+    const { payment: waiting, proposal } = entry;
+    if (
+      proposal?.approved.includes(me.signer) ||
+      proposal?.rejected.includes(me.signer)
+    )
+      throw new GroupError(
+        'GROUP_ALREADY_DECIDED',
+        'You have already decided on this payment.',
+      );
+
+    const addresses = deriveAccountAddresses(group.settingsSeed);
+    const { shared } = deriveGroupPolicies(
+      addresses.settings,
+      group.memberCount,
+    );
+    const transactionIndex = waiting.transactionIndex!;
+    const signer = new PublicKey(me.signer);
+    let instructions: TransactionInstruction[];
+    if (kind === 'approve') {
+      const { mint, tokenProgram } = await this.usdc();
+      instructions = [
+        ...buildApproveGroupPayment({
+          addresses,
+          policy: shared,
+          transactionIndex,
+          approver: signer,
+          transfers: groupPaymentTransfers({
+            addresses,
+            mint,
+            tokenProgram,
+            decimals: USDC_DECIMALS,
+            amount: waiting.amountRaw,
+            destination: new PublicKey(waiting.destination),
+          }),
+        }),
+        buildCloseGroupPayment({
+          policy: shared,
+          transactionIndex,
+          rentCollector: new PublicKey(this.spend.feePayer),
+        }),
+      ];
+    } else {
+      instructions = [
+        buildDeclineGroupPayment({ policy: shared, transactionIndex, signer }),
+      ];
+      // Squads settles a proposal as rejected once approving is out of reach,
+      // and closing it in the same transaction returns its rent.
+      if ((proposal?.rejected.length ?? 0) + 1 >= rejectionsToSettle(group))
+        instructions.push(
+          buildCloseGroupPayment({
+            policy: shared,
+            transactionIndex,
+            rentCollector: new PublicKey(this.spend.feePayer),
+          }),
+        );
+    }
+
+    const unsigned = await this.spend.compile({ instructions });
+    await this.pin(unsigned, {
+      kind,
+      groupId,
+      userId,
+      paymentId,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    });
+    return {
+      transactionBase64: unsigned.unsignedTxBase64,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    };
+  }
+
+  /**
+   * Settles waiting payments the chain has already decided, and returns the
+   * ones still waiting. A proposal that is gone was closed after it settled,
+   * but nothing left says how, so that payment is left as it was.
+   */
+  private async reconcile(
+    group: Group,
+    members: GroupMember[],
+    waiting: GroupPayment[],
+  ): Promise<{ payment: GroupPayment; proposal?: ProposalState }[]> {
+    const shared = waiting.filter((p) => p.transactionIndex !== null);
+    if (!shared.length) return waiting.map((payment) => ({ payment }));
+    const { shared: policy } = deriveGroupPolicies(
+      new PublicKey(group.settingsAddress),
+      group.memberCount,
+    );
+    const proposals = await this.chain.readProposals(
+      policy.toBase58(),
+      shared.map((p) => p.transactionIndex!),
+    );
+    const still: { payment: GroupPayment; proposal?: ProposalState }[] = [];
+    for (const payment of waiting) {
+      const proposal =
+        payment.transactionIndex === null
+          ? undefined
+          : proposals.get(payment.transactionIndex);
+      const status = proposal ? settledAs(proposal.status) : null;
+      if (!proposal || !status) {
+        still.push({ payment, proposal });
+        continue;
+      }
+      const proposer = members.find((m) => m.userId === payment.proposedBy);
+      const decider = votersFor(proposal).find((v) => v !== proposer?.signer);
+      await this.records.decide(payment.id, {
+        status,
+        decidedBy: members.find((m) => m.signer === decider)?.userId ?? null,
+        at: new Date(),
+      });
+      this.logger.log(
+        `group.payment_reconciled group_id=${group.id} payment_id=${payment.id} status=${status}`,
+      );
+    }
+    return still;
+  }
+
+  /**
+   * 'alone' when the member's own limit admits the amount. The stored counter
+   * only refills when something spends under the limit, so a period that has
+   * rolled over still reads as spent; the program is asked before giving up on
+   * it, the same way a Send does.
+   */
+  private async route(
+    addresses: AccountAddresses,
+    limitPolicy: PublicKey,
+    sharedPolicy: PublicKey,
+    signer: PublicKey,
+    request: { mint: PublicKey; amount: bigint; destination: PublicKey },
+    tokenProgram: PublicKey,
+  ): Promise<GroupPaymentRoute> {
+    const limit = await this.chain.readLimit(limitPolicy.toBase58());
+    if (!limit) return 'shared';
+    const resolved = resolveSpendRoute(request, [limit], sharedPolicy);
+    if (resolved.kind === 'spending-limit') return 'alone';
+    if (resolved.reason !== 'exceeds-remaining') return 'shared';
+    return (await this.limitAdmits(
+      addresses,
+      limitPolicy,
+      signer,
+      request.amount,
+      tokenProgram,
+    ))
+      ? 'alone'
+      : 'shared';
+  }
+
+  private async remainingToday(
+    group: Group,
+    me: GroupMember,
+    balance: bigint,
+  ): Promise<bigint> {
+    if (group.status !== 'active') return 0n;
+    const addresses = deriveAccountAddresses(group.settingsSeed);
+    const policy = deriveGroupPolicies(addresses.settings, group.memberCount)
+      .limits[me.position];
+    const limit = await this.chain.readLimit(policy.toBase58());
+    if (!limit) return 0n;
+    if (limit.remainingInPeriod >= limit.maxPerPeriod)
+      return limit.remainingInPeriod;
+    const probe = limit.remainingInPeriod + 1n;
+    // The probe has to be able to move the money. When the group holds less,
+    // the balance is the tighter bound whichever way the period stands.
+    if (balance < probe) return limit.remainingInPeriod;
+    const { tokenProgram } = await this.usdc();
+    return (await this.limitAdmits(
+      addresses,
+      policy,
+      new PublicKey(me.signer),
+      probe,
+      tokenProgram,
+    ))
+      ? limit.maxPerPeriod
+      : limit.remainingInPeriod;
+  }
+
+  /**
+   * Whether the member's limit would take `amount` now, asked by simulation.
+   * A group limit names no destinations, so who is paid does not change the
+   * answer; the fee payer stands in because its token account exists, where a
+   * new recipient's does not until the payment opens it.
+   */
+  private async limitAdmits(
+    addresses: AccountAddresses,
+    policy: PublicKey,
+    signer: PublicKey,
+    amount: bigint,
+    tokenProgram: PublicKey,
+  ): Promise<boolean> {
+    const { mint } = await this.usdc();
+    return this.spend.wouldSucceed(
+      buildSpend({
+        addresses,
+        request: {
+          mint,
+          amount,
+          destination: new PublicKey(this.spend.feePayer),
+        },
+        route: { kind: 'spending-limit', policy },
+        signers: [signer],
+        decimals: USDC_DECIMALS,
+        tokenProgram,
+      }),
+    );
+  }
+
+  private async resolveMembers(userId: string, memberNames: string[]) {
+    const seen = new Set<string>();
+    const members: { userId: string; signer: string; name: string | null }[] =
+      [];
+    for (const raw of memberNames) {
+      const name = normalizeName(raw);
+      if (seen.has(name))
+        throw new GroupError(
+          'GROUP_MEMBER_REPEATED',
+          `${name} is on the list twice.`,
+          { name },
+        );
+      seen.add(name);
+      const held = await this.nameRecords.liveForName(name);
+      const account =
+        held?.status === 'active'
+          ? await this.accounts.findByUserId(held.userId)
+          : null;
+      if (!held || !account)
+        throw new GroupError(
+          'GROUP_MEMBER_UNKNOWN',
+          `No one on Prydd goes by ${name}.`,
+          { name },
+        );
+      if (held.userId === userId)
+        throw new GroupError(
+          'GROUP_MEMBER_REPEATED',
+          "You're in the group already. Add the others.",
+          { name },
+        );
+      members.push({
+        userId: held.userId,
+        signer: account.primarySigner,
+        name,
+      });
+    }
+    return members;
+  }
+
+  private async createOnChain(creator: string) {
+    for (let attempt = 1; attempt <= SEED_RETRIES; attempt++) {
+      try {
+        return await this.chain.createGroup(creator);
+      } catch (cause) {
+        if (!(cause instanceof SeedTakenError)) throw cause;
+        this.logger.warn(`group.seed_taken attempt=${attempt}/${SEED_RETRIES}`);
+      }
+    }
+    throw new GroupError(
+      'GROUP_CHAIN_FAILED',
+      "Couldn't start the group. Try again.",
+    );
+  }
+
+  private async recipient(input: PaymentInput) {
+    if (input.recipientName) {
+      const name = normalizeName(input.recipientName);
+      const found = await this.names.lookup(name);
+      if (!found)
+        throw new GroupError(
+          'GROUP_RECIPIENT_UNKNOWN',
+          `No one on Prydd goes by ${name}.`,
+          { name },
+        );
+      return { destination: found.address, recipientLabel: found.name };
+    }
+    let address: string;
+    try {
+      address = new PublicKey(input.recipientAddress ?? '').toBase58();
+    } catch {
+      throw new GroupError(
+        'GROUP_RECIPIENT_UNKNOWN',
+        "That isn't a Solana address.",
+      );
+    }
+    return { destination: address, recipientLabel: shortAddress(address) };
+  }
+
+  /** Whether the proposal behind a payment is rejected, or closed after it. */
+  private async settledByDecline(groupId: string, paymentId: string) {
+    const group = await this.records.find(groupId);
+    const payment = await this.records.findPayment(groupId, paymentId);
+    if (!group || payment?.transactionIndex == null) return false;
+    const { shared } = deriveGroupPolicies(
+      new PublicKey(group.settingsAddress),
+      group.memberCount,
+    );
+    const proposal = (
+      await this.chain.readProposals(shared.toBase58(), [
+        payment.transactionIndex,
+      ])
+    ).get(payment.transactionIndex);
+    return !proposal || proposal.status === 'Rejected';
+  }
+
+  private async membership(userId: string, groupId: string) {
+    const group = await this.records.find(groupId);
+    const members = group ? await this.records.members(groupId) : [];
+    const me = members.find((m) => m.userId === userId);
+    if (!group || !me)
+      throw new GroupError('GROUP_NOT_FOUND', 'No such group.');
+    return { group, members, me };
+  }
+
+  private async activeMembership(userId: string, groupId: string) {
+    const found = await this.membership(userId, groupId);
+    if (found.group.status !== 'active')
+      throw new GroupError('GROUP_NOT_ACTIVE', "This group isn't set up yet.");
+    return found;
+  }
+
+  private async balances(vaults: string[]) {
+    const { mint, tokenProgram } = await this.usdc();
+    return this.chain.tokenBalances(vaults, mint, tokenProgram);
+  }
+
+  private usdc() {
+    this.usdcTerms ??= (async () => {
+      const mint = this.config.getOrThrow<string>(
+        'EXPO_PUBLIC_USDC_MINT_ADDRESS',
+      );
+      return {
+        mint: new PublicKey(mint),
+        tokenProgram: await this.spend.tokenProgramFor(mint),
+      };
+    })().catch((cause: unknown) => {
+      this.usdcTerms = undefined;
+      throw cause;
+    });
+    return this.usdcTerms;
+  }
+
+  private async pin(unsigned: Unsigned, pin: Pin) {
+    await this.prepared.set(
+      preparedKey(unsigned.messageBase64),
+      pin,
+      PREPARED_TX_TTL_SECONDS,
+    );
+  }
+}
+
+function summary(group: Group, balance: bigint, waitingCount: number) {
+  return {
+    id: group.id,
+    name: group.name,
+    kind: group.kind,
+    art: group.art,
+    status: group.status,
+    memberCount: group.memberCount,
+    balanceRaw: balance.toString(),
+    waitingCount,
+  };
+}
+
+/**
+ * A step that creates policies has landed when they all exist; the closing
+ * step creates none and has landed once the other members are signers.
+ */
+function applied(
+  step: TransactionInstruction,
+  policies: string[],
+  state: GroupSetupState,
+): boolean {
+  const creates = step.keys
+    .map((k) => k.pubkey.toBase58())
+    .filter((k) => policies.includes(k));
+  return creates.length
+    ? creates.every((p) => state.policies.has(p))
+    : state.membersAdded;
+}
+
+/** Rejections that leave too few members to reach the threshold. */
+function rejectionsToSettle(group: Group): number {
+  return group.memberCount - GROUP_THRESHOLD + 1;
+}
+
+function votersFor(proposal: ProposalState): string[] {
+  if (proposal.status === 'Executed') return proposal.approved;
+  if (proposal.status === 'Rejected') return proposal.rejected;
+  return proposal.cancelled;
+}
+
+function notPrepared() {
+  return new GroupError(
+    'GROUP_NOT_PREPARED',
+    'That transaction is not one Prydd prepared for you. Start again.',
+  );
+}
+
+function messageOf(signedTxBase64: string): string {
+  try {
+    return Buffer.from(
+      readTransaction(
+        Buffer.from(signedTxBase64, 'base64'),
+      ).message.serialize(),
+    ).toString('base64');
+  } catch {
+    throw notPrepared();
+  }
+}
+
+function preparedKey(messageBase64: string): string {
+  return `group:${createHash('sha256').update(messageBase64).digest('hex')}`;
+}
