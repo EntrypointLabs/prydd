@@ -11,6 +11,11 @@ export const USDC_DECIMALS = 6;
 /** Every group a Consumer is in is read on each list, so the list stays small. */
 export const MAX_GROUPS_PER_USER = 10;
 export const ACTIVITY_LIMIT = 30;
+/**
+ * How many movements each way the group list hands the balance chart. The
+ * chart reaches back only as far as the personal history the app has loaded.
+ */
+export const MOVEMENT_LIMIT = 200;
 
 export function shortAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;

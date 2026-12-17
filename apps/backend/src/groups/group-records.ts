@@ -9,9 +9,16 @@ import {
   isNull,
   ne,
   or,
+  sql,
 } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
-import { groupLeaves, groupMembers, groupPayments, groups } from '../db/schema';
+import {
+  groupLeaves,
+  groupMembers,
+  groupPayments,
+  groups,
+  transfers,
+} from '../db/schema';
 import type {
   GroupKind,
   GroupLeaveStatus,
@@ -103,6 +110,16 @@ export interface GroupOutcome {
   at: Date;
 }
 
+/** Money that left a group or reached it. */
+export interface GroupMovement {
+  groupId: string;
+  direction: 'in' | 'out';
+  amountRaw: bigint;
+  /** Who paid in, or who was paid. */
+  counterparty: string;
+  at: Date;
+}
+
 export interface GroupRecords {
   /** Runs `fn` with every other group creation by this Consumer held back. */
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T>;
@@ -153,6 +170,16 @@ export interface GroupRecords {
   voidLeave(leaveId: string, at: Date): Promise<void>;
   /** Ends the group for everyone in it. The payments it cancelled. */
   close(groupId: string, at: Date): Promise<GroupPayment[]>;
+  /**
+   * The latest `limit` payments sent from these groups and the latest `limit`
+   * transfers of `mint` into them, newest first. A transfer in is known only
+   * when a Prydd Account sent it, from that Account's own record.
+   */
+  movements(
+    groups: Pick<Group, 'id' | 'vaultAddress'>[],
+    mint: string,
+    limit: number,
+  ): Promise<GroupMovement[]>;
 }
 
 @Injectable()
@@ -454,5 +481,76 @@ export class DrizzleGroupRecords implements GroupRecords {
         ),
       )
       .returning()) as GroupPayment[];
+  }
+
+  async movements(
+    groupsIn: Pick<Group, 'id' | 'vaultAddress'>[],
+    mint: string,
+    limit: number,
+  ): Promise<GroupMovement[]> {
+    if (!groupsIn.length) return [];
+    const byVault = new Map(groupsIn.map((g) => [g.vaultAddress, g.id]));
+    const sentAt = sql<Date>`coalesce(${groupPayments.decidedAt}, ${groupPayments.createdAt})`;
+    const [out, into] = await Promise.all([
+      this.db.client
+        .select({
+          groupId: groupPayments.groupId,
+          amountRaw: groupPayments.amountRaw,
+          destination: groupPayments.destination,
+          decidedAt: groupPayments.decidedAt,
+          createdAt: groupPayments.createdAt,
+        })
+        .from(groupPayments)
+        .where(
+          and(
+            inArray(
+              groupPayments.groupId,
+              groupsIn.map((g) => g.id),
+            ),
+            eq(groupPayments.status, 'sent'),
+          ),
+        )
+        .orderBy(desc(sentAt))
+        .limit(limit),
+      this.db.client
+        .select({
+          toAddress: transfers.toAddress,
+          fromAddress: transfers.fromAddress,
+          amountRaw: transfers.amountRaw,
+          confirmedAt: transfers.confirmedAt,
+          createdAt: transfers.createdAt,
+        })
+        .from(transfers)
+        .where(
+          and(
+            inArray(transfers.toAddress, [...byVault.keys()]),
+            eq(transfers.direction, 'SEND'),
+            eq(transfers.status, 'CONFIRMED'),
+            eq(transfers.mint, mint),
+          ),
+        )
+        .orderBy(desc(transfers.confirmedAt))
+        .limit(limit),
+    ]);
+    return [
+      ...out.map(
+        (p): GroupMovement => ({
+          groupId: p.groupId,
+          direction: 'out',
+          amountRaw: p.amountRaw,
+          counterparty: p.destination,
+          at: p.decidedAt ?? p.createdAt,
+        }),
+      ),
+      ...into.map(
+        (t): GroupMovement => ({
+          groupId: byVault.get(t.toAddress)!,
+          direction: 'in',
+          amountRaw: BigInt(t.amountRaw),
+          counterparty: t.fromAddress,
+          at: t.confirmedAt ?? t.createdAt,
+        }),
+      ),
+    ].sort((a, b) => b.at.getTime() - a.at.getTime());
   }
 }

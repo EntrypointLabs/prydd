@@ -1288,7 +1288,7 @@ const summaryOf = (g: GroupDetail): GroupSummary => ({
 });
 
 export async function seedGroups() {
-  return { groups: DEMO_GROUPS.map(summaryOf) };
+  return { groups: DEMO_GROUPS.map(summaryOf), movements: [] };
 }
 
 export async function seedGroup(id: string): Promise<GroupDetail> {

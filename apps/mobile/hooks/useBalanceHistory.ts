@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 
 import type { BalancePoint } from "@/components/ui/organisms/BalanceChart";
+import { useAccount } from "@/hooks/useAccount";
 import { useBalances } from "@/hooks/useBalances";
 import { useGroups } from "@/hooks/useGroups";
 import { useTransfersInfinite } from "@/hooks/useTransfers";
 import { selectBalanceDelta } from "@/utils/balanceDelta";
 import { selectBalanceHistory } from "@/utils/balanceHistory";
 import type { BalanceDelta } from "@/utils/balanceDelta";
+import { groupMoves } from "@/utils/groups";
 
 /**
  * Portfolio value over time for the chart. The walk itself is
@@ -20,8 +22,9 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
   const { decimalsByMint, pricesByMint } = useBalances();
   // Stable per mount: Date.now() inside the memo is an impure render.
   const [now] = useState(() => Date.now());
-  const { data } = useTransfersInfinite();
+  const { data, hasNextPage } = useTransfersInfinite();
   const { data: groups } = useGroups();
+  const { data: account } = useAccount();
 
   return useMemo(() => {
     const rows = data?.pages.flatMap((page) => page.transfers) ?? [];
@@ -31,8 +34,27 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
       decimalsByMint,
       now,
       internal: new Set(groups?.groups.map((g) => g.vaultAddress)),
+      moves: groupMoves(groups, {
+        self: account?.address,
+        since: !data
+          ? Infinity
+          : hasNextPage
+            ? Math.min(
+                ...rows.map((r) => Date.parse(r.confirmedAt ?? r.createdAt))
+              )
+            : -Infinity,
+      }),
     });
-  }, [data, groups, currentTotal, decimalsByMint, pricesByMint, now]);
+  }, [
+    data,
+    hasNextPage,
+    groups,
+    account?.address,
+    currentTotal,
+    decimalsByMint,
+    pricesByMint,
+    now,
+  ]);
 }
 
 export function useBalanceDelta(history: BalancePoint[]): BalanceDelta | null {

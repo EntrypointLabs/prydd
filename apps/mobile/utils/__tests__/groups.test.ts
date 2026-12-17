@@ -5,6 +5,8 @@ import {
   GroupLeaveFinishPreparedSchema,
   GroupLeavePreparedSchema,
   GroupSummarySchema,
+  GroupListSchema,
+  groupMoves,
   groupsUsd,
   leaveKind,
   leaverName,
@@ -42,10 +44,63 @@ describe("group money", () => {
       leavingReadyAt: null,
     });
     expect(groupsUsd(undefined)).toBeNull();
-    expect(groupsUsd({ groups: [] })).toBe(0);
+    expect(groupsUsd({ groups: [], movements: [] })).toBe(0);
     expect(
-      groupsUsd({ groups: [summary("1240500000"), summary("2880000000")] })
+      groupsUsd({
+        groups: [summary("1240500000"), summary("2880000000")],
+        movements: [],
+      })
     ).toBe(4120.5);
+  });
+
+  it("turns money moving in the groups into changes to the total", () => {
+    const lisbon = "GroupVault1111111111111111111111111111111111";
+    const flat = "GroupVault2222222222222222222222222222222222";
+    const me = "MyVault111111111111111111111111111111111111";
+    const summary = (id: string, vaultAddress: string) => ({
+      id,
+      name: "Group",
+      kind: "trip",
+      art: "travel",
+      status: "active",
+      memberCount: 3,
+      vaultAddress,
+      balanceRaw: "0",
+      waitingCount: 0,
+    });
+    const move = (
+      direction: "in" | "out",
+      counterparty: string,
+      at: string
+    ) => ({
+      groupId: "00000000-0000-4000-8000-00000000b001",
+      direction,
+      amountRaw: "50000000",
+      counterparty,
+      at,
+    });
+    const list = GroupListSchema.parse({
+      groups: [
+        summary("00000000-0000-4000-8000-00000000b001", lisbon),
+        summary("00000000-0000-4000-8000-00000000b002", flat),
+      ],
+      movements: [
+        move("out", "shop", "2026-12-16T12:00:00.000Z"),
+        move("in", "tolu", "2026-12-16T11:00:00.000Z"),
+        move("out", me, "2026-12-16T10:00:00.000Z"),
+        move("in", me, "2026-12-16T09:00:00.000Z"),
+        move("out", flat, "2026-12-16T08:00:00.000Z"),
+        move("out", "cafe", "2026-12-01T08:00:00.000Z"),
+      ],
+    });
+    const since = Date.parse("2026-12-10T00:00:00.000Z");
+    expect(groupMoves(list, { self: me, since })).toEqual([
+      { at: Date.parse("2026-12-16T12:00:00.000Z"), delta: -50 },
+      { at: Date.parse("2026-12-16T11:00:00.000Z"), delta: 50 },
+    ]);
+    expect(groupMoves(list, { self: me, since: -Infinity })).toHaveLength(3);
+    expect(groupMoves(undefined, { self: me, since })).toEqual([]);
+    expect(GroupListSchema.parse({ groups: [] }).movements).toEqual([]);
   });
 
   it("turns dollars into raw USDC to the cent, without float drift", () => {

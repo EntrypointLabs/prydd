@@ -61,6 +61,7 @@ import {
 } from './groups-chain';
 import {
   ACTIVITY_LIMIT,
+  MOVEMENT_LIMIT,
   MAX_GROUPS_PER_USER,
   settledAs,
   shortAddress,
@@ -179,7 +180,7 @@ export class GroupsService {
 
   async list(userId: string) {
     const all = await this.records.forUser(userId);
-    if (!all.length) return { groups: [] };
+    if (!all.length) return { groups: [], movements: [] };
     const leaving = new Map<string, Leaving>();
     const left = new Set<string>();
     await Promise.all(
@@ -197,12 +198,17 @@ export class GroupsService {
       ),
     );
     const groups = all.filter((g) => !left.has(g.id));
-    if (!groups.length) return { groups: [] };
+    if (!groups.length) return { groups: [], movements: [] };
     const ids = groups.map((g) => g.id);
-    const [balances, others, memberCounts] = await Promise.all([
+    const [balances, others, memberCounts, movements] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(ids, userId),
       this.records.memberCounts(ids),
+      this.records.movements(
+        groups,
+        this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
+        MOVEMENT_LIMIT,
+      ),
     ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
@@ -226,6 +232,15 @@ export class GroupsService {
           leavingReadyAt: leave?.readyAt ?? null,
         });
       }),
+      // Every member's total includes all of a group's money, so whoever
+      // moves it moves everyone's total. The balance chart replays these.
+      movements: movements.map((m) => ({
+        groupId: m.groupId,
+        direction: m.direction,
+        amountRaw: m.amountRaw.toString(),
+        counterparty: m.counterparty,
+        at: m.at.toISOString(),
+      })),
     };
   }
 
