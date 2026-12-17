@@ -41,9 +41,12 @@ export default function NewGroupScreen() {
   const [checking, setChecking] = useState(false);
   const [personError, setPersonError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Held from the first tap until this screen is left, so a slow fetch of the
+  // new group between creating it and setting it up cannot make a second one.
+  const [submitting, setSubmitting] = useState(false);
   const preset = GROUP_PRESETS[kind];
   const full = people.length >= GROUP_MAX_OTHERS;
-  const busy = create.isPending || signer.busy;
+  const busy = submitting || create.isPending || signer.busy;
 
   const pickKind = (next: GroupKind) => {
     setKind(next);
@@ -82,6 +85,8 @@ export default function NewGroupScreen() {
   };
 
   const submit = async () => {
+    if (submitting) return;
+    setSubmitting(true);
     setError(null);
     let id: string;
     try {
@@ -96,6 +101,7 @@ export default function NewGroupScreen() {
       setError(
         e instanceof Error ? e.message : "The group was not made. Try again."
       );
+      setSubmitting(false);
       return;
     }
     // The group exists now, so leave this screen whatever happens next: the

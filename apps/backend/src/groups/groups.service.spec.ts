@@ -31,6 +31,10 @@ import type { NamesService } from '../names/names.service';
 import type { NamesStore } from '../names/names.store';
 import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import { PresenceProofRequiredError } from '../transfer/transfer.errors';
+import {
+  SendRefusedError,
+  type SendLimitsService,
+} from '../transfer/send-limits';
 import type { TransferService } from '../transfer/transfer.service';
 import type {
   Group,
@@ -224,6 +228,10 @@ function setup({
     ),
   };
   const transfers = { requirePaymentPresence: jest.fn() };
+  const sendLimits = {
+    assertAllowed: jest.fn().mockResolvedValue(undefined),
+    reserve: jest.fn().mockResolvedValue(undefined),
+  };
   const prepared = new InMemoryPreparedTxStore();
   const service = new GroupsService(
     records as unknown as GroupRecords,
@@ -235,6 +243,7 @@ function setup({
     prepared,
     transfers as unknown as TransferService,
     { getOrThrow: () => USDC.toBase58() } as unknown as ConfigService,
+    sendLimits as unknown as SendLimitsService,
   );
   return {
     service,
@@ -242,6 +251,7 @@ function setup({
     chain,
     spend,
     transfers,
+    sendLimits,
     members,
     compiled,
     recipient,
@@ -491,7 +501,7 @@ describe('GroupsService', () => {
     });
 
     it('saves a landed proposal on a retry when saving it failed, without sending it again', async () => {
-      const { service, chain, transfers, records } = setup();
+      const { service, chain, transfers, records, sendLimits } = setup();
       chain.readLimit.mockResolvedValue(limit(0n));
       const { transactionBase64 } = await service.preparePayment(
         'bayo',
@@ -508,12 +518,57 @@ describe('GroupsService', () => {
       ).resolves.toMatchObject({ signature: 'landed', status: 'waiting' });
       expect(chain.submit).toHaveBeenCalledTimes(1);
       expect(transfers.requirePaymentPresence).toHaveBeenCalledTimes(1);
+      expect(sendLimits.reserve).toHaveBeenCalledTimes(1);
       expect(records.insertPayment).toHaveBeenLastCalledWith(
         expect.objectContaining({ signature: 'landed', transactionIndex: 5n }),
       );
       await expect(
         service.submit('bayo', GROUP, transactionBase64, 'proof'),
       ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
+    });
+
+    it('counts a payment that opens the recipient account against the Send allowance', async () => {
+      const { service, spend, sendLimits, recipient } = setup();
+      spend.createDestinationTokenAccount.mockResolvedValue(
+        SystemProgram.transfer({
+          fromPubkey: new PublicKey(FEE_PAYER),
+          toPubkey: new PublicKey(FEE_PAYER),
+          lamports: 1,
+        }),
+      );
+      const { transactionBase64 } = await service.preparePayment(
+        'bayo',
+        GROUP,
+        pay('1000000'),
+      );
+      expect(sendLimits.assertAllowed).toHaveBeenCalledWith('bayo', {
+        destination: recipient,
+        opensAccount: true,
+      });
+      await service.submit('bayo', GROUP, transactionBase64, 'proof');
+      const [[userId, reserved]] = sendLimits.reserve.mock.calls as [
+        [
+          string,
+          { intentId: string; destination: string; opensAccount: boolean },
+        ],
+      ];
+      expect(userId).toBe('bayo');
+      expect(reserved.intentId).toMatch(/^group:/);
+      expect(reserved).toMatchObject({
+        destination: recipient,
+        opensAccount: true,
+      });
+    });
+
+    it('refuses a payment past the new recipient allowance before anything is signed', async () => {
+      const { service, spend, sendLimits } = setup();
+      sendLimits.assertAllowed.mockRejectedValue(
+        new SendRefusedError('NEW_RECIPIENT_LIMIT', 'Too many new recipients'),
+      );
+      await expect(
+        service.preparePayment('bayo', GROUP, pay('1000000')),
+      ).rejects.toMatchObject({ code: 'NEW_RECIPIENT_LIMIT' });
+      expect(spend.compile).not.toHaveBeenCalled();
     });
 
     it('records a proposal as waiting at its index', async () => {
@@ -537,7 +592,12 @@ describe('GroupsService', () => {
     });
 
     it('declines without a presence proof and records who declined', async () => {
-      const { service, transfers, records } = setup({ payments: [{}] });
+      const { service, chain, transfers, records, members } = setup({
+        payments: [{}],
+      });
+      chain.readProposals.mockResolvedValue(
+        new Map([[3n, proposal('Active', { rejected: [members[1].signer] })]]),
+      );
       const { transactionBase64 } = await service.prepareDecline(
         'chi',
         GROUP,
@@ -655,6 +715,53 @@ describe('GroupsService', () => {
       const [, close] = compiled.at(-1)!.instructions;
       expect(close.keys.map((k) => k.pubkey.toBase58())).toContain(FEE_PAYER);
       chain.readProposals.mockResolvedValue(new Map());
+      await expect(
+        service.submit('chi', GROUP, transactionBase64),
+      ).resolves.toMatchObject({ status: 'declined' });
+      expect(records.decide).toHaveBeenCalledWith(
+        PAYMENT,
+        expect.objectContaining({ status: 'declined', decidedBy: 'chi' }),
+      );
+    });
+
+    it('leaves a payment waiting when a vote finds it already closed by someone else', async () => {
+      const { service, chain, records } = setup({ payments: [{}] });
+      chain.readProposals.mockResolvedValue(
+        new Map([[3n, proposal('Active')]]),
+      );
+      const { transactionBase64 } = await service.prepareDecline(
+        'chi',
+        GROUP,
+        PAYMENT,
+      );
+      // Bayo approved, executed and closed it before this decline was saved.
+      chain.readProposals.mockResolvedValue(new Map());
+      await expect(
+        service.submit('chi', GROUP, transactionBase64),
+      ).resolves.toMatchObject({ status: 'waiting' });
+      expect(records.decide).not.toHaveBeenCalled();
+    });
+
+    it('records a decline that did not close the payment once the chain reads it rejected', async () => {
+      const { service, chain, records, members } = setup({ payments: [{}] });
+      chain.readProposals.mockResolvedValue(
+        new Map([[3n, proposal('Active')]]),
+      );
+      const { transactionBase64 } = await service.prepareDecline(
+        'chi',
+        GROUP,
+        PAYMENT,
+      );
+      chain.readProposals.mockResolvedValue(
+        new Map([
+          [
+            3n,
+            proposal('Rejected', {
+              rejected: [members[1].signer, members[2].signer],
+            }),
+          ],
+        ]),
+      );
       await expect(
         service.submit('chi', GROUP, transactionBase64),
       ).resolves.toMatchObject({ status: 'declined' });

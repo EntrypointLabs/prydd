@@ -4,6 +4,7 @@ import { DbModule } from '../db/db.module';
 import { NamesModule } from '../names/names.module';
 import { PreparedModule } from '../prepared/prepared.module';
 import { SettlementAuthorityModule } from '../settlement/settlement-authority.module';
+import { SendLimitsModule } from '../transfer/send-limits';
 import { TransferModule } from '../transfer/transfer.module';
 import { DrizzleGroupRecords, GROUP_RECORDS } from './group-records';
 import { GROUPS_CHAIN } from './groups-chain';
@@ -19,6 +20,7 @@ import { GroupsService } from './groups.service';
     PreparedModule,
     NamesModule,
     TransferModule,
+    SendLimitsModule,
   ],
   controllers: [GroupsController],
   providers: [

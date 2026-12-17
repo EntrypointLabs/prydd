@@ -106,7 +106,15 @@ export function useGroupSigner() {
       );
       if (!account || !wallet)
         return { status: "failed", message: "Your Account is not ready yet" };
-      const tx = readTransaction(Buffer.from(transactionBase64, "base64"));
+      let tx;
+      try {
+        tx = readTransaction(Buffer.from(transactionBase64, "base64"));
+      } catch {
+        return {
+          status: "failed",
+          message: "This request did not match what you approved",
+        };
+      }
       const base: GroupCheckBase = {
         feePayer: tx.message.staticAccountKeys[0]!,
         signer: new PublicKey(account.signers.primary),
@@ -302,13 +310,21 @@ export function useGroupSigner() {
           new PublicKey(group.settingsAddress),
           group.memberCount
         ).shared;
-        const info = await getSolanaConnection().getAccountInfo(
-          deriveGroupPaymentAddress(shared, transactionIndex),
-          "confirmed"
-        );
-        const proposed = info
-          ? readGroupPaymentMessage({ ...info, data: Buffer.from(info.data) })
-          : null;
+        let proposed: Uint8Array | null;
+        try {
+          const info = await getSolanaConnection().getAccountInfo(
+            deriveGroupPaymentAddress(shared, transactionIndex),
+            "confirmed"
+          );
+          proposed = info
+            ? readGroupPaymentMessage({ ...info, data: Buffer.from(info.data) })
+            : null;
+        } catch {
+          return {
+            status: "failed",
+            message: "Could not check this payment. Try again.",
+          };
+        }
         if (!proposed)
           return { status: "failed", message: "That payment has moved on." };
         return run(

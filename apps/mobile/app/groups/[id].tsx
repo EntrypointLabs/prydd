@@ -66,8 +66,12 @@ function GroupView({ group }: { group: GroupDetail }) {
     decision: "approve" | "decline"
   ) => {
     setDeciding(payment.id);
-    const outcome = await signer.decide(group, payment.id, decision);
-    setDeciding(null);
+    let outcome;
+    try {
+      outcome = await signer.decide(group, payment.id, decision);
+    } finally {
+      setDeciding(null);
+    }
     if (outcome.status === "sent")
       showToast(
         decision === "approve" ? "Approved and sent" : "Declined",

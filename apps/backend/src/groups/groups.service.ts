@@ -39,6 +39,7 @@ import {
   PREPARED_TX_TTL_SECONDS,
   type PreparedTxStore,
 } from '../prepared/prepared-tx.interface';
+import { SendLimitsService } from '../transfer/send-limits';
 import { TransferService } from '../transfer/transfer.service';
 import {
   GROUP_RECORDS,
@@ -89,6 +90,8 @@ type PaymentPin = {
   recipientLabel: string;
   note: string | null;
   transactionIndex: string | null;
+  /** Whether the fee payer opens the recipient's token account, at our rent. */
+  opensAccount: boolean;
 };
 
 /** What a prepared message was built to do, held until it comes back signed. */
@@ -101,7 +104,13 @@ type Pin = {
 } & (
   | { kind: 'setup'; final: boolean }
   | ({ kind: 'alone' | 'propose' } & PaymentPin)
-  | { kind: 'approve' | 'decline'; paymentId: string }
+  | { kind: 'approve'; paymentId: string }
+  | {
+      kind: 'decline';
+      paymentId: string;
+      /** The decline that settles the payment also closes it, in one go. */
+      closes: boolean;
+    }
 );
 
 interface Unsigned {
@@ -132,6 +141,7 @@ export class GroupsService {
     @Inject(PREPARED_TX_STORE) private readonly prepared: PreparedTxStore,
     private readonly transfers: TransferService,
     private readonly config: ConfigService,
+    private readonly sendLimits: SendLimitsService,
   ) {}
 
   async list(userId: string) {
@@ -409,6 +419,13 @@ export class GroupsService {
       destination,
       tokenProgram,
     });
+    // The recipient can close that account and keep the rent, so group
+    // payments count against the same allowance as a Send. There is no fee
+    // to pay past it here, so the payment is refused instead.
+    await this.sendLimits.assertAllowed(userId, {
+      destination,
+      opensAccount: open !== null,
+    });
     const unsigned = await this.spend.compile({
       instructions: open ? [open, ...payment] : payment,
     });
@@ -426,6 +443,7 @@ export class GroupsService {
       recipientLabel,
       note: input.note?.trim() || null,
       transactionIndex: transactionIndex?.toString() ?? null,
+      opensAccount: open !== null,
       lastValidBlockHeight: unsigned.lastValidBlockHeight,
     });
     this.logger.log(
@@ -464,13 +482,20 @@ export class GroupsService {
     if (!signature) {
       // The primary signer signs from a session without asking, so anything
       // that moves money also needs the device key, as a Send does.
-      if (pin.kind === 'alone' || pin.kind === 'propose')
+      if (pin.kind === 'alone' || pin.kind === 'propose') {
         await this.transfers.requirePaymentPresence(
           userId,
           groupId,
           signedTxBase64,
           presenceProof,
         );
+        await this.sendLimits.reserve(userId, {
+          intentId: key,
+          destination: pin.destination,
+          // Prepared before this was pinned: counted as the costly kind.
+          opensAccount: pin.opensAccount ?? true,
+        });
+      }
       if (pin.kind === 'approve')
         await this.transfers.requirePaymentPresence(
           userId,
@@ -537,7 +562,7 @@ export class GroupsService {
       case 'decline': {
         // In a bigger group one decline is a vote: the others can still
         // approve, so the payment only closes once the chain says so.
-        if (!(await this.settledByDecline(groupId, pin.paymentId)))
+        if (!pin.closes && !(await this.rejected(groupId, pin.paymentId)))
           return { signature, status: 'waiting', paymentId: pin.paymentId };
         await this.records.decide(pin.paymentId, {
           status: 'declined',
@@ -632,7 +657,9 @@ export class GroupsService {
 
     const unsigned = await this.spend.compile({ instructions });
     await this.pin(unsigned, {
-      kind,
+      ...(kind === 'approve'
+        ? { kind }
+        : { kind, closes: instructions.length > 1 }),
       groupId,
       userId,
       paymentId,
@@ -869,7 +896,12 @@ export class GroupsService {
   }
 
   /** Whether the proposal behind a payment is rejected, or closed after it. */
-  private async settledByDecline(groupId: string, paymentId: string) {
+  /**
+   * Whether a decline that did not close the payment still settled it. A
+   * proposal that is already gone says nothing: another member may have
+   * approved and closed it, and whoever closed it records the outcome.
+   */
+  private async rejected(groupId: string, paymentId: string) {
     const group = await this.records.find(groupId);
     const payment = await this.records.findPayment(groupId, paymentId);
     if (!group || payment?.transactionIndex == null) return false;
@@ -882,7 +914,7 @@ export class GroupsService {
         payment.transactionIndex,
       ])
     ).get(payment.transactionIndex);
-    return !proposal || proposal.status === 'Rejected';
+    return proposal?.status === 'Rejected';
   }
 
   private async membership(userId: string, groupId: string) {
