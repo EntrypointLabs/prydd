@@ -372,4 +372,52 @@ describePg('Group records, on PostgreSQL', () => {
       into.movements.find((m) => m.counterparty === 'shop')!.at,
     );
   });
+
+  it('counts what another group paid in, from the paying group', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const home = await group([ada, bayo]);
+    const trip = await group([bayo, chi]);
+    const paidAt = new Date(Date.now() - 2 * 3_600_000);
+    await records.insertPayment(
+      payment(trip.id, bayo, {
+        status: 'sent',
+        decidedAt: paidAt,
+        destination: home.vaultAddress,
+        amountRaw: 30_000_000n,
+      }),
+    );
+    await records.insertPayment(
+      payment(trip.id, bayo, {
+        transactionIndex: 2n,
+        destination: home.vaultAddress,
+      }),
+    );
+
+    expect(await records.movements([home], 'usdc', 10)).toEqual({
+      movements: [
+        expect.objectContaining({
+          groupId: home.id,
+          direction: 'in',
+          counterparty: trip.vaultAddress,
+          amountRaw: 30_000_000n,
+          at: paidAt,
+        }),
+      ],
+      completeAfter: null,
+    });
+    // A member of both sees it leave one group and reach the other.
+    expect(
+      (await records.movements([home, trip], 'usdc', 10)).movements,
+    ).toEqual([
+      expect.objectContaining({ groupId: trip.id, direction: 'out' }),
+      expect.objectContaining({ groupId: home.id, direction: 'in' }),
+    ]);
+    expect((await records.movements([home], 'usdc', 1)).completeAfter).toEqual(
+      paidAt,
+    );
+  });
 });

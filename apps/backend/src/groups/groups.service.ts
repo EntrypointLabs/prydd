@@ -181,7 +181,12 @@ export class GroupsService {
   async list(userId: string) {
     const all = await this.records.forUser(userId);
     if (!all.length)
-      return { groups: [], movements: [], movementsCompleteAfter: null };
+      return {
+        groups: [],
+        movements: [],
+        movementsCompleteAfter: null,
+        canCreate: true,
+      };
     const leaving = new Map<string, Leaving>();
     const left = new Set<string>();
     await Promise.all(
@@ -200,9 +205,14 @@ export class GroupsService {
     );
     const groups = all.filter((g) => !left.has(g.id));
     if (!groups.length)
-      return { groups: [], movements: [], movementsCompleteAfter: null };
+      return {
+        groups: [],
+        movements: [],
+        movementsCompleteAfter: null,
+        canCreate: true,
+      };
     const ids = groups.map((g) => g.id);
-    const [balances, others, memberCounts, moved] = await Promise.all([
+    const [balances, others, memberCounts, moved, counts] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(ids, userId),
       this.records.memberCounts(ids),
@@ -211,6 +221,7 @@ export class GroupsService {
         this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
         MOVEMENT_LIMIT,
       ),
+      this.records.countFor([userId]),
     ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
@@ -246,6 +257,9 @@ export class GroupsService {
       // The chart replays nothing older, so it never walks past a movement
       // the limit left out.
       movementsCompleteAfter: moved.completeAfter?.toISOString() ?? null,
+      // Counted the way creating one is checked: a group someone else is
+      // still setting up does not use up this member's room.
+      canCreate: (counts.get(userId) ?? 0) < MAX_GROUPS_PER_USER,
     };
   }
 

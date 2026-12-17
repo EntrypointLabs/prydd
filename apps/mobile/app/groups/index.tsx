@@ -14,8 +14,6 @@ import { useGroups } from "@/hooks/useGroups";
 import { doMoreItem } from "@/utils/doMore";
 import type { GroupSummary } from "@/utils/groups";
 
-const MAX_GROUPS = 10;
-
 export default function GroupsScreen() {
   const router = useRouter();
   const { data, isPending, isError, refetch } = useGroups();
@@ -46,7 +44,7 @@ export default function GroupsScreen() {
   return (
     <FeatureScreen
       footer={
-        data.groups.length < MAX_GROUPS ? (
+        data.canCreate ? (
           <PillButton title="New group" onPress={create} />
         ) : undefined
       }

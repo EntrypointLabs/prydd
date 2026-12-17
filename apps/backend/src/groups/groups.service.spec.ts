@@ -1220,8 +1220,22 @@ describe('GroupsService', () => {
         ],
         movements: [],
         movementsCompleteAfter: null,
+        canCreate: true,
       });
       expect(chain.tokenBalances).toHaveBeenCalledTimes(1);
+    });
+
+    it('says whether there is room for another group, counted the way creating one is', async () => {
+      const { service, records } = setup();
+      records.countFor.mockResolvedValue(new Map([['bayo', 9]]));
+      await expect(service.list('bayo')).resolves.toMatchObject({
+        canCreate: true,
+      });
+      expect(records.countFor).toHaveBeenLastCalledWith(['bayo']);
+      records.countFor.mockResolvedValue(new Map([['bayo', 10]]));
+      await expect(service.list('bayo')).resolves.toMatchObject({
+        canCreate: false,
+      });
     });
 
     it('lists the money moving in and out of the groups, for the balance chart', async () => {
@@ -1822,6 +1836,7 @@ describe('GroupsService', () => {
         groups: [],
         movements: [],
         movementsCompleteAfter: null,
+        canCreate: true,
       });
     });
 

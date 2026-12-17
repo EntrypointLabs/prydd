@@ -180,9 +180,10 @@ export interface GroupRecords {
   /** Ends the group for everyone in it. The payments it cancelled. */
   close(groupId: string, at: Date): Promise<GroupPayment[]>;
   /**
-   * The latest `limit` payments sent from these groups and the latest `limit`
-   * transfers of `mint` into them, newest first. A transfer in is known only
-   * when a Prydd Account sent it, from that Account's own record.
+   * The latest `limit` payments sent from these groups, the latest `limit`
+   * transfers of `mint` into them, and the latest `limit` payments other
+   * groups sent them, newest first. A transfer in is known only when a Prydd
+   * Account sent it, from that Account's own record.
    */
   movements(
     groups: Pick<Group, 'id' | 'vaultAddress'>[],
@@ -501,7 +502,8 @@ export class DrizzleGroupRecords implements GroupRecords {
     const byVault = new Map(groupsIn.map((g) => [g.vaultAddress, g.id]));
     const sentAt = sql<Date>`coalesce(${groupPayments.decidedAt}, ${groupPayments.createdAt})`;
     const receivedAt = sql<Date>`coalesce(${transfers.confirmedAt}, ${transfers.createdAt})`;
-    const [out, into] = await Promise.all([
+    const vaults = [...byVault.keys()];
+    const [out, into, fromGroups] = await Promise.all([
       this.db.client
         .select({
           groupId: groupPayments.groupId,
@@ -533,7 +535,7 @@ export class DrizzleGroupRecords implements GroupRecords {
         .from(transfers)
         .where(
           and(
-            inArray(transfers.toAddress, [...byVault.keys()]),
+            inArray(transfers.toAddress, vaults),
             eq(transfers.direction, 'SEND'),
             eq(transfers.status, 'CONFIRMED'),
             eq(transfers.mint, mint),
@@ -541,9 +543,29 @@ export class DrizzleGroupRecords implements GroupRecords {
         )
         .orderBy(desc(receivedAt))
         .limit(limit),
+      // A group's payments are kept only as the group's own, so what one
+      // group pays another is found from the paying side.
+      this.db.client
+        .select({
+          destination: groupPayments.destination,
+          from: groups.vaultAddress,
+          amountRaw: groupPayments.amountRaw,
+          decidedAt: groupPayments.decidedAt,
+          createdAt: groupPayments.createdAt,
+        })
+        .from(groupPayments)
+        .innerJoin(groups, eq(groups.id, groupPayments.groupId))
+        .where(
+          and(
+            inArray(groupPayments.destination, vaults),
+            eq(groupPayments.status, 'sent'),
+          ),
+        )
+        .orderBy(desc(sentAt))
+        .limit(limit),
     ]);
-    const movements = [
-      ...out.map(
+    const lists = [
+      out.map(
         (p): GroupMovement => ({
           groupId: p.groupId,
           direction: 'out',
@@ -552,7 +574,7 @@ export class DrizzleGroupRecords implements GroupRecords {
           at: p.decidedAt ?? p.createdAt,
         }),
       ),
-      ...into.map(
+      into.map(
         (t): GroupMovement => ({
           groupId: byVault.get(t.toAddress)!,
           direction: 'in',
@@ -561,17 +583,23 @@ export class DrizzleGroupRecords implements GroupRecords {
           at: t.confirmedAt ?? t.createdAt,
         }),
       ),
+      fromGroups.map(
+        (p): GroupMovement => ({
+          groupId: byVault.get(p.destination)!,
+          direction: 'in',
+          amountRaw: p.amountRaw,
+          counterparty: p.from,
+          at: p.decidedAt ?? p.createdAt,
+        }),
+      ),
     ];
     // Each list is newest first, so a full one may be missing what came
     // before its last entry.
-    const cuts = [
-      out.length === limit ? movements[out.length - 1].at.getTime() : null,
-      into.length === limit
-        ? movements[movements.length - 1].at.getTime()
-        : null,
-    ].filter((at): at is number => at !== null);
+    const cuts = lists
+      .filter((list) => list.length === limit)
+      .map((list) => list[list.length - 1].at.getTime());
     return {
-      movements: movements.sort((a, b) => b.at.getTime() - a.at.getTime()),
+      movements: lists.flat().sort((a, b) => b.at.getTime() - a.at.getTime()),
       completeAfter: cuts.length ? new Date(Math.max(...cuts)) : null,
     };
   }
