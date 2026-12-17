@@ -12,7 +12,8 @@ export const MAX_GROUPS_PER_USER = 10;
 export const ACTIVITY_LIMIT = 30;
 /**
  * How many movements each way the group list hands the balance chart. The
- * chart reaches back only as far as the personal history the app has loaded.
+ * chart reaches back only as far as both these and the personal history the
+ * app has loaded are complete.
  */
 export const MOVEMENT_LIMIT = 200;
 

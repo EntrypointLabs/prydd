@@ -165,8 +165,9 @@ export class GroupsService {
 
   async list(userId: string) {
     const groups = await this.records.forUser(userId);
-    if (!groups.length) return { groups: [], movements: [] };
-    const [balances, others, movements] = await Promise.all([
+    if (!groups.length)
+      return { groups: [], movements: [], movementsCompleteAfter: null };
+    const [balances, others, moved] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(
         groups.map((g) => g.id),
@@ -195,13 +196,16 @@ export class GroupsService {
       ),
       // Every member's total includes all of a group's money, so whoever
       // moves it moves everyone's total. The balance chart replays these.
-      movements: movements.map((m) => ({
+      movements: moved.movements.map((m) => ({
         groupId: m.groupId,
         direction: m.direction,
         amountRaw: m.amountRaw.toString(),
         counterparty: m.counterparty,
         at: m.at.toISOString(),
       })),
+      // The chart replays nothing older, so it never walks past a movement
+      // the limit left out.
+      movementsCompleteAfter: moved.completeAfter?.toISOString() ?? null,
     };
   }
 

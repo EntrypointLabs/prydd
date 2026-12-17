@@ -8,7 +8,7 @@ import { useTransfersInfinite } from "@/hooks/useTransfers";
 import { selectBalanceDelta } from "@/utils/balanceDelta";
 import { selectBalanceHistory } from "@/utils/balanceHistory";
 import type { BalanceDelta } from "@/utils/balanceDelta";
-import { groupMoves } from "@/utils/groups";
+import { groupMoves, groupMovesFrom } from "@/utils/groups";
 
 /**
  * Portfolio value over time for the chart. The walk itself is
@@ -28,22 +28,19 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
 
   return useMemo(() => {
     const rows = data?.pages.flatMap((page) => page.transfers) ?? [];
+    const personalFrom = !data
+      ? Infinity
+      : hasNextPage
+        ? Math.min(...rows.map((r) => Date.parse(r.confirmedAt ?? r.createdAt)))
+        : -Infinity;
     return selectBalanceHistory(rows, {
       currentTotal,
       pricesByMint,
       decimalsByMint,
       now,
       internal: new Set(groups?.groups.map((g) => g.vaultAddress)),
-      moves: groupMoves(groups, {
-        self: account?.address,
-        since: !data
-          ? Infinity
-          : hasNextPage
-            ? Math.min(
-                ...rows.map((r) => Date.parse(r.confirmedAt ?? r.createdAt))
-              )
-            : -Infinity,
-      }),
+      moves: groupMoves(groups, { self: account?.address }),
+      from: Math.max(personalFrom, groupMovesFrom(groups)),
     });
   }, [
     data,

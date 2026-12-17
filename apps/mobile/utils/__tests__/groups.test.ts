@@ -4,6 +4,7 @@ import {
   GroupDetailSchema,
   GroupListSchema,
   groupMoves,
+  groupMovesFrom,
   groupsUsd,
   looksLikeAddress,
   normaliseName,
@@ -36,12 +37,13 @@ describe("group money", () => {
       waitingCount: 0,
     });
     expect(groupsUsd(undefined)).toBeNull();
-    expect(groupsUsd({ groups: [], movements: [] })).toBe(0);
+    expect(groupsUsd(GroupListSchema.parse({ groups: [] }))).toBe(0);
     expect(
-      groupsUsd({
-        groups: [summary("1240500000"), summary("2880000000")],
-        movements: [],
-      })
+      groupsUsd(
+        GroupListSchema.parse({
+          groups: [summary("1240500000"), summary("2880000000")],
+        })
+      )
     ).toBe(4120.5);
   });
 
@@ -85,14 +87,26 @@ describe("group money", () => {
         move("out", "cafe", "2026-12-01T08:00:00.000Z"),
       ],
     });
-    const since = Date.parse("2026-12-10T00:00:00.000Z");
-    expect(groupMoves(list, { self: me, since })).toEqual([
+    expect(groupMoves(list, { self: me })).toEqual([
       { at: Date.parse("2026-12-16T12:00:00.000Z"), delta: -50 },
       { at: Date.parse("2026-12-16T11:00:00.000Z"), delta: 50 },
+      { at: Date.parse("2026-12-01T08:00:00.000Z"), delta: -50 },
     ]);
-    expect(groupMoves(list, { self: me, since: -Infinity })).toHaveLength(3);
-    expect(groupMoves(undefined, { self: me, since })).toEqual([]);
+    expect(groupMoves(undefined, { self: me })).toEqual([]);
     expect(GroupListSchema.parse({ groups: [] }).movements).toEqual([]);
+  });
+
+  it("says from when the movements it was given are all there", () => {
+    const cut = "2026-12-10T00:00:00.000Z";
+    expect(
+      groupMovesFrom(
+        GroupListSchema.parse({ groups: [], movementsCompleteAfter: cut })
+      )
+    ).toBe(Date.parse(cut) + 1);
+    expect(groupMovesFrom(GroupListSchema.parse({ groups: [] }))).toBe(
+      -Infinity
+    );
+    expect(groupMovesFrom(undefined)).toBe(-Infinity);
   });
 
   it("turns dollars into raw USDC to the cent, without float drift", () => {
