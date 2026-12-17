@@ -8,6 +8,12 @@ export interface HistoryInputs {
   pricesByMint: Record<string, number>;
   decimalsByMint: Record<string, number>;
   now: number;
+  /**
+   * Accounts whose money is already inside `currentTotal`, the Consumer's
+   * groups. A transfer to or from one moves money within the total, not in
+   * or out of it.
+   */
+  internal?: ReadonlySet<string>;
 }
 
 /** Decimals for a mint the balance read never returned. USDC's, the common case. */
@@ -27,12 +33,18 @@ const FALLBACK_DECIMALS = 6;
  */
 export function selectBalanceHistory(
   rows: TransferRow[],
-  { currentTotal, pricesByMint, decimalsByMint, now }: HistoryInputs
+  { currentTotal, pricesByMint, decimalsByMint, now, internal }: HistoryInputs
 ): BalancePoint[] {
   if (currentTotal === null || rows.length === 0) return [];
 
   const confirmed = rows
     .filter((row) => row.status === "CONFIRMED")
+    .filter(
+      (row) =>
+        !internal?.has(
+          row.direction === "SEND" ? row.toAddress : row.fromAddress
+        )
+    )
     .map((row) => {
       // The row's own frozen value first. It is stored precisely so history
       // survives the Consumer selling the asset: the holdings-derived price and

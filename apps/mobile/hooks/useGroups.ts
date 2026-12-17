@@ -20,7 +20,7 @@ import { useAccount } from "@/hooks/useAccount";
 import { useUserId } from "@/hooks/useUserId";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { signPresenceProof } from "@/modules/hardware-key/src/presence";
-import { apiClient, apiErrorCode } from "@/utils/apiClient";
+import { apiClient, apiErrorCode, apiErrorMessage } from "@/utils/apiClient";
 import { getSolanaConnection } from "@/utils/chainReads";
 import { getUsdcMint } from "@/utils/cluster";
 import {
@@ -185,7 +185,16 @@ export function useGroupSigner() {
       track(async (): Promise<GroupOutcome> => {
         if (SEED_DEMO) return { status: "sent" };
         for (let i = 0; i < 8; i++) {
-          const next = await apiClient.prepareGroupSetup(group.id);
+          let next;
+          try {
+            next = await apiClient.prepareGroupSetup(group.id);
+          } catch (error) {
+            return {
+              status: "failed",
+              message:
+                apiErrorMessage(error) ?? "Setup did not finish. Try again.",
+            };
+          }
           if (next.done) {
             void queries.invalidateQueries({ queryKey: GROUPS });
             return { status: "sent" };

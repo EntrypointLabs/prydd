@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 
 import type { BalancePoint } from "@/components/ui/organisms/BalanceChart";
 import { useBalances } from "@/hooks/useBalances";
+import { useGroups } from "@/hooks/useGroups";
 import { useTransfersInfinite } from "@/hooks/useTransfers";
 import { selectBalanceDelta } from "@/utils/balanceDelta";
 import { selectBalanceHistory } from "@/utils/balanceHistory";
@@ -20,6 +21,7 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
   // Stable per mount: Date.now() inside the memo is an impure render.
   const [now] = useState(() => Date.now());
   const { data } = useTransfersInfinite();
+  const { data: groups } = useGroups();
 
   return useMemo(() => {
     const rows = data?.pages.flatMap((page) => page.transfers) ?? [];
@@ -28,8 +30,9 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
       pricesByMint,
       decimalsByMint,
       now,
+      internal: new Set(groups?.groups.map((g) => g.vaultAddress)),
     });
-  }, [data, currentTotal, decimalsByMint, pricesByMint, now]);
+  }, [data, groups, currentTotal, decimalsByMint, pricesByMint, now]);
 }
 
 export function useBalanceDelta(history: BalancePoint[]): BalanceDelta | null {

@@ -1,5 +1,9 @@
 import type { PublicKey } from '@solana/web3.js';
-import type { ProposalState, SpendingLimit } from '@prydd/smart-account';
+import type {
+  GroupAccountTerms,
+  ProposalState,
+  SpendingLimit,
+} from '@prydd/smart-account';
 
 export const GROUPS_CHAIN = Symbol('GroupsChain');
 
@@ -33,6 +37,14 @@ export interface GroupsChain {
     policies: string[],
     memberCount: number,
   ): Promise<GroupSetupState>;
+  /**
+   * Why the group's accounts are not exactly what setup makes, or null.
+   * `membersAdded` says whether the step adding the other members landed.
+   */
+  checkAccounts(
+    terms: GroupAccountTerms,
+    membersAdded: boolean,
+  ): Promise<string | null>;
   /** Each owner's balance in its associated account for `mint`; missing means none. */
   tokenBalances(
     owners: string[],

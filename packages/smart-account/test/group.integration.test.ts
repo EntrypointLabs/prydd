@@ -10,6 +10,7 @@ import {
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
+  type AccountInfo,
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
@@ -32,11 +33,14 @@ import {
   buildProposeGroupPayment,
   buildProvisionGroup,
   buildSpend,
+  checkGroupAccounts,
   decodeProposal,
   deriveGroupPaymentAddress,
   groupPaymentMessage,
   readGroupPaymentMessage,
   type AccountAddresses,
+  type GroupAccounts,
+  type GroupAccountTerms,
   type GroupPolicies,
 } from "../src/index.js";
 import { transferChecked } from "../src/spend.js";
@@ -147,7 +151,25 @@ function decode<T>(svm: LiteSVM, address: PublicKey, from: unknown): T {
   })[0];
 }
 
-function group(memberCount: number): Group {
+interface Tamper {
+  /** Run by the creator, alone, before provisioning starts. */
+  before?: (g: {
+    addresses: AccountAddresses;
+    members: Keypair[];
+    payer: Keypair;
+  }) => TransactionInstruction[];
+  /** Sent in place of the first provisioning step. */
+  firstStep?: (g: {
+    addresses: AccountAddresses;
+    members: Keypair[];
+    payer: Keypair;
+    mint: PublicKey;
+  }) => TransactionInstruction;
+  /** Stops before the step that adds the other members. */
+  withoutClosing?: boolean;
+}
+
+function group(memberCount: number, tamper: Tamper = {}): Group {
   const svm = new LiteSVM().withLegacyRent();
   svm.addProgramFromFile(PROGRAM_ADDRESS, PROGRAM_SO);
   const raw = JSON.parse(readFileSync(PROGRAM_CONFIG, "utf8"));
@@ -191,8 +213,22 @@ function group(memberCount: number): Group {
     timeLockSeconds: TIME_LOCK,
   });
   ok(svm, payer, [instruction], []);
+  for (const ix of tamper.before?.({ addresses, members, payer }) ?? [])
+    ok(svm, payer, [ix], [members[0]!]);
+  const run = tamper.withoutClosing ? steps.slice(0, -1) : steps;
   const provisionSize = Math.max(
-    ...steps.map((step) => ok(svm, payer, [step], [members[0]!])),
+    ...run.map((step, i) =>
+      ok(
+        svm,
+        payer,
+        [
+          i === 0 && tamper.firstStep
+            ? tamper.firstStep({ addresses, members, payer, mint })
+            : step,
+        ],
+        [members[0]!],
+      ),
+    ),
   );
 
   const cash = associatedTokenAddress(addresses.vault, mint, TOKEN_PROGRAM);
@@ -261,6 +297,110 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
     );
     console.info(
       `provision for ${count} members: largest step ${g.provisionSize} bytes`,
+    );
+  });
+
+  function groupAccounts(g: Group, extra: PublicKey[] = []): GroupAccounts {
+    const read = (address: PublicKey) => {
+      const account = g.svm.getAccount(address);
+      return account
+        ? ({
+            ...account,
+            data: Buffer.from(account.data),
+          } as AccountInfo<Buffer>)
+        : null;
+    };
+    const attached = [...g.policies.limits, g.policies.shared, ...extra];
+    return {
+      settings: read(g.addresses.settings),
+      attached: attached.flatMap((address) => {
+        const info = read(address);
+        return info ? [{ address, info }] : [];
+      }),
+    };
+  }
+
+  const termsOf = (g: Group): GroupAccountTerms => ({
+    settings: g.addresses.settings,
+    signers: g.members.map((m) => m.publicKey),
+    dailyLimit: DAILY,
+    mint: g.mint,
+    timeLockSeconds: TIME_LOCK,
+  });
+
+  it("accepts a group exactly as setup made it, before and after it is spent from", () => {
+    const g = group(3);
+    expect(checkGroupAccounts(groupAccounts(g), termsOf(g), true)).toBeNull();
+    ok(g.svm, g.payer, [memberSpend(g, 0, 20_000_000n)], [g.members[0]!]);
+    expect(checkGroupAccounts(groupAccounts(g), termsOf(g), true)).toBeNull();
+
+    const early = group(3, { withoutClosing: true });
+    expect(
+      checkGroupAccounts(groupAccounts(early), termsOf(early), false),
+    ).toBeNull();
+    expect(
+      checkGroupAccounts(groupAccounts(early), termsOf(early), true),
+    ).not.toBeNull();
+  });
+
+  it("refuses a group whose creator wrote their own limit before setup ran", () => {
+    const g = group(3, {
+      firstStep: ({ addresses, members, payer, mint }) =>
+        buildProvisionGroup({
+          addresses,
+          members: members.map((m, i) => ({
+            signer: m.publicKey,
+            maxPerPeriod: i === 0 ? 1_000_000_000_000n : DAILY,
+            period: "Daily",
+          })),
+          mint,
+          feePayer: payer.publicKey,
+          timeLockSeconds: TIME_LOCK,
+        }).steps[0]!,
+    });
+    expect(checkGroupAccounts(groupAccounts(g), termsOf(g), true)).toBe(
+      `Policy ${g.policies.limits[0]!.toBase58()} is not the one setup creates`,
+    );
+  });
+
+  it("refuses a group whose creator added a key of their own", () => {
+    const extra = Keypair.generate().publicKey;
+    const g = group(2, {
+      before: ({ addresses, members, payer }) => [
+        instructions.executeSettingsTransactionSync({
+          settingsPda: addresses.settings,
+          signers: [members[0]!.publicKey],
+          actions: [
+            {
+              __kind: "AddSigner",
+              newSigner: { key: extra, permissions: types.Permissions.all() },
+            },
+          ],
+          feePayer: payer.publicKey,
+        }),
+      ],
+    });
+    expect(checkGroupAccounts(groupAccounts(g), termsOf(g), true)).toBe(
+      "The group's signers are not its members",
+    );
+  });
+
+  it("refuses a group holding anything setup did not create", () => {
+    const g = group(2);
+    expect(
+      checkGroupAccounts(
+        groupAccounts(g, [Keypair.generate().publicKey]),
+        termsOf(g),
+        true,
+      ),
+    ).toBeNull();
+    const read = groupAccounts(g);
+    read.attached.push({
+      address: Keypair.generate().publicKey,
+      info: read.attached[0]!.info,
+    });
+    expect(checkGroupAccounts(read, termsOf(g), true)).toBe(
+      "The group holds accounts setup did not create",
     );
   });
 

@@ -117,8 +117,9 @@ type Pin = {
   | {
       kind: 'approve';
       paymentId: string;
-      /** The recipient, when the fee payer opens their token account again. */
-      reopens?: string;
+      destination: string;
+      /** Whether the fee payer opens the recipient's token account again. */
+      opensAccount: boolean;
     }
   | {
       kind: 'decline';
@@ -343,6 +344,11 @@ export class GroupsService {
     const next = steps.findIndex(
       (step) => !applied(step, policyAddresses, state),
     );
+    // Setup builds on whatever it finds, and until the others are added the
+    // creator could have written anything into the group: check it all
+    // before they join, and again before anyone can put money in.
+    if (next < 0 || next === steps.length - 1)
+      await this.assertUntouched(group, members, mint, next < 0);
     if (next < 0) {
       await this.records.activate(group.id, new Date());
       this.logger.log(`group.active group_id=${group.id}`);
@@ -525,12 +531,12 @@ export class GroupsService {
             signedTxBase64,
             presenceProof,
           );
-          if (pin.reopens)
-            await this.sendLimits.reserve(userId, {
-              intentId: key,
-              destination: pin.reopens,
-              opensAccount: true,
-            });
+          // Approving is what sends it, so it is the approver's send.
+          await this.sendLimits.reserve(userId, {
+            intentId: key,
+            destination: pin.destination,
+            opensAccount: pin.opensAccount,
+          });
         }
 
         sent = await this.chain.send(signedTxBase64);
@@ -628,6 +634,32 @@ export class GroupsService {
         return { signature, status: 'declined', paymentId: pin.paymentId };
       }
     }
+  }
+
+  private async assertUntouched(
+    group: Group,
+    members: GroupMember[],
+    mint: PublicKey,
+    membersAdded: boolean,
+  ) {
+    const problem = await this.chain.checkAccounts(
+      {
+        settings: new PublicKey(group.settingsAddress),
+        signers: members.map((m) => new PublicKey(m.signer)),
+        dailyLimit: group.dailyLimitRaw,
+        mint,
+        timeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+      },
+      membersAdded,
+    );
+    if (!problem) return;
+    this.logger.warn(
+      `group.setup_invalid group_id=${group.id} members_added=${membersAdded}: ${problem}`,
+    );
+    throw new GroupError(
+      'GROUP_SETUP_INVALID',
+      "This group was changed outside Prydd, so it can't be finished. Start a new group.",
+    );
   }
 
   /**
@@ -735,7 +767,7 @@ export class GroupsService {
     const transactionIndex = waiting.transactionIndex!;
     const signer = new PublicKey(me.signer);
     let instructions: TransactionInstruction[];
-    let reopens: string | undefined;
+    let opensAccount = false;
     if (kind === 'approve') {
       const { mint, tokenProgram } = await this.usdc();
       // An empty account can be closed by its owner at any time, so the one
@@ -745,13 +777,11 @@ export class GroupsService {
         destination: waiting.destination,
         tokenProgram,
       });
-      if (open) {
-        reopens = waiting.destination;
-        await this.sendLimits.assertAllowed(userId, {
-          destination: reopens,
-          opensAccount: true,
-        });
-      }
+      opensAccount = open !== null;
+      await this.sendLimits.assertAllowed(userId, {
+        destination: waiting.destination,
+        opensAccount,
+      });
       instructions = [
         ...(open ? [open] : []),
         ...buildApproveGroupPayment({
@@ -793,7 +823,7 @@ export class GroupsService {
     const unsigned = await this.spend.compile({ instructions });
     await this.pin(unsigned, {
       ...(kind === 'approve'
-        ? { kind, ...(reopens ? { reopens } : {}) }
+        ? { kind, destination: waiting.destination, opensAccount }
         : { kind, closes: instructions.length > 1 }),
       groupId,
       userId,
@@ -1129,6 +1159,7 @@ function summary(group: Group, balance: bigint, waitingCount: number) {
     art: group.art,
     status: group.status,
     memberCount: group.memberCount,
+    vaultAddress: group.vaultAddress,
     balanceRaw: balance.toString(),
     waitingCount,
   };
@@ -1151,7 +1182,6 @@ function applied(
     : state.membersAdded;
 }
 
-/** Rejections that leave too few members to reach the threshold. */
 /**
  * Together inside the five minutes a prepared transaction is kept, with room
  * for each check to wait out the transaction's last valid block.
@@ -1179,6 +1209,7 @@ function needsVote(
   return payment.proposedBy !== me.userId && !voteOf(proposal, me.signer);
 }
 
+/** Rejections that leave too few members to reach the threshold. */
 function rejectionsToSettle(group: Group): number {
   return group.memberCount - GROUP_THRESHOLD + 1;
 }

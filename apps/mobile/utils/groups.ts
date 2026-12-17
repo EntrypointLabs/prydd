@@ -52,6 +52,7 @@ export const GroupSummarySchema = z.object({
   art,
   status: z.enum(["setting-up", "active"]),
   memberCount: z.number().int().positive(),
+  vaultAddress: z.string(),
   balanceRaw: integer,
   waitingCount: z.number().int().nonnegative(),
 });
@@ -106,7 +107,6 @@ export type GroupMember = z.infer<typeof GroupMemberSchema>;
 
 export const GroupDetailSchema = GroupSummarySchema.extend({
   settingsAddress: z.string(),
-  vaultAddress: z.string(),
   dailyLimitRaw: integer,
   myRemainingTodayRaw: integer,
   members: z.array(GroupMemberSchema),

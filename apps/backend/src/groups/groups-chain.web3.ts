@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import {
   buildCloseGroupPayment,
   buildCreateGroup,
+  checkGroupAccounts,
   decodeProposal,
   decodeSpendingLimit,
   deriveProposalAddress,
@@ -24,6 +25,8 @@ import {
   nextSettingsSeed,
   PROGRAM_ID,
   readTransaction,
+  type GroupAccounts,
+  type GroupAccountTerms,
   type ProposalState,
 } from '@prydd/smart-account';
 
@@ -153,6 +156,37 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
       membersAdded:
         settings.signers.length === memberCount && settings.timeLockSeconds > 0,
     };
+  }
+
+  async checkAccounts(
+    terms: GroupAccountTerms,
+    membersAdded: boolean,
+  ): Promise<string | null> {
+    let read: GroupAccounts;
+    try {
+      // Every account type the program makes names its settings first.
+      const [settings, attached] = await Promise.all([
+        this.rpc.getAccountInfo(terms.settings, 'confirmed'),
+        this.rpc.getProgramAccounts(PROGRAM_ID, {
+          commitment: 'confirmed',
+          filters: [
+            { memcmp: { offset: 8, bytes: terms.settings.toBase58() } },
+          ],
+        }),
+      ]);
+      read = {
+        settings,
+        attached: attached.map(({ pubkey, account }) => ({
+          address: pubkey,
+          info: account,
+        })),
+      };
+    } catch (cause) {
+      throw chainFailed(
+        `Could not read the group's accounts: ${describe(cause)}`,
+      );
+    }
+    return checkGroupAccounts(read, terms, membersAdded);
   }
 
   async tokenBalances(

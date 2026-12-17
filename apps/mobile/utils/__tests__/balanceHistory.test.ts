@@ -35,6 +35,29 @@ const inputs = {
 };
 
 describe("selectBalanceHistory", () => {
+  it("leaves out money moved between the Account and the Consumer's groups", () => {
+    const group = "GroupVault1111111111111111111111111111111111";
+    const rows = [
+      row({ id: "in", fromAddress: "someone" }),
+      row({
+        id: "to-group",
+        direction: "SEND",
+        toAddress: group,
+        amountRaw: "5000000",
+        confirmedAt: new Date(DEPOSIT_AT + 60_000).toISOString(),
+      }),
+      row({
+        id: "from-group",
+        fromAddress: group,
+        amountRaw: "2000000",
+        confirmedAt: new Date(DEPOSIT_AT + 120_000).toISOString(),
+      }),
+    ];
+    expect(
+      selectBalanceHistory(rows, { ...inputs, internal: new Set([group]) })
+    ).toEqual(selectBalanceHistory([rows[0]!], inputs));
+  });
+
   it("does not anchor history to an incomplete portfolio while Earn is unknown", () => {
     expect(
       selectBalanceHistory([row()], { ...inputs, currentTotal: null })

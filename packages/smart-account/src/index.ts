@@ -255,3 +255,9 @@ export {
   type GroupCheck,
   type GroupCheckBase,
 } from "./group-verify.js";
+
+export {
+  checkGroupAccounts,
+  type GroupAccounts,
+  type GroupAccountTerms,
+} from "./group-check.js";

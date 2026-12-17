@@ -29,6 +29,7 @@ describe("group money", () => {
       art: "travel" as const,
       status: "active" as const,
       memberCount: 3,
+      vaultAddress: "GroupVault1111111111111111111111111111111111",
       balanceRaw,
       waitingCount: 0,
     });

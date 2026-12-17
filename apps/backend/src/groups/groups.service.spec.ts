@@ -175,6 +175,7 @@ function setup({
       signature: 'created',
     }),
     readSetup: jest.fn(),
+    checkAccounts: jest.fn().mockResolvedValue(null),
     tokenBalances: jest.fn((owners: string[]) =>
       Promise.resolve(new Map(owners.map((o) => [o, balance]))),
     ),
@@ -747,16 +748,39 @@ describe('GroupsService', () => {
       expect(spend.compile).not.toHaveBeenCalled();
     });
 
-    it('counts nothing when the account is still there', async () => {
-      const { service, sendLimits } = setup({ payments: [{}] });
+    it('still holds the approver to their send restrictions when the account is there', async () => {
+      const recipient = key();
+      const { service, sendLimits } = setup({
+        payments: [{ destination: recipient }],
+      });
       const { transactionBase64 } = await service.prepareApprove(
         'chi',
         GROUP,
         PAYMENT,
       );
+      expect(sendLimits.assertAllowed).toHaveBeenCalledWith('chi', {
+        destination: recipient,
+        opensAccount: false,
+      });
       await service.submit('chi', GROUP, transactionBase64, 'proof');
-      expect(sendLimits.assertAllowed).not.toHaveBeenCalled();
-      expect(sendLimits.reserve).not.toHaveBeenCalled();
+      expect(sendLimits.reserve).toHaveBeenCalledWith(
+        'chi',
+        expect.objectContaining({
+          destination: recipient,
+          opensAccount: false,
+        }),
+      );
+    });
+
+    it('refuses an approver whose sending is blocked', async () => {
+      const { service, sendLimits, spend } = setup({ payments: [{}] });
+      sendLimits.assertAllowed.mockRejectedValue(
+        new SendRefusedError('SENDS_BLOCKED', 'Sending is paused.'),
+      );
+      await expect(
+        service.prepareApprove('chi', GROUP, PAYMENT),
+      ).rejects.toBeInstanceOf(SendRefusedError);
+      expect(spend.compile).not.toHaveBeenCalled();
     });
   });
 
@@ -1133,6 +1157,48 @@ describe('GroupsService', () => {
       await expect(service.prepareSetup('ada', GROUP)).resolves.toMatchObject({
         step: 1,
       });
+    });
+
+    it('checks the group was not changed outside Prydd before adding the members', async () => {
+      const { service, chain, spend } = setup({ status: 'setting-up' });
+      chain.readSetup.mockResolvedValue({
+        policies: new Set(
+          [...policies.limits, policies.shared].map((p) => p.toBase58()),
+        ),
+        membersAdded: false,
+      });
+      chain.checkAccounts.mockResolvedValue(
+        'Policy is not the one setup creates',
+      );
+      await expect(service.prepareSetup('ada', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_SETUP_INVALID',
+      });
+      expect(chain.checkAccounts).toHaveBeenCalledWith(
+        expect.objectContaining({
+          settings: addresses.settings,
+          dailyLimit: 50_000_000n,
+        }),
+        false,
+      );
+      expect(spend.compile).not.toHaveBeenCalled();
+    });
+
+    it('does not finish a group changed outside Prydd', async () => {
+      const { service, chain, records } = setup({ status: 'setting-up' });
+      chain.readSetup.mockResolvedValue({
+        policies: new Set(
+          [...policies.limits, policies.shared].map((p) => p.toBase58()),
+        ),
+        membersAdded: true,
+      });
+      chain.checkAccounts.mockResolvedValue(
+        "The group's signers are not its members",
+      );
+      await expect(service.prepareSetup('ada', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_SETUP_INVALID',
+      });
+      expect(chain.checkAccounts).toHaveBeenCalledWith(expect.anything(), true);
+      expect(records.activate).not.toHaveBeenCalled();
     });
 
     it('is the creator’s alone', async () => {

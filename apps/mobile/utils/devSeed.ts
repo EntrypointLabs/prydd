@@ -1157,6 +1157,7 @@ const summaryOf = (g: GroupDetail): GroupSummary => ({
   art: g.art,
   status: g.status,
   memberCount: g.memberCount,
+  vaultAddress: g.vaultAddress,
   balanceRaw: g.balanceRaw,
   waitingCount: g.waiting.filter((p) => !p.proposedBy.isMe && !p.myVote).length,
 });

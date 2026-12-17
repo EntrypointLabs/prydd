@@ -176,36 +176,18 @@ export function buildProvisionGroup({
 } {
   assertGroupMembers(members);
   const [creator, ...others] = members;
-  const seeds = groupPolicySeeds(members.length);
   const policies = deriveGroupPolicies(addresses.settings, members.length);
-  const signers = members.map((m) => m.signer);
-
-  const limits = members.map((member, i) => ({
-    action: memberLimitAction(seeds.limits[i]!, member, mint),
-    policy: policies.limits[i]!,
-  }));
-  const shared = {
-    action: {
-      __kind: "PolicyCreate",
-      seed: seeds.shared,
-      policyCreationPayload: sharedPayload(),
-      signers: signers.map((key) => ({ key, permissions: Permissions.all() })),
-      threshold: GROUP_THRESHOLD,
-      timeLock: 0,
-      startTimestamp: null,
-      expirationArgs: null,
-    } satisfies generated.SettingsAction,
-    policy: policies.shared,
-  };
-  const policySteps = chunk([...limits, shared], POLICIES_PER_STEP).map(
-    (batch) =>
-      settingsStep(
-        addresses,
-        creator!.signer,
-        feePayer,
-        batch.map((b) => b.action),
-        batch.map((b) => b.policy),
-      ),
+  const policySteps = chunk(
+    groupPolicyCreates(addresses.settings, members, mint),
+    POLICIES_PER_STEP,
+  ).map((batch) =>
+    settingsStep(
+      addresses,
+      creator!.signer,
+      feePayer,
+      batch.map((b) => b.action),
+      batch.map((b) => b.policy),
+    ),
   );
   const closing = settingsStep(
     addresses,
@@ -224,6 +206,43 @@ export function buildProvisionGroup({
     [],
   );
   return { policies, steps: [...policySteps, closing] };
+}
+
+export type GroupPolicyCreate = Extract<
+  generated.SettingsAction,
+  { __kind: "PolicyCreate" }
+>;
+
+/** Every policy provisioning creates, each with the action that creates it. */
+export function groupPolicyCreates(
+  settings: PublicKey,
+  members: readonly GroupMemberTerms[],
+  mint: PublicKey,
+): { policy: PublicKey; action: GroupPolicyCreate }[] {
+  const seeds = groupPolicySeeds(members.length);
+  const policies = deriveGroupPolicies(settings, members.length);
+  return [
+    ...members.map((member, i) => ({
+      action: memberLimitAction(seeds.limits[i]!, member, mint),
+      policy: policies.limits[i]!,
+    })),
+    {
+      action: {
+        __kind: "PolicyCreate",
+        seed: seeds.shared,
+        policyCreationPayload: sharedPayload(),
+        signers: members.map((m) => ({
+          key: m.signer,
+          permissions: Permissions.all(),
+        })),
+        threshold: GROUP_THRESHOLD,
+        timeLock: 0,
+        startTimestamp: null,
+        expirationArgs: null,
+      },
+      policy: policies.shared,
+    },
+  ];
 }
 
 /**
@@ -264,7 +283,7 @@ function memberLimitAction(
   seed: bigint,
   member: GroupMemberTerms,
   mint: PublicKey,
-): generated.SettingsAction {
+): GroupPolicyCreate {
   return {
     __kind: "PolicyCreate",
     seed,
