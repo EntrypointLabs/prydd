@@ -1,6 +1,7 @@
 import {
   dollarsToRaw,
   GroupDetailSchema,
+  groupsUsd,
   looksLikeAddress,
   normaliseName,
   personLabel,
@@ -8,6 +9,24 @@ import {
 } from "../groups";
 
 describe("group money", () => {
+  it("totals the groups in dollars, and knows nothing before they are read", () => {
+    const summary = (balanceRaw: string) => ({
+      id: "00000000-0000-4000-8000-00000000b001",
+      name: "Lisbon",
+      kind: "trip" as const,
+      art: "travel" as const,
+      status: "active" as const,
+      memberCount: 3,
+      balanceRaw,
+      waitingCount: 0,
+    });
+    expect(groupsUsd(undefined)).toBeNull();
+    expect(groupsUsd({ groups: [] })).toBe(0);
+    expect(
+      groupsUsd({ groups: [summary("1240500000"), summary("2880000000")] })
+    ).toBe(4120.5);
+  });
+
   it("turns dollars into raw USDC to the cent, without float drift", () => {
     expect(dollarsToRaw(200)).toBe("200000000");
     expect(dollarsToRaw(0.1 + 0.2)).toBe("300000");

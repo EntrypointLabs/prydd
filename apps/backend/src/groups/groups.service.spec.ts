@@ -495,9 +495,17 @@ describe('GroupsService', () => {
           proposedBy: 'bayo',
         }),
       );
+      // The reply was lost and the phone sent the same transaction again.
       await expect(
         service.submit('bayo', GROUP, transactionBase64, 'proof'),
-      ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
+      ).resolves.toEqual({
+        signature: 'landed',
+        status: 'sent',
+        paymentId: 'new-payment',
+      });
+      expect(chain.submit).toHaveBeenCalledTimes(1);
+      expect(records.insertPayment).toHaveBeenCalledTimes(1);
+      expect(transfers.requirePaymentPresence).toHaveBeenCalledTimes(1);
     });
 
     it('saves a landed proposal on a retry when saving it failed, without sending it again', async () => {
@@ -524,7 +532,8 @@ describe('GroupsService', () => {
       );
       await expect(
         service.submit('bayo', GROUP, transactionBase64, 'proof'),
-      ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
+      ).resolves.toMatchObject({ signature: 'landed', status: 'waiting' });
+      expect(records.insertPayment).toHaveBeenCalledTimes(2);
     });
 
     it('counts a payment that opens the recipient account against the Send allowance', async () => {

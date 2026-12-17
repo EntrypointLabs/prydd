@@ -94,6 +94,12 @@ type PaymentPin = {
   opensAccount: boolean;
 };
 
+export interface Submitted {
+  signature: string;
+  status?: GroupPayment['status'];
+  paymentId?: string;
+}
+
 /** What a prepared message was built to do, held until it comes back signed. */
 type Pin = {
   groupId: string;
@@ -101,6 +107,8 @@ type Pin = {
   lastValidBlockHeight: number;
   /** Set once the transaction lands, so a retry only finishes the records. */
   landed?: string;
+  /** Set once the records are saved, so a retry gets the same answer. */
+  outcome?: Submitted;
 } & (
   | { kind: 'setup'; final: boolean }
   | ({ kind: 'alone' | 'propose' } & PaymentPin)
@@ -477,6 +485,7 @@ export class GroupsService {
     const pin = await this.prepared.get<Pin>(key);
     if (!pin || pin.userId !== userId || pin.groupId !== groupId)
       throw notPrepared();
+    if (pin.outcome) return pin.outcome;
 
     let signature = pin.landed;
     if (!signature) {
@@ -520,12 +529,18 @@ export class GroupsService {
       );
     }
 
-    const result = await this.record(pin, signature);
-    await this.prepared.delete(key);
-    return result;
+    const outcome = await this.record(pin, signature);
+    // Kept rather than deleted: a reply lost on the way back makes the phone
+    // send the same transaction again, and it must hear that it worked.
+    await this.prepared.set<Pin>(
+      key,
+      { ...pin, landed: signature, outcome },
+      PREPARED_TX_TTL_SECONDS,
+    );
+    return outcome;
   }
 
-  private async record(pin: Pin, signature: string) {
+  private async record(pin: Pin, signature: string): Promise<Submitted> {
     const { groupId, userId } = pin;
     const at = new Date();
     switch (pin.kind) {

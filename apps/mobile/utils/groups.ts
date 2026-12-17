@@ -60,6 +60,18 @@ export const GroupListSchema = z.object({
   groups: z.array(GroupSummarySchema),
 });
 
+/**
+ * What the Consumer's groups hold, in dollars. Null until the list has been
+ * read: no groups is zero, groups that could not be read are unknown.
+ */
+export function groupsUsd(
+  list: z.infer<typeof GroupListSchema> | undefined
+): number | null {
+  return list
+    ? list.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0)
+    : null;
+}
+
 export const GroupPaymentWaitingSchema = z.object({
   id: z.string(),
   amountRaw: integer,

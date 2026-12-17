@@ -19,6 +19,7 @@ import { BalanceChart } from "@/components/ui/organisms/BalanceChart";
 import { useBalanceDelta, useBalanceHistory } from "@/hooks/useBalanceHistory";
 import { useEarnHeadlineApy, useEarnPosition } from "@/hooks/useEarn";
 import { useGroups } from "@/hooks/useGroups";
+import { groupsUsd } from "@/utils/groups";
 import { useInvestments } from "@/hooks/useInvestments";
 import { useSendGate } from "@/hooks/useSendGate";
 import { formatMoney, selectPortfolioTotal } from "@/utils/balances";
@@ -151,11 +152,7 @@ function HomeScreenContent() {
     refetch: refetchEarn,
   } = useEarnPosition();
   const { holdings } = useInvestments();
-  const { data: groups } = useGroups();
-  // No groups is zero; groups that could not be read leave the total unknown.
-  const groupsUsd = groups
-    ? groups.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0)
-    : null;
+  const groupsHeld = groupsUsd(useGroups().data);
   const gateSend = useSendGate();
   const [hidden, setHidden] = useState(false);
   const { data: rates, isError: ratesFailed } = useDisplayRates();
@@ -176,7 +173,7 @@ function HomeScreenContent() {
   const total = selectPortfolioTotal(
     isBalanceLoading || isBalanceError ? null : portfolio,
     earnDisplayBalance,
-    groupsUsd
+    groupsHeld
   );
   const totalDisplay =
     total?.toLocaleString("en-US", {
