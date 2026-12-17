@@ -322,6 +322,12 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
       });
     });
 
+  const turnTo = (target: number) => {
+    const next = Math.min(Math.max(target, 0), last);
+    setPage(next);
+    position.value = withSpring(next, SETTLE);
+  };
+
   if (banners.length === 0) return null;
   // A page can disappear while it is showing, such as a payment just finished.
   const current = Math.min(page, last);
@@ -373,8 +379,22 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
         </View>
       </GestureDetector>
 
+      {/* A screen reader cannot make the pan, so the dots page the way a
+          UIPageControl does: swipe up or down on them. */}
       {banners.length > 1 && (
-        <View className="mt-[18px] flex-row items-center justify-center gap-[6px]">
+        <View
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Banners"
+          accessibilityValue={{
+            text: `${showing.title}, ${current + 1} of ${banners.length}`,
+          }}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={({ nativeEvent }) =>
+            turnTo(current + (nativeEvent.actionName === "increment" ? 1 : -1))
+          }
+          className="mt-[18px] flex-row items-center justify-center gap-[6px]"
+        >
           {banners.map((banner, index) => (
             <PageDot
               key={banner.key}
