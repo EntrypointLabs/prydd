@@ -2,6 +2,7 @@ import type { PublicKey } from '@solana/web3.js';
 import type {
   GroupAccountTerms,
   ProposalState,
+  SettingsState,
   SpendingLimit,
 } from '@prydd/smart-account';
 
@@ -55,6 +56,17 @@ export interface GroupsChain {
   readLimit(policy: string): Promise<SpendingLimit | null>;
   /** The index of the last transaction created under this policy. */
   readTransactionIndex(policy: string): Promise<bigint>;
+  /**
+   * Proposals under this policy at or below this index can no longer be
+   * approved: the program moves it up when the policy's signers change.
+   */
+  readStaleIndex(policy: string): Promise<bigint>;
+  readSettings(settingsAddress: string): Promise<SettingsState>;
+  /** The proposal behind a settings change, or null once it is closed. */
+  readSettingsProposal(
+    settingsAddress: string,
+    transactionIndex: bigint,
+  ): Promise<ProposalState | null>;
   /** The proposals under `policy` at these indexes. Closed ones are absent. */
   readProposals(
     policy: string,

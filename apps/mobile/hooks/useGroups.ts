@@ -2,12 +2,13 @@ import { useCallback, useState } from "react";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Buffer } from "buffer";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, type AccountInfo } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID,
   checkGroupMessage,
   deriveGroupPaymentAddress,
   deriveGroupPolicies,
+  deriveSettingsTransactionAddress,
   readGroupPaymentMessage,
   readTransaction,
   serializePacket,
@@ -28,6 +29,8 @@ import {
   seedCreateGroup,
   seedGroup,
   seedGroupDecision,
+  seedGroupLeave,
+  seedGroupLeaveConfirm,
   seedGroupPayment,
   seedGroups,
 } from "@/utils/devSeed";
@@ -37,6 +40,7 @@ import { isUserCanceledSign } from "@/utils/signing";
 import { withRetry } from "@/utils/withRetry";
 
 const GROUPS = ["groups"] as const;
+const NOT_WHAT_YOU_APPROVED = "This request did not match what you approved";
 const STILL_CONFIRMING =
   "This was sent and is still being confirmed. Check the group in a minute before trying again.";
 
@@ -85,6 +89,9 @@ export type GroupOutcome =
   | { status: "cancelled" }
   | { status: "failed"; message: string };
 
+/** An empty group of two closes at once rather than waiting for anyone. */
+export type LeaveOutcome = GroupOutcome | { status: "closed" };
+
 type Terms = {
   amount: bigint;
   destination: PublicKey;
@@ -128,7 +135,7 @@ export function useGroupSigner() {
         signer: new PublicKey(account.signers.primary),
         settings: new PublicKey(group.settingsAddress),
         personalVault: new PublicKey(account.address),
-        memberCount: group.memberCount,
+        seats: group.seats,
       };
       const reason = checkGroupMessage(transactionBase64, check(base));
       if (reason)
@@ -329,7 +336,7 @@ export function useGroupSigner() {
         // the server says is waiting.
         const shared = deriveGroupPolicies(
           new PublicKey(group.settingsAddress),
-          group.memberCount
+          group.seats
         ).shared;
         let proposed: Uint8Array | null;
         try {
@@ -366,7 +373,219 @@ export function useGroupSigner() {
     [run, track]
   );
 
-  return { busy, finishSetup, pay, decide };
+  /** Asks to leave, or closes an empty group of two outright. */
+  const leave = useCallback(
+    (group: GroupDetail) =>
+      track(async (): Promise<LeaveOutcome> => {
+        if (SEED_DEMO) return seedGroupLeave(group);
+        let prepared;
+        try {
+          prepared = await apiClient.prepareGroupLeave(group.id);
+        } catch (error) {
+          return {
+            status: "failed",
+            message: apiErrorMessage(error) ?? "Try again in a moment.",
+          };
+        }
+        if (prepared.closed) return { status: "closed" };
+        let chain;
+        try {
+          chain = await readLeaveChain(group);
+        } catch {
+          return { status: "failed", message: NOT_WHAT_YOU_APPROVED };
+        }
+        return run(
+          group,
+          prepared.transactionBase64,
+          (base) => ({
+            ...base,
+            kind: "leave",
+            members: seatsOf(group),
+            leaver: base.signer,
+            transactionIndex: BigInt(prepared.transactionIndex),
+            settingsAccount: chain.settingsAccount,
+          }),
+          false
+        );
+      }),
+    [run, track]
+  );
+
+  const settleLeave = useCallback(
+    async (
+      group: GroupDetail,
+      kind: "confirm-leave" | "finish-leave",
+      /** The transaction to sign, or null when the leave already took effect. */
+      prepare: () => Promise<string | null>
+    ): Promise<GroupOutcome> => {
+      const leaving = group.leaving;
+      const leaver = leaving
+        ? group.members.find((m) => m.userId === leaving.member.userId)
+        : undefined;
+      if (!leaving || !leaver)
+        return { status: "failed", message: "That has moved on." };
+      const transactionIndex = BigInt(leaving.transactionIndex);
+      let transactionBase64;
+      try {
+        transactionBase64 = await prepare();
+      } catch (error) {
+        return {
+          status: "failed",
+          message: apiErrorMessage(error) ?? "Try again in a moment.",
+        };
+      }
+      if (transactionBase64 === null) return { status: "sent" };
+      // Approving or carrying out a staged change does whatever is staged, so
+      // the phone checks what the chain holds, not what the server says.
+      let chain;
+      try {
+        chain = await readLeaveChain(group, transactionIndex);
+      } catch {
+        return { status: "failed", message: NOT_WHAT_YOU_APPROVED };
+      }
+      return run(
+        group,
+        transactionBase64,
+        (base) => ({
+          ...base,
+          kind,
+          members: seatsOf(group),
+          leaver: new PublicKey(leaver.signer),
+          transactionIndex,
+          settingsAccount: chain.settingsAccount,
+          staged: chain.staged,
+        }),
+        false
+      );
+    },
+    [run]
+  );
+
+  const confirmLeave = useCallback(
+    (group: GroupDetail) =>
+      track(async (): Promise<GroupOutcome> => {
+        if (SEED_DEMO) return seedGroupLeaveConfirm(group);
+        return settleLeave(
+          group,
+          "confirm-leave",
+          async () =>
+            (await apiClient.prepareGroupLeaveConfirm(group.id))
+              .transactionBase64
+        );
+      }),
+    [settleLeave, track]
+  );
+
+  const finishLeave = useCallback(
+    (group: GroupDetail) =>
+      track(async (): Promise<GroupOutcome> => {
+        if (SEED_DEMO) return { status: "sent" };
+        return settleLeave(group, "finish-leave", async () => {
+          try {
+            const next = await apiClient.prepareGroupLeaveFinish(group.id);
+            return next.done ? null : next.transactionBase64;
+          } catch (error) {
+            // My own leave, already finished from another phone.
+            if (apiErrorCode(error) === "GROUP_NOT_FOUND") return null;
+            throw error;
+          }
+        });
+      }),
+    [settleLeave, track]
+  );
+
+  return {
+    busy,
+    finishSetup,
+    pay,
+    decide,
+    leave,
+    confirmLeave,
+    finishLeave,
+  };
+}
+
+/**
+ * Lands every confirmed leave whose wait has run out, with no tap. The last
+ * step needs a member's signature, and any member's phone will do, so
+ * whichever gets there first finishes it.
+ */
+export function useFinishGroupLeaves() {
+  const queries = useQueryClient();
+  const { data } = useGroups();
+  const userId = useUserId();
+  const { data: account } = useAccount();
+  const signer = useGroupSigner();
+  const waiting = (data?.groups ?? []).filter((g) => g.leavingReadyAt);
+  return useQuery({
+    // Outside the groups key: finishing invalidates the groups, and that must
+    // not cancel and restart this pass halfway through.
+    queryKey: [
+      "group-leaves",
+      "finish",
+      userId,
+      waiting.map((g) => `${g.id}@${g.leavingReadyAt}`).join(","),
+    ],
+    queryFn: async () => {
+      const now = Date.now();
+      const due = waiting.filter((g) => Date.parse(g.leavingReadyAt!) <= now);
+      let finished = 0;
+      for (const summary of due) {
+        try {
+          const group = await apiClient.getGroup(summary.id);
+          const outcome = await signer.finishLeave(group);
+          if (outcome.status === "sent") finished++;
+        } catch (error) {
+          // My own leave, already finished from another phone. Any other
+          // refusal is not the Consumer's to see: the next pass, or another
+          // member's phone, tries again.
+          if (apiErrorCode(error) === "GROUP_NOT_FOUND") finished++;
+        }
+      }
+      if (due.length > 0) void queries.invalidateQueries({ queryKey: GROUPS });
+      return finished;
+    },
+    enabled: !SEED_DEMO && !!account && waiting.length > 0,
+    refetchInterval: 30_000,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: false,
+  });
+}
+
+/**
+ * The group's signers as the chain holds them and, for a leave already asked
+ * for, the change staged for it. Read together, right before the check.
+ */
+async function readLeaveChain(group: GroupDetail, transactionIndex?: bigint) {
+  const settings = new PublicKey(group.settingsAddress);
+  const [settingsAccount, staged] =
+    await getSolanaConnection().getMultipleAccountsInfo(
+      transactionIndex === undefined
+        ? [settings]
+        : [
+            settings,
+            deriveSettingsTransactionAddress(settings, transactionIndex),
+          ],
+      "confirmed"
+    );
+  return {
+    settingsAccount: asBuffer(settingsAccount),
+    staged: asBuffer(staged),
+  };
+}
+
+function asBuffer(info: AccountInfo<Buffer | Uint8Array> | null | undefined) {
+  return info ? { ...info, data: Buffer.from(info.data) } : null;
+}
+
+/** The members as the chain seats them. */
+function seatsOf(group: GroupDetail) {
+  return group.members.map((m) => ({
+    signer: new PublicKey(m.signer),
+    position: m.position,
+  }));
 }
 
 function usdc() {

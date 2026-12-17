@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  ComputeBudgetProgram,
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
@@ -18,29 +19,37 @@ import {
 import {
   accounts,
   getProposalPda,
+  getTransactionPda,
   instructions,
   types,
 } from "@sqds/smart-account";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LiteSVM } from "./litesvm.js";
 import {
   associatedTokenAddress,
   buildApproveGroupPayment,
   buildCloseGroupPayment,
+  buildConfirmLeave,
   buildCreateGroup,
   buildDeclineGroupPayment,
+  buildFinishLeave,
+  buildLeaveGroup,
   buildProposeGroupPayment,
   buildProvisionGroup,
   buildSpend,
   checkGroupAccounts,
+  checkGroupMessage,
   decodeProposal,
+  groupLeaveActions,
+  groupPolicySeeds,
   deriveGroupPaymentAddress,
   groupPaymentMessage,
   readGroupPaymentMessage,
   type AccountAddresses,
   type GroupAccounts,
   type GroupAccountTerms,
+  type GroupCheck,
   type GroupPolicies,
 } from "../src/index.js";
 import { transferChecked } from "../src/spend.js";
@@ -402,6 +411,529 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
     expect(checkGroupAccounts(read, termsOf(g), true)).toBe(
       "The group holds accounts setup did not create",
     );
+  });
+
+  function nextSettingsIndex(g: Group): bigint {
+    const settings = decode<{ transactionIndex: { toString(): string } }>(
+      g.svm,
+      g.addresses.settings,
+      accounts.Settings,
+    );
+    return BigInt(settings.transactionIndex.toString()) + 1n;
+  }
+
+  function leave(g: Group, leaver: number) {
+    const seeds = groupPolicySeeds(g.members.length);
+    return {
+      leaverSeed: seeds.limits[leaver]!,
+      sharedSeed: seeds.shared,
+    };
+  }
+
+  /** What the phone is handed to sign: a compute budget, then these. */
+  function wire(g: Group, ixs: TransactionInstruction[]): string {
+    const message = new TransactionMessage({
+      payerKey: g.payer.publicKey,
+      recentBlockhash: g.svm.latestBlockhash(),
+      instructions: [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+        ...ixs,
+      ],
+    }).compileToV0Message();
+    return Buffer.from(new VersionedTransaction(message).serialize()).toString(
+      "base64",
+    );
+  }
+
+  function staged(g: Group, index: bigint) {
+    return accountInfo(
+      g,
+      getTransactionPda({
+        settingsPda: g.addresses.settings,
+        transactionIndex: index,
+      })[0],
+    );
+  }
+
+  function leaveCheck(
+    g: Group,
+    signer: number,
+    leaver: number,
+    index: bigint,
+  ): Omit<Extract<GroupCheck, { kind: "leave" }>, "kind"> {
+    return {
+      feePayer: g.payer.publicKey,
+      signer: g.members[signer]!.publicKey,
+      settings: g.addresses.settings,
+      personalVault: Keypair.generate().publicKey,
+      seats: g.members.length,
+      members: g.members.map((m, position) => ({
+        signer: m.publicKey,
+        position,
+      })),
+      leaver: g.members[leaver]!.publicKey,
+      transactionIndex: index,
+      settingsAccount: accountInfo(g, g.addresses.settings),
+    };
+  }
+
+  function accountInfo(g: Group, address: PublicKey) {
+    const account = g.svm.getAccount(address);
+    return account
+      ? ({ ...account, data: Buffer.from(account.data) } as AccountInfo<Buffer>)
+      : null;
+  }
+
+  function waitOutTimeLock(g: Group) {
+    const clock = g.svm.getClock();
+    clock.unixTimestamp += BigInt(TIME_LOCK + 1);
+    g.svm.setClock(clock);
+    g.svm.expireBlockhash();
+  }
+
+  it("lets a member leave once another confirms and the time lock runs, keeping the money", () => {
+    const g = group(3);
+    const paymentIndex = nextPaymentIndex(g);
+    const payment = [transfer(g, 300_000_000n)];
+    ok(
+      g.svm,
+      g.payer,
+      buildProposeGroupPayment({
+        addresses: g.addresses,
+        policy: g.policies.shared,
+        transactionIndex: paymentIndex,
+        proposer: g.members[0]!.publicKey,
+        rentPayer: g.payer.publicKey,
+        transfers: payment,
+      }),
+      [g.members[0]!],
+    );
+
+    const index = nextSettingsIndex(g);
+    const { leaverSeed, sharedSeed } = leave(g, 2);
+    const request = buildLeaveGroup({
+      addresses: g.addresses,
+      members: g.members.map((m) => m.publicKey),
+      leaver: g.members[2]!.publicKey,
+      leaverSeed,
+      sharedSeed,
+      transactionIndex: index,
+      rentPayer: g.payer.publicKey,
+    });
+    // The leaver's phone signs the request; nobody else's would.
+    expect(
+      checkGroupMessage(wire(g, request), {
+        ...leaveCheck(g, 2, 2, index),
+        kind: "leave",
+      }),
+    ).toBeNull();
+    expect(
+      checkGroupMessage(wire(g, request), {
+        ...leaveCheck(g, 0, 0, index),
+        kind: "leave",
+      }),
+    ).not.toBeNull();
+    ok(g.svm, g.payer, request, [g.members[2]!]);
+    const finish = (signer: Keypair) =>
+      buildFinishLeave({
+        addresses: g.addresses,
+        transactionIndex: index,
+        signer: signer.publicKey,
+        leaverSeed,
+        sharedSeed,
+        rentCollector: g.payer.publicKey,
+      });
+    // The leaver's own approval is not enough.
+    expect(
+      failed(
+        send(g.svm, g.payer, finish(g.members[1]!), [g.members[1]!]).result,
+      ),
+    ).toBe(true);
+    const confirm = [
+      buildConfirmLeave({
+        addresses: g.addresses,
+        transactionIndex: index,
+        signer: g.members[0]!.publicKey,
+      }),
+    ];
+    expect(
+      checkGroupMessage(wire(g, confirm), {
+        ...leaveCheck(g, 0, 2, index),
+        kind: "confirm-leave",
+        staged: staged(g, index),
+      }),
+    ).toBeNull();
+    // Told someone else is leaving, the phone sees the change is not that.
+    expect(
+      checkGroupMessage(wire(g, confirm), {
+        ...leaveCheck(g, 0, 1, index),
+        kind: "confirm-leave",
+        staged: staged(g, index),
+      }),
+    ).toBe("The change waiting is not this member leaving");
+    ok(g.svm, g.payer, confirm, [g.members[0]!]);
+    // Confirmed, but the time lock has not run.
+    expect(
+      failed(
+        send(g.svm, g.payer, finish(g.members[1]!), [g.members[1]!]).result,
+      ),
+    ).toBe(true);
+    // Still a member meanwhile, so still able to spend alone.
+    ok(g.svm, g.payer, [memberSpend(g, 2, 1_000_000n)], [g.members[2]!]);
+
+    waitOutTimeLock(g);
+    expect(
+      checkGroupMessage(wire(g, finish(g.members[1]!)), {
+        ...leaveCheck(g, 1, 2, index),
+        kind: "finish-leave",
+        staged: staged(g, index),
+      }),
+    ).toBeNull();
+    const before = g.svm.getBalance(g.payer.publicKey)!;
+    ok(g.svm, g.payer, finish(g.members[1]!), [g.members[1]!]);
+    expect(g.svm.getBalance(g.payer.publicKey)!).toBeGreaterThan(before);
+
+    const settings = decode<{
+      threshold: number;
+      signers: { key: PublicKey }[];
+    }>(g.svm, g.addresses.settings, accounts.Settings);
+    const staying = [g.members[0]!, g.members[1]!].map((m) =>
+      m.publicKey.toBase58(),
+    );
+    expect(settings.threshold).toBe(2);
+    expect(settings.signers.map((s) => s.key.toBase58()).sort()).toEqual(
+      [...staying].sort(),
+    );
+    expect(g.svm.getAccount(g.policies.limits[2]!)).toBeNull();
+    const shared = decode<{
+      threshold: number;
+      signers: { key: PublicKey }[];
+      transactionIndex: { toString(): string };
+      staleTransactionIndex: { toString(): string };
+    }>(g.svm, g.policies.shared, accounts.Policy);
+    expect(shared.threshold).toBe(2);
+    expect(shared.signers.map((s) => s.key.toBase58()).sort()).toEqual(
+      [...staying].sort(),
+    );
+    // Payments waiting from before the change can no longer go through.
+    expect(BigInt(shared.staleTransactionIndex.toString())).toBe(paymentIndex);
+
+    // The money stayed, less the leaver's own spend.
+    expect(tokenBalance(g.svm, g.cash)).toBe(999_000_000n);
+    // The leaver can no longer spend, alone or as a vote.
+    expect(
+      failed(
+        send(g.svm, g.payer, [memberSpend(g, 2, 1_000_000n)], [g.members[2]!])
+          .result,
+      ),
+    ).toBe(true);
+    expect(
+      failed(
+        send(
+          g.svm,
+          g.payer,
+          buildApproveGroupPayment({
+            addresses: g.addresses,
+            policy: g.policies.shared,
+            transactionIndex: paymentIndex,
+            approver: g.members[1]!.publicKey,
+            transfers: payment,
+          }),
+          [g.members[1]!],
+        ).result,
+      ),
+    ).toBe(true);
+    // Its accounts close, returning their rent.
+    ok(
+      g.svm,
+      g.payer,
+      [
+        buildCloseGroupPayment({
+          policy: g.policies.shared,
+          transactionIndex: paymentIndex,
+          rentCollector: g.payer.publicKey,
+        }),
+      ],
+      [],
+    );
+    expect(
+      g.svm.getAccount(
+        deriveGroupPaymentAddress(g.policies.shared, paymentIndex),
+      ),
+    ).toBeNull();
+    // The two who stayed still spend alone and together.
+    ok(g.svm, g.payer, [memberSpend(g, 1, 10_000_000n)], [g.members[1]!]);
+    const next = nextPaymentIndex(g);
+    const after = [transfer(g, 200_000_000n)];
+    ok(
+      g.svm,
+      g.payer,
+      buildProposeGroupPayment({
+        addresses: g.addresses,
+        policy: g.policies.shared,
+        transactionIndex: next,
+        proposer: g.members[0]!.publicKey,
+        rentPayer: g.payer.publicKey,
+        transfers: after,
+      }),
+      [g.members[0]!],
+    );
+    ok(
+      g.svm,
+      g.payer,
+      buildApproveGroupPayment({
+        addresses: g.addresses,
+        policy: g.policies.shared,
+        transactionIndex: next,
+        approver: g.members[1]!.publicKey,
+        transfers: after,
+      }),
+      [g.members[1]!],
+    );
+  });
+
+  it("refuses to confirm a staged change that does more than one member leaving", () => {
+    const g = group(3);
+    const index = nextSettingsIndex(g);
+    const stranger = Keypair.generate().publicKey;
+    ok(
+      g.svm,
+      g.payer,
+      [
+        instructions.createSettingsTransaction({
+          settingsPda: g.addresses.settings,
+          transactionIndex: index,
+          creator: g.members[2]!.publicKey,
+          rentPayer: g.payer.publicKey,
+          actions: [
+            ...groupLeaveActions({
+              addresses: g.addresses,
+              members: g.members.map((m) => m.publicKey),
+              leaver: g.members[2]!.publicKey,
+              ...leave(g, 2),
+            }),
+            {
+              __kind: "AddSigner",
+              newSigner: {
+                key: stranger,
+                permissions: types.Permissions.all(),
+              },
+            },
+          ],
+        }),
+        instructions.createProposal({
+          settingsPda: g.addresses.settings,
+          transactionIndex: index,
+          creator: g.members[2]!.publicKey,
+          rentPayer: g.payer.publicKey,
+        }),
+      ],
+      [g.members[2]!],
+    );
+    const confirm = [
+      buildConfirmLeave({
+        addresses: g.addresses,
+        transactionIndex: index,
+        signer: g.members[0]!.publicKey,
+      }),
+    ];
+    expect(
+      checkGroupMessage(wire(g, confirm), {
+        ...leaveCheck(g, 0, 2, index),
+        kind: "confirm-leave",
+        staged: staged(g, index),
+      }),
+    ).toBe("The change waiting is not this member leaving");
+    expect(
+      checkGroupMessage(wire(g, confirm), {
+        ...leaveCheck(g, 0, 2, index),
+        kind: "confirm-leave",
+        staged: null,
+      }),
+    ).toBe("The change waiting is not this member leaving");
+  });
+
+  it("refuses a member list that is not the group's signers", () => {
+    const g = group(3);
+    const index = nextSettingsIndex(g);
+    const stranger = Keypair.generate().publicKey;
+    const listed = [g.members[0]!.publicKey, stranger, g.members[2]!.publicKey];
+    const request = buildLeaveGroup({
+      addresses: g.addresses,
+      members: listed,
+      leaver: g.members[2]!.publicKey,
+      ...leave(g, 2),
+      transactionIndex: index,
+      rentPayer: g.payer.publicKey,
+    });
+    expect(
+      checkGroupMessage(wire(g, request), {
+        ...leaveCheck(g, 2, 2, index),
+        members: listed.map((signer, position) => ({ signer, position })),
+        kind: "leave",
+      }),
+    ).toBe("These are not the group's members");
+  });
+
+  it("lets the member leaving finish it themselves", () => {
+    const g = group(3);
+    const index = nextSettingsIndex(g);
+    ok(
+      g.svm,
+      g.payer,
+      buildLeaveGroup({
+        addresses: g.addresses,
+        members: g.members.map((m) => m.publicKey),
+        leaver: g.members[2]!.publicKey,
+        ...leave(g, 2),
+        transactionIndex: index,
+        rentPayer: g.payer.publicKey,
+      }),
+      [g.members[2]!],
+    );
+    ok(
+      g.svm,
+      g.payer,
+      [
+        buildConfirmLeave({
+          addresses: g.addresses,
+          transactionIndex: index,
+          signer: g.members[1]!.publicKey,
+        }),
+      ],
+      [g.members[1]!],
+    );
+    waitOutTimeLock(g);
+    const finish = buildFinishLeave({
+      addresses: g.addresses,
+      transactionIndex: index,
+      signer: g.members[2]!.publicKey,
+      ...leave(g, 2),
+      rentCollector: g.payer.publicKey,
+    });
+    expect(
+      checkGroupMessage(wire(g, finish), {
+        ...leaveCheck(g, 2, 2, index),
+        kind: "finish-leave",
+        staged: staged(g, index),
+      }),
+    ).toBeNull();
+    ok(g.svm, g.payer, finish, [g.members[2]!]);
+    const settings = decode<{ signers: { key: PublicKey }[] }>(
+      g.svm,
+      g.addresses.settings,
+      accounts.Settings,
+    );
+    expect(settings.signers.map((s) => s.key.toBase58()).sort()).toEqual(
+      [g.members[0]!, g.members[1]!].map((m) => m.publicKey.toBase58()).sort(),
+    );
+  });
+
+  it("fits a five-member leave in one transaction", () => {
+    const g = group(5);
+    const request = buildLeaveGroup({
+      addresses: g.addresses,
+      members: g.members.map((m) => m.publicKey),
+      leaver: g.members[4]!.publicKey,
+      ...leave(g, 4),
+      transactionIndex: nextSettingsIndex(g),
+      rentPayer: g.payer.publicKey,
+    });
+    const message = new TransactionMessage({
+      payerKey: g.payer.publicKey,
+      recentBlockhash: g.svm.latestBlockhash(),
+      instructions: [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1_000 }),
+        ...request,
+      ],
+    }).compileToV0Message();
+    expect(
+      new VersionedTransaction(message).serialize().length,
+    ).toBeLessThanOrEqual(1232);
+    ok(g.svm, g.payer, request, [g.members[4]!]);
+  });
+
+  it("checks a leave the way a phone does, where a slice of a Buffer is a plain byte array", () => {
+    const g = group(3);
+    const index = nextSettingsIndex(g);
+    ok(
+      g.svm,
+      g.payer,
+      buildLeaveGroup({
+        addresses: g.addresses,
+        members: g.members.map((m) => m.publicKey),
+        leaver: g.members[2]!.publicKey,
+        ...leave(g, 2),
+        transactionIndex: index,
+        rentPayer: g.payer.publicKey,
+      }),
+      [g.members[2]!],
+    );
+    const confirm = [
+      buildConfirmLeave({
+        addresses: g.addresses,
+        transactionIndex: index,
+        signer: g.members[0]!.publicKey,
+      }),
+    ];
+    const finish = buildFinishLeave({
+      addresses: g.addresses,
+      transactionIndex: index,
+      signer: g.members[1]!.publicKey,
+      ...leave(g, 2),
+      rentCollector: g.payer.publicKey,
+    });
+    const confirmCheck = {
+      ...leaveCheck(g, 0, 2, index),
+      kind: "confirm-leave" as const,
+      staged: staged(g, index),
+    };
+    const finishCheck = {
+      ...leaveCheck(g, 1, 2, index),
+      kind: "finish-leave" as const,
+      staged: staged(g, index),
+    };
+    const confirmWire = wire(g, confirm);
+    const finishWire = wire(g, finish);
+
+    vi.spyOn(Buffer.prototype, "subarray").mockImplementation(function (
+      this: Buffer,
+      ...range: unknown[]
+    ) {
+      const [start = 0, end = this.length] = range as (number | undefined)[];
+      const from = Math.max(0, Math.min(start, this.length));
+      const to = Math.max(from, Math.min(end, this.length));
+      return new Uint8Array(
+        this.buffer,
+        this.byteOffset + from,
+        to - from,
+      ) as unknown as Buffer;
+    });
+    try {
+      expect(checkGroupMessage(confirmWire, confirmCheck)).toBeNull();
+      expect(checkGroupMessage(finishWire, finishCheck)).toBeNull();
+      expect(
+        checkGroupMessage(confirmWire, {
+          ...confirmCheck,
+          leaver: g.members[1]!.publicKey,
+        }),
+      ).toBe("The change waiting is not this member leaving");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("keeps at least two members", () => {
+    const g = group(2);
+    expect(() =>
+      groupLeaveActions({
+        addresses: g.addresses,
+        members: g.members.map((m) => m.publicKey),
+        leaver: g.members[1]!.publicKey,
+        ...leave(g, 1),
+      }),
+    ).toThrow("a group keeps at least 2 members");
   });
 
   it("lets each member spend alone up to their own limit and no further", () => {

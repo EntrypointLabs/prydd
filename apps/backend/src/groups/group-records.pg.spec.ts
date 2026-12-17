@@ -80,7 +80,7 @@ describePg('Group records, on PostgreSQL', () => {
         settingsAddress: `settings-${namespace}-${seed}`,
         vaultAddress: `vault-${namespace}-${seed}`,
         createdBy: members[0],
-        memberCount: members.length,
+        seats: members.length,
         dailyLimitRaw: 50_000_000n,
       },
       members.map((userId, position) => ({
@@ -202,6 +202,103 @@ describePg('Group records, on PostgreSQL', () => {
     await expect(
       records.insertPayment(payment(id, ada, { transactionIndex: 1n })),
     ).rejects.toThrow();
+  });
+
+  it('takes a member out when their leave takes effect, cancelling what waited', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const { id } = await group([ada, bayo, chi]);
+    await records.activate(id, new Date());
+    const waiting = await records.insertPayment(payment(id, ada, {}));
+    const sent = await records.insertPayment(
+      payment(id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+      }),
+    );
+
+    const at = new Date();
+    const leave = await records.insertLeave({
+      groupId: id,
+      userId: chi,
+      transactionIndex: 4n,
+      requestedAt: at,
+    });
+    expect(leave).toMatchObject({ status: 'waiting', transactionIndex: 4n });
+    await expect(
+      records.insertLeave({
+        groupId: id,
+        userId: chi,
+        transactionIndex: 4n,
+        requestedAt: at,
+      }),
+    ).resolves.toMatchObject({ id: leave!.id });
+    // Only one leave waits per group at a time.
+    await expect(
+      records.insertLeave({
+        groupId: id,
+        userId: bayo,
+        transactionIndex: 5n,
+        requestedAt: at,
+      }),
+    ).resolves.toBeNull();
+    expect((await records.openLeaves([id])).map((l) => l.id)).toEqual([
+      leave!.id,
+    ]);
+
+    await records.confirmLeave(leave!.id, ada, at);
+    await records.confirmLeave(leave!.id, bayo, at);
+    expect((await records.openLeaves([id]))[0]).toMatchObject({
+      confirmedBy: ada,
+    });
+
+    const cancelled = await records.finishLeave(leave!, at);
+    expect(cancelled.map((p) => p.id)).toEqual([waiting.id]);
+    expect(await records.findPayment(id, waiting.id)).toMatchObject({
+      status: 'cancelled',
+    });
+    expect(await records.findPayment(id, sent.id)).toMatchObject({
+      status: 'sent',
+    });
+    expect(await records.openLeaves([id])).toEqual([]);
+    expect((await records.members(id)).map((m) => m.userId)).toEqual([
+      ada,
+      bayo,
+    ]);
+    expect(await records.memberCounts([id])).toEqual(new Map([[id, 2]]));
+    expect(await records.forUser(chi)).toEqual([]);
+    expect((await records.countFor([chi])).get(chi)).toBeUndefined();
+    expect(await groupVaultsToEmpty(db.client, chi)).toEqual([]);
+    // The seat stays taken, so the policies keep their addresses.
+    expect(await records.find(id)).toMatchObject({ seats: 3 });
+
+    const next = await records.insertLeave({
+      groupId: id,
+      userId: bayo,
+      transactionIndex: 6n,
+      requestedAt: at,
+    });
+    await records.voidLeave(next!.id, at);
+    expect(await records.openLeaves([id])).toEqual([]);
+  });
+
+  it('closes a group for everyone in it', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id } = await group([ada, bayo]);
+    await records.activate(id, new Date());
+    const waiting = await records.insertPayment(payment(id, ada, {}));
+    const cancelled = await records.close(id, new Date());
+    expect(cancelled.map((p) => p.id)).toEqual([waiting.id]);
+    expect(await records.find(id)).toMatchObject({ status: 'closed' });
+    expect(await records.forUser(ada)).toEqual([]);
+    expect(await records.forUser(bayo)).toEqual([]);
+    expect((await records.countFor([ada])).get(ada)).toBeUndefined();
+    // Closed, so not even the one who started it is held to emptying it.
+    expect(await groupVaultsToEmpty(db.client, ada)).toEqual([]);
   });
 
   it('lists what left a group and what Prydd Accounts sent into it, newest first', async () => {

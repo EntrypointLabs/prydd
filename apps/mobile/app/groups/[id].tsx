@@ -1,7 +1,9 @@
-import React, { useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import type { BottomSheetModal } from "@gorhom/bottom-sheet";
+import { LayoutAnimationConfig } from "react-native-reanimated";
 
 import BalanceView from "@/components/BalanceView";
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -14,12 +16,20 @@ import {
   money,
   shortDate,
 } from "@/components/groups/GroupParts";
+import {
+  GroupMoreSheet,
+  LeaveGroupSheet,
+  LeavingCard,
+  MoreButton,
+} from "@/components/groups/GroupLeave";
 import { JarArt } from "@/components/jars/JarArt";
 import { useGroup, useGroupSigner } from "@/hooks/useGroups";
+import { apiErrorCode } from "@/utils/apiClient";
 import { formatMoney } from "@/utils/balances";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
 import {
+  leaveKind,
   personLabel,
   rawToDollars,
   type GroupActivity,
@@ -31,13 +41,16 @@ import { showToast } from "@/utils/toast";
 export default function GroupScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { data: group, isPending, isError, refetch } = useGroup(id);
+  const { data: group, isPending, isError, error, refetch } = useGroup(id);
   if (isPending)
     return (
       <FeatureScreen>
         <ActivityIndicator className="mt-24" />
       </FeatureScreen>
     );
+  // Gone, most often because this member's own leave just took effect.
+  if (isError && apiErrorCode(error) === "GROUP_NOT_FOUND")
+    return <BackToGroups />;
   if (isError)
     return (
       <ErrorState
@@ -48,10 +61,22 @@ export default function GroupScreen() {
   return <GroupView group={group} />;
 }
 
+function BackToGroups() {
+  const router = useRouter();
+  useFocusEffect(
+    useCallback(() => {
+      router.dismissTo("/groups");
+    }, [router])
+  );
+  return null;
+}
+
 function GroupView({ group }: { group: GroupDetail }) {
   const router = useRouter();
   const signer = useGroupSigner();
   const [deciding, setDeciding] = useState<string | null>(null);
+  const moreSheet = useRef<BottomSheetModal>(null);
+  const leaveSheet = useRef<BottomSheetModal>(null);
   const balance = rawToDollars(group.balanceRaw);
   const left = money(group.myRemainingTodayRaw);
   const usedUp = group.myRemainingTodayRaw === "0";
@@ -60,6 +85,7 @@ function GroupView({ group }: { group: GroupDetail }) {
   const theirs = group.waiting.filter((p) => !p.proposedBy.isMe && !p.myVote);
   const pending = group.waiting.filter((p) => p.proposedBy.isMe || p.myVote);
   const names = group.members.map(personLabel).join(", ");
+  const kind = leaveKind(group);
 
   const decide = async (
     payment: GroupPaymentWaiting,
@@ -110,8 +136,46 @@ function GroupView({ group }: { group: GroupDetail }) {
       Alert.alert("Setup did not finish", outcome.message);
   };
 
+  const leave = async () => {
+    const outcome = await signer.leave(group);
+    if (outcome.status === "cancelled") return;
+    if (outcome.status === "failed")
+      return Alert.alert("That did not go through", outcome.message);
+    leaveSheet.current?.dismiss();
+    if (outcome.status === "closed") {
+      showToast(
+        "Group closed",
+        <Ionicons name="checkmark-circle" size={16} className="text-success" />,
+        { tone: "success" }
+      );
+      router.dismissTo("/groups");
+      return;
+    }
+    showToast(
+      "Asked to leave",
+      <Ionicons name="time" size={16} className="text-foreground" />
+    );
+  };
+
+  const confirmLeave = async () => {
+    const outcome = await signer.confirmLeave(group);
+    if (outcome.status === "sent")
+      showToast(
+        "Confirmed",
+        <Ionicons name="checkmark-circle" size={16} className="text-success" />,
+        { tone: "success" }
+      );
+    else if (outcome.status === "failed")
+      Alert.alert("That did not go through", outcome.message);
+  };
+
   return (
     <FeatureScreen
+      action={
+        active && !group.leaving ? (
+          <MoreButton onPress={() => moreSheet.current?.present()} />
+        ) : undefined
+      }
       footer={
         active ? (
           <View className="flex-row gap-2.5">
@@ -206,6 +270,18 @@ function GroupView({ group }: { group: GroupDetail }) {
         </View>
       )}
 
+      {/* Fades in when a leave starts while the page is open, not on arrival. */}
+      <LayoutAnimationConfig skipEntering>
+        {group.leaving && (
+          <LeavingCard
+            leaving={group.leaving}
+            now={new Date()}
+            confirming={signer.busy}
+            onConfirm={() => void confirmLeave()}
+          />
+        )}
+      </LayoutAnimationConfig>
+
       {theirs.length > 0 && (
         <>
           <SectionTitle>Needs your OK</SectionTitle>
@@ -264,6 +340,20 @@ function GroupView({ group }: { group: GroupDetail }) {
           ))}
         </>
       )}
+
+      <GroupMoreSheet
+        ref={moreSheet}
+        closes={kind !== "leave"}
+        onLeave={() => leaveSheet.current?.present()}
+      />
+      <LeaveGroupSheet
+        ref={leaveSheet}
+        kind={kind}
+        balanceRaw={group.balanceRaw}
+        busy={signer.busy}
+        onConfirm={() => void leave()}
+        onClose={() => leaveSheet.current?.dismiss()}
+      />
     </FeatureScreen>
   );
 }
@@ -307,16 +397,18 @@ function WaitingCard({
 
 function ActivityRow({ row }: { row: GroupActivity }) {
   const palette = usePalette();
-  const declined = row.status === "declined";
+  const unpaid = row.status === "declined" || row.status === "cancelled";
   const who = row.by.isMe ? "You" : personLabel(row.by);
   const detail =
     row.status === "waiting"
       ? "Waiting"
-      : declined
-        ? "Declined"
-        : row.route === "shared"
-          ? "Approved by two"
-          : "Paid alone";
+      : row.status === "cancelled"
+        ? "Cancelled"
+        : unpaid
+          ? "Declined"
+          : row.route === "shared"
+            ? "Approved by two"
+            : "Paid alone";
   return (
     <View className="flex-row items-center gap-3 py-3">
       <PersonMark person={row.by} />
@@ -326,12 +418,12 @@ function ActivityRow({ row }: { row: GroupActivity }) {
           numberOfLines={1}
           className="text-[15px] text-ink"
         >
-          {declined
+          {unpaid
             ? `${who} asked to pay ${row.recipientLabel}`
             : `${who} paid ${row.recipientLabel}`}
         </Typography>
         <View className="flex-row items-center gap-1">
-          {declined && (
+          {unpaid && (
             <Ionicons name="close" size={12} color={palette.fg(0.45)} />
           )}
           <Typography weight="500" className="text-[12px] text-foreground/45">
@@ -343,7 +435,7 @@ function ActivityRow({ row }: { row: GroupActivity }) {
         weight="600"
         className={cn(
           "text-[15px]",
-          declined ? "text-foreground/35 line-through" : "text-ink"
+          unpaid ? "text-foreground/35 line-through" : "text-ink"
         )}
       >
         {`−${money(row.amountRaw)}`}

@@ -55,7 +55,7 @@ Money the **Consumer** sets aside for one goal (rent, a trip). It is lent throug
 _Avoid_: pot, vault, savings account
 
 **Group**:
-Money two to five **Consumers** share, held in its own **Account** that each of them signs for. Each member can pay alone up to a daily limit; anything bigger waits until one other member approves. A joint account and a trip pot are both Groups with different starting limits.
+Money two to five **Consumers** share, held in its own **Account** that each of them signs for. Each member can pay alone up to a daily limit; anything bigger waits until one other member approves. A member can leave, and the money stays in the Group. A joint account and a trip pot are both Groups with different starting limits.
 _Avoid_: shared wallet, multisig (in anything a Consumer reads)
 
 ### Movement

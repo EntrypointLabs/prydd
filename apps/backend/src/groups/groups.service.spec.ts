@@ -13,6 +13,9 @@ import {
   type TransactionInstruction,
 } from '@solana/web3.js';
 import {
+  buildConfirmLeave,
+  buildFinishLeave,
+  buildLeaveGroup,
   checkGroupMessage,
   deriveAccountAddresses,
   deriveGroupPolicies,
@@ -20,6 +23,7 @@ import {
   groupPaymentTransfers,
   TOKEN_PROGRAM_ID,
   type ProposalState,
+  type SettingsState,
   type SpendingLimit,
 } from '@prydd/smart-account';
 import { SeedTakenError } from '../account/account.errors';
@@ -38,6 +42,7 @@ import {
 import type { TransferService } from '../transfer/transfer.service';
 import type {
   Group,
+  GroupLeave,
   GroupMember,
   GroupPayment,
   GroupRecords,
@@ -92,18 +97,22 @@ function proposal(
     approved: [],
     rejected: [],
     cancelled: [],
-    settled: status !== 'Active',
+    settled: !['Active', 'Approved'].includes(status),
     status,
     statusTimestamp: null,
     ...votes,
   };
 }
 
+const LEAVE = '9d1c2b3a-4e5f-4a6b-8c7d-1e2f3a4b5c6d';
+const DAY = 86_400;
+
 function setup({
   status = 'active' as Group['status'],
   balance = 1_000_000_000n,
   payments = [] as Partial<GroupPayment>[],
   realCompile = false,
+  leave = null as Partial<GroupLeave> | null,
 } = {}) {
   const group: Group = {
     id: GROUP,
@@ -114,11 +123,12 @@ function setup({
     settingsAddress: addresses.settings.toBase58(),
     vaultAddress: addresses.vault.toBase58(),
     createdBy: 'ada',
-    memberCount: 3,
+    seats: 3,
     dailyLimitRaw: 50_000_000n,
     status,
     createdAt: new Date(0),
     activatedAt: null,
+    closedAt: null,
   };
   const members: GroupMember[] = ['ada', 'bayo', 'chi'].map(
     (userId, position) => ({
@@ -127,8 +137,25 @@ function setup({
       signer: key(),
       position,
       joinedAt: new Date(0),
+      leftAt: null,
     }),
   );
+  const leaves: GroupLeave[] = leave
+    ? [
+        {
+          id: LEAVE,
+          groupId: GROUP,
+          userId: 'chi',
+          transactionIndex: 10n,
+          status: 'waiting',
+          confirmedBy: null,
+          requestedAt: new Date(0),
+          confirmedAt: null,
+          decidedAt: null,
+          ...leave,
+        },
+      ]
+    : [];
   const rows: GroupPayment[] = payments.map((p) => ({
     id: PAYMENT,
     groupId: GROUP,
@@ -168,6 +195,19 @@ function setup({
       Promise.resolve({ ...p, id: 'new-payment' }),
     ),
     decide: jest.fn().mockResolvedValue(true),
+    memberCounts: jest.fn((ids: string[]) =>
+      Promise.resolve(new Map(ids.map((id) => [id, members.length]))),
+    ),
+    openLeaves: jest.fn().mockResolvedValue(leaves),
+    insertLeave: jest.fn((l: Partial<GroupLeave>) =>
+      Promise.resolve({ ...l, id: 'new-leave', status: 'waiting' }),
+    ),
+    confirmLeave: jest.fn().mockResolvedValue(undefined),
+    finishLeave: jest
+      .fn()
+      .mockResolvedValue(rows.filter((r) => r.status === 'waiting')),
+    voidLeave: jest.fn().mockResolvedValue(undefined),
+    close: jest.fn().mockResolvedValue([]),
     movements: jest
       .fn()
       .mockResolvedValue({ movements: [], completeAfter: null }),
@@ -186,6 +226,25 @@ function setup({
     ),
     readLimit: jest.fn().mockResolvedValue(limit(50_000_000n)),
     readTransactionIndex: jest.fn().mockResolvedValue(4n),
+    readStaleIndex: jest.fn().mockResolvedValue(0n),
+    readSettings: jest.fn(
+      (): Promise<SettingsState> =>
+        Promise.resolve({
+          timeLockSeconds: DAY,
+          transactionIndex: 9n,
+          staleTransactionIndex: 0n,
+          signers: members.map((m) => ({
+            key: new PublicKey(m.signer),
+            permissions: { mask: 7 },
+          })),
+          policySeed: 4n,
+        }),
+    ),
+    readSettingsProposal: jest
+      .fn()
+      .mockResolvedValue(
+        leave ? proposal('Active', { approved: [members[2].signer] }) : null,
+      ),
     readProposals: jest.fn().mockResolvedValue(new Map()),
     sign: jest.fn((wire: string) =>
       Promise.resolve({ wire, signature: 'landed' }),
@@ -1416,7 +1475,7 @@ describe('GroupsService', () => {
       signer: new PublicKey(member.signer),
       settings: addresses.settings,
       personalVault: Keypair.generate().publicKey,
-      memberCount: 3,
+      seats: 3,
     });
     const paymentTerms = (destination: string, amount: bigint) => ({
       mint: USDC,
@@ -1573,6 +1632,329 @@ describe('GroupsService', () => {
           transactionIndex: 3n,
         }),
       ).toBeNull();
+    });
+  });
+  describe('leaving', () => {
+    const nowSeconds = () => BigInt(Math.floor(Date.now() / 1000));
+    const approvedAt = (secondsAgo: number, signers: string[]) =>
+      proposal('Approved', {
+        approved: signers,
+        statusTimestamp: nowSeconds() - BigInt(secondsAgo),
+      });
+
+    it('asks to leave with a settings change at the next index', async () => {
+      const { service, compiled, members } = setup();
+      const prepared = await service.prepareLeave('chi', GROUP);
+      expect(prepared).toMatchObject({
+        closed: false,
+        transactionIndex: '10',
+      });
+      expect(compiled[0].instructions).toEqual(
+        buildLeaveGroup({
+          addresses,
+          members: members.map((m) => new PublicKey(m.signer)),
+          leaver: new PublicKey(members[2].signer),
+          leaverSeed: 3n,
+          sharedSeed: 4n,
+          transactionIndex: 10n,
+          rentPayer: new PublicKey(FEE_PAYER),
+        }),
+      );
+    });
+
+    it('refuses a second leave while one waits', async () => {
+      const { service } = setup({ leave: {} });
+      await expect(service.prepareLeave('ada', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_LEAVE_PENDING',
+        message:
+          'Someone is already leaving this group. Try again once they have.',
+      });
+      await expect(service.prepareLeave('chi', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_LEAVE_PENDING',
+        message: "You're already leaving this group.",
+      });
+    });
+
+    it('refuses when the chain has other signers than the members', async () => {
+      const { service, chain, members } = setup();
+      chain.readSettings.mockResolvedValue({
+        timeLockSeconds: DAY,
+        transactionIndex: 9n,
+        staleTransactionIndex: 0n,
+        signers: [...members.slice(0, 2), { signer: key() }].map((m) => ({
+          key: new PublicKey(m.signer),
+          permissions: { mask: 7 },
+        })),
+        policySeed: 4n,
+      });
+      await expect(service.prepareLeave('chi', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_CHANGED',
+      });
+    });
+
+    it('closes an empty group of two without a signature', async () => {
+      const { service, records, members, compiled } = setup({ balance: 0n });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      await expect(service.prepareLeave('bayo', GROUP)).resolves.toEqual({
+        closed: true,
+      });
+      expect(records.close).toHaveBeenCalledWith(GROUP, expect.any(Date));
+      expect(compiled).toHaveLength(0);
+    });
+
+    it('keeps a group of two open while it holds money', async () => {
+      const { service, records, members } = setup({ balance: 1n });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      await expect(service.prepareLeave('bayo', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_LEAVE_NOT_EMPTY',
+      });
+      expect(records.close).not.toHaveBeenCalled();
+    });
+
+    it('lets someone else confirm, and only once', async () => {
+      const { service, compiled, members, chain } = setup({ leave: {} });
+      await service.prepareConfirmLeave('ada', GROUP);
+      expect(compiled[0].instructions).toEqual([
+        buildConfirmLeave({
+          addresses,
+          transactionIndex: 10n,
+          signer: new PublicKey(members[0].signer),
+        }),
+      ]);
+      await expect(
+        service.prepareConfirmLeave('chi', GROUP),
+      ).rejects.toMatchObject({ code: 'GROUP_OWN_LEAVE' });
+      chain.readSettingsProposal.mockResolvedValue(
+        approvedAt(60, [members[2].signer, members[1].signer]),
+      );
+      await expect(
+        service.prepareConfirmLeave('ada', GROUP),
+      ).rejects.toMatchObject({ code: 'GROUP_ALREADY_DECIDED' });
+    });
+
+    it('has nothing to confirm when no one is leaving', async () => {
+      const { service } = setup();
+      await expect(
+        service.prepareConfirmLeave('ada', GROUP),
+      ).rejects.toMatchObject({ code: 'GROUP_LEAVE_NOT_FOUND' });
+    });
+
+    it('carries out a confirmed leave only after the time lock', async () => {
+      const { service, compiled, members, chain } = setup({ leave: {} });
+      await expect(
+        service.prepareFinishLeave('ada', GROUP),
+      ).rejects.toMatchObject({ code: 'GROUP_LEAVE_NOT_READY' });
+      chain.readSettingsProposal.mockResolvedValue(
+        approvedAt(DAY - 600, [members[2].signer, members[1].signer]),
+      );
+      await expect(
+        service.prepareFinishLeave('ada', GROUP),
+      ).rejects.toMatchObject({ code: 'GROUP_LEAVE_NOT_READY' });
+      chain.readSettingsProposal.mockResolvedValue(
+        approvedAt(DAY + 120, [members[2].signer, members[1].signer]),
+      );
+      await expect(
+        service.prepareFinishLeave('chi', GROUP),
+      ).resolves.toMatchObject({ done: false });
+      expect(compiled[0].instructions).toEqual(
+        buildFinishLeave({
+          addresses,
+          transactionIndex: 10n,
+          signer: new PublicKey(members[2].signer),
+          leaverSeed: 3n,
+          sharedSeed: 4n,
+          rentCollector: new PublicKey(FEE_PAYER),
+        }),
+      );
+    });
+
+    it('is done when no leave waits', async () => {
+      const { service } = setup();
+      await expect(service.prepareFinishLeave('ada', GROUP)).resolves.toEqual({
+        done: true,
+      });
+    });
+
+    it("shows a leave waiting for this member's confirmation", async () => {
+      const { service } = setup({ leave: {} });
+      const forAda = await service.get('ada', GROUP);
+      expect(forAda.leaving).toMatchObject({
+        member: { userId: 'chi', isMe: false },
+        transactionIndex: '10',
+        readyAt: null,
+      });
+      expect(forAda.waitingCount).toBe(1);
+      expect(forAda).toMatchObject({ seats: 3, memberCount: 3 });
+      const forChi = await service.get('chi', GROUP);
+      expect(forChi.leaving?.member.isMe).toBe(true);
+      expect(forChi.waitingCount).toBe(0);
+    });
+
+    it('records who confirmed when the chain shows it first', async () => {
+      const { service, chain, records, members } = setup({ leave: {} });
+      const confirmed = approvedAt(60, [members[2].signer, members[0].signer]);
+      chain.readSettingsProposal.mockResolvedValue(confirmed);
+      const detail = await service.get('bayo', GROUP);
+      expect(detail.leaving?.readyAt).toBe(
+        new Date(
+          (Number(confirmed.statusTimestamp) + DAY) * 1000 + 60_000,
+        ).toISOString(),
+      );
+      expect(detail.waitingCount).toBe(0);
+      expect(records.confirmLeave).toHaveBeenCalledWith(
+        LEAVE,
+        'ada',
+        expect.any(Date),
+      );
+    });
+
+    it("counts a leave as done once the leaver's key is off the Account", async () => {
+      const { service, chain, records, members } = setup({
+        leave: {},
+        payments: [{ status: 'waiting', transactionIndex: 3n }],
+      });
+      chain.readSettings.mockResolvedValue({
+        timeLockSeconds: DAY,
+        transactionIndex: 10n,
+        staleTransactionIndex: 10n,
+        signers: members.slice(0, 2).map((m) => ({
+          key: new PublicKey(m.signer),
+          permissions: { mask: 7 },
+        })),
+        policySeed: 4n,
+      });
+      const detail = await service.get('ada', GROUP);
+      expect(records.finishLeave).toHaveBeenCalledWith(
+        expect.objectContaining({ id: LEAVE }),
+        expect.any(Date),
+      );
+      expect(detail.leaving).toBeNull();
+      expect(detail.memberCount).toBe(2);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(chain.closePayment).toHaveBeenCalledWith(
+        policies.shared.toBase58(),
+        3n,
+      );
+      await expect(service.get('chi', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_NOT_FOUND',
+      });
+    });
+
+    it('voids a leave whose change ended any other way', async () => {
+      for (const ended of [
+        { proposal: proposal('Rejected'), stale: 0n },
+        { proposal: proposal('Active'), stale: 10n },
+      ]) {
+        const { service, chain, records } = setup({ leave: {} });
+        chain.readSettingsProposal.mockResolvedValue(ended.proposal);
+        chain.readSettings.mockResolvedValue({
+          ...(await chain.readSettings()),
+          staleTransactionIndex: ended.stale,
+        });
+        const detail = await service.get('ada', GROUP);
+        expect(records.voidLeave).toHaveBeenCalledWith(LEAVE, expect.any(Date));
+        expect(detail.leaving).toBeNull();
+      }
+    });
+
+    it('gives a just-recorded leave time to show on chain', async () => {
+      const fresh = setup({ leave: { requestedAt: new Date() } });
+      fresh.chain.readSettingsProposal.mockResolvedValue(null);
+      await fresh.service.get('ada', GROUP);
+      expect(fresh.records.voidLeave).not.toHaveBeenCalled();
+
+      const old = setup({ leave: { requestedAt: new Date(0) } });
+      old.chain.readSettingsProposal.mockResolvedValue(null);
+      await old.service.get('ada', GROUP);
+      expect(old.records.voidLeave).toHaveBeenCalled();
+    });
+
+    it('lists when a leave can be carried out, and drops a group the caller left', async () => {
+      const { service, chain, members } = setup({ leave: {} });
+      const confirmed = approvedAt(60, [members[2].signer, members[0].signer]);
+      chain.readSettingsProposal.mockResolvedValue(confirmed);
+      const { groups } = await service.list('bayo');
+      expect(groups[0].leavingReadyAt).toBe(
+        new Date(
+          (Number(confirmed.statusTimestamp) + DAY) * 1000 + 60_000,
+        ).toISOString(),
+      );
+
+      chain.readSettings.mockResolvedValue({
+        ...(await chain.readSettings()),
+        signers: members.slice(0, 2).map((m) => ({
+          key: new PublicKey(m.signer),
+          permissions: { mask: 7 },
+        })),
+      });
+      await expect(service.list('chi')).resolves.toEqual({
+        groups: [],
+        movements: [],
+        movementsCompleteAfter: null,
+        canCreate: true,
+      });
+    });
+
+    it('records each step once it lands', async () => {
+      const { service, records, chain, members } = setup({ leave: {} });
+      chain.readSettingsProposal.mockResolvedValue(
+        approvedAt(DAY + 120, [members[2].signer, members[0].signer]),
+      );
+      const finish = await service.prepareFinishLeave('bayo', GROUP);
+      await service.submit(
+        'bayo',
+        GROUP,
+        (finish as { transactionBase64: string }).transactionBase64,
+      );
+      expect(records.finishLeave).toHaveBeenCalledWith(
+        expect.objectContaining({ id: LEAVE }),
+        expect.any(Date),
+      );
+
+      const asking = setup();
+      const request = await asking.service.prepareLeave('chi', GROUP);
+      await asking.service.submit(
+        'chi',
+        GROUP,
+        (request as { transactionBase64: string }).transactionBase64,
+      );
+      expect(asking.records.insertLeave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupId: GROUP,
+          userId: 'chi',
+          transactionIndex: 10n,
+        }),
+      );
+      expect(asking.transfers.requirePaymentPresence).not.toHaveBeenCalled();
+
+      const confirming = setup({ leave: {} });
+      const confirm = await confirming.service.prepareConfirmLeave(
+        'ada',
+        GROUP,
+      );
+      await confirming.service.submit('ada', GROUP, confirm.transactionBase64);
+      expect(confirming.records.confirmLeave).toHaveBeenCalledWith(
+        LEAVE,
+        'ada',
+        expect.any(Date),
+      );
+    });
+
+    it('cancels a payment the leave made stale', async () => {
+      const { service, records, chain, members } = setup({
+        payments: [{ status: 'waiting', transactionIndex: 3n }],
+      });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      chain.readProposals.mockResolvedValue(
+        new Map([[3n, proposal('Active', { approved: [members[0].signer] })]]),
+      );
+      chain.readStaleIndex.mockResolvedValue(5n);
+      const detail = await service.get('ada', GROUP);
+      expect(records.decide).toHaveBeenCalledWith(
+        PAYMENT,
+        expect.objectContaining({ status: 'cancelled', decidedBy: null }),
+      );
+      expect(detail.waiting).toHaveLength(0);
     });
   });
 });
