@@ -16,6 +16,7 @@ interface Opts {
   paycrest?: 'off' | 'up' | 'no-liquidity' | 'fail';
   stuck?: { direction: string; n: number }[];
   stuckFails?: boolean;
+  lastUsedAt?: number;
 }
 
 function make(opts: Opts = {}) {
@@ -26,11 +27,30 @@ function make(opts: Opts = {}) {
   const execute = opts.stuckFails
     ? jest.fn().mockRejectedValue(new Error('boom'))
     : jest.fn().mockResolvedValue({ rows: opts.stuck ?? [] });
+  const ping = jest.fn<Promise<void>, []>(() =>
+    opts.dbFails
+      ? Promise.reject(new Error('db down'))
+      : Promise.resolve(undefined),
+  );
+  const uncounted = { depth: 0, calls: [] as number[] };
+  const usage = { lastUsedAt: opts.lastUsedAt };
   const db = {
-    ping: opts.dbFails
-      ? jest.fn().mockRejectedValue(new Error('db down'))
-      : jest.fn().mockResolvedValue(undefined),
+    ping: () => {
+      uncounted.calls.push(uncounted.depth);
+      return ping();
+    },
     client: { execute },
+    get lastUsedAt() {
+      return usage.lastUsedAt;
+    },
+    withoutCountingUse: async <T>(work: () => Promise<T>) => {
+      uncounted.depth += 1;
+      try {
+        return await work();
+      } finally {
+        uncounted.depth -= 1;
+      }
+    },
   } as unknown as DbService;
   const redis = {
     ping: jest.fn().mockResolvedValue('PONG'),
@@ -68,7 +88,7 @@ function make(opts: Opts = {}) {
     paj,
     paycrest,
   );
-  return { service, getRates, execute };
+  return { service, getRates, execute, ping, usage, uncounted };
 }
 
 describe('PlatformHealthService', () => {
@@ -143,5 +163,59 @@ describe('PlatformHealthService', () => {
     expect(getRates).toHaveBeenCalledTimes(1);
     await service.report(62_000);
     expect(getRates).toHaveBeenCalledTimes(2);
+  });
+
+  describe('on a database that sleeps when idle', () => {
+    const MINUTE = 60_000;
+
+    it('reuses the last good result instead of waking an idle database', async () => {
+      const { service, ping, execute } = make({
+        lastUsedAt: 0,
+        stuck: [{ direction: 'send', n: 1 }],
+      });
+      await service.report(10 * MINUTE);
+      const { components } = await service.report(20 * MINUTE);
+      expect(ping).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(components.withdrawals.status).toBe('degraded');
+      expect(components.api.status).toBe('up');
+    });
+
+    it('checks again while the app is using the database', async () => {
+      const { service, ping, usage } = make({ lastUsedAt: 0 });
+      await service.report(10 * MINUTE);
+      usage.lastUsedAt = 19 * MINUTE;
+      await service.report(20 * MINUTE);
+      expect(ping).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops once the app has been idle for four minutes', async () => {
+      const { service, ping } = make({ lastUsedAt: 0 });
+      await service.report(MINUTE);
+      await service.report(3 * MINUTE);
+      await service.report(5 * MINUTE);
+      expect(ping).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps checking a database that failed, so a recovery shows', async () => {
+      const { service, ping } = make({ lastUsedAt: 0, dbFails: true });
+      await service.report(10 * MINUTE);
+      const { components } = await service.report(20 * MINUTE);
+      expect(ping).toHaveBeenCalledTimes(2);
+      expect(components.api.status).toBe('down');
+    });
+
+    it('keeps checking when the order table could not be read', async () => {
+      const { service, execute } = make({ lastUsedAt: 0, stuckFails: true });
+      await service.report(10 * MINUTE);
+      await service.report(20 * MINUTE);
+      expect(execute).toHaveBeenCalledTimes(2);
+    });
+
+    it('never counts its own queries as use', async () => {
+      const { service, uncounted } = make({ lastUsedAt: 0 });
+      await service.report(10 * MINUTE);
+      expect(uncounted.calls).toEqual([1]);
+    });
   });
 });

@@ -40,14 +40,28 @@ const CHECK_TIMEOUT_MS = 5000;
 // Every monitor polls its own component, so one run serves them all and a
 // burst of polls never turns into a burst of partner API calls.
 const CACHE_MS = 60_000;
+// Neon suspends a database after five minutes without a query. Checking only
+// within four minutes of the app's own use never wakes it, and keeps it up at
+// most four minutes longer than the app alone would.
+const DB_IN_USE_MS = 4 * 60_000;
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const DEFAULT_MIN_SOL = 0.05;
 const STUCK_AFTER_MINUTES = 30;
 const PAYCREST_PROBE_USDC = '10';
+const UNREADABLE: ComponentReport = {
+  status: 'down',
+  reason: 'order table unreadable',
+};
 
 interface StuckRow extends Record<string, unknown> {
   direction: string | null;
   n: number;
+}
+
+interface DatabaseChecks {
+  reachable: boolean;
+  orders: { receive: ComponentReport; send: ComponentReport };
+  ordersRead: boolean;
 }
 
 function withTimeout<T>(work: Promise<T>, label: string): Promise<T> {
@@ -70,6 +84,7 @@ function withTimeout<T>(work: Promise<T>, label: string): Promise<T> {
 export class PlatformHealthService {
   private readonly logger = new Logger(PlatformHealthService.name);
   private cached?: { at: number; report: Promise<PlatformReport> };
+  private lastDatabaseChecks?: DatabaseChecks;
 
   constructor(
     private readonly config: ConfigService,
@@ -94,40 +109,61 @@ export class PlatformHealthService {
   }
 
   private async run(now: number): Promise<PlatformReport> {
-    const [api, rpc, paj, paycrest, stuck] = await Promise.all([
-      this.api(),
+    const [redis, rpc, paj, paycrest, database] = await Promise.all([
+      this.attempt('redis', () => withTimeout(this.redis.ping(), 'redis ping')),
       this.rpc(),
       this.pajCheck(),
       this.paycrestCheck(),
-      this.stuckOrders(),
+      this.databaseChecks(now),
     ]);
     return {
       checkedAt: new Date(now).toISOString(),
       components: {
-        api,
+        api: this.api(database.reachable, redis),
         'solana-rpc': rpc.report,
         'fee-payer': this.feePayer(rpc.lamports),
         paj,
         paycrest,
-        deposits: stuck.receive,
-        withdrawals: stuck.send,
+        deposits: database.orders.receive,
+        withdrawals: database.orders.send,
       },
     };
   }
 
-  private async api(): Promise<ComponentReport> {
-    const failed: string[] = [];
-    await Promise.all([
-      this.attempt('db', () => this.db.ping(CHECK_TIMEOUT_MS)).then(
-        (ok) => ok || failed.push('database'),
-      ),
-      this.attempt('redis', () =>
-        withTimeout(this.redis.ping(), 'redis ping'),
-      ).then((ok) => ok || failed.push('redis')),
-    ]);
+  private api(databaseOk: boolean, redisOk: boolean): ComponentReport {
+    const failed = [
+      ...(databaseOk ? [] : ['database']),
+      ...(redisOk ? [] : ['redis']),
+    ];
     return failed.length === 0
       ? { status: 'up' }
       : { status: 'down', reason: `${failed.join(' and ')} not answering` };
+  }
+
+  /**
+   * Reuses the last good result while nothing else is using the database, so
+   * the monitor never wakes it: an order that goes stale meanwhile shows once
+   * the app or one of its hourly jobs next queries. A failed result is checked
+   * again on every run, so a recovery shows without waiting for that.
+   */
+  private async databaseChecks(now: number): Promise<DatabaseChecks> {
+    const last = this.lastDatabaseChecks;
+    const usedAt = this.db.lastUsedAt;
+    const inUse = usedAt !== undefined && now - usedAt < DB_IN_USE_MS;
+    if (last?.reachable && last.ordersRead && !inUse) return last;
+    const checks = await this.db.withoutCountingUse(async () => {
+      const [reachable, orders] = await Promise.all([
+        this.attempt('db', () => this.db.ping(CHECK_TIMEOUT_MS)),
+        this.stuckOrders(),
+      ]);
+      return {
+        reachable,
+        orders: orders ?? { receive: UNREADABLE, send: UNREADABLE },
+        ordersRead: orders !== undefined,
+      };
+    });
+    this.lastDatabaseChecks = checks;
+    return checks;
   }
 
   private async rpc(): Promise<{
@@ -207,10 +243,9 @@ export class PlatformHealthService {
    * naira that left a bank account with no USDC to show for it, which is
    * what an outage looks like to a Consumer even when every API answers.
    */
-  private async stuckOrders(): Promise<{
-    receive: ComponentReport;
-    send: ComponentReport;
-  }> {
+  private async stuckOrders(): Promise<
+    { receive: ComponentReport; send: ComponentReport } | undefined
+  > {
     let rows: StuckRow[];
     try {
       const result = await withTimeout(
@@ -230,11 +265,7 @@ export class PlatformHealthService {
       this.logger.warn(
         `platform.orders.fail message=${(err as Error).message}`,
       );
-      const unknown: ComponentReport = {
-        status: 'down',
-        reason: 'order table unreadable',
-      };
-      return { receive: unknown, send: unknown };
+      return undefined;
     }
     const count = (direction: string) =>
       rows.find((r) => r.direction === direction)?.n ?? 0;
