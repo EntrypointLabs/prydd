@@ -419,3 +419,26 @@ export class DrizzleGroupRecords implements GroupRecords {
     };
   }
 }
+
+/**
+ * The vaults of the groups whose money this Consumer can still help move out:
+ * the open ones, and the ones they started, which they can finish setting up.
+ * A group someone else is setting up is theirs only once it is set up, so
+ * nothing sent there in the meantime is theirs to clear.
+ */
+export async function groupVaultsToEmpty(
+  client: DbService['client'],
+  userId: string,
+): Promise<string[]> {
+  const rows = await client
+    .select({ vault: groups.vaultAddress })
+    .from(groupMembers)
+    .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+    .where(
+      and(
+        eq(groupMembers.userId, userId),
+        or(eq(groups.status, 'active'), eq(groups.createdBy, userId)),
+      ),
+    );
+  return rows.map((r) => r.vault);
+}

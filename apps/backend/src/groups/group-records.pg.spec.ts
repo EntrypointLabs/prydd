@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { DbService } from '../db/db.service';
 import { smartAccounts, transfers, users } from '../db/schema';
-import { DrizzleGroupRecords, type NewGroupPayment } from './group-records';
+import {
+  DrizzleGroupRecords,
+  groupVaultsToEmpty,
+  type NewGroupPayment,
+} from './group-records';
 
 const DATABASE_URL = process.env.CONSUMER_PG_TEST_DATABASE_URL;
 const describePg = DATABASE_URL ? describe : describe.skip;
@@ -138,6 +142,16 @@ describePg('Group records, on PostgreSQL', () => {
     await records.activate(created.id, new Date());
     expect(await records.find(created.id)).toMatchObject({ status: 'active' });
     expect((await records.countFor([bayo])).get(bayo)).toBe(2);
+  });
+
+  it('holds someone to emptying only the groups they can act in', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id, vaultAddress } = await group([ada, bayo]);
+    // Ada started it and can finish it; Bayo was only named in it.
+    expect(await groupVaultsToEmpty(db.client, ada)).toEqual([vaultAddress]);
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
+    await records.activate(id, new Date());
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([vaultAddress]);
   });
 
   it('writes a payment once per signature, and decides it only while it waits', async () => {
