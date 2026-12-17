@@ -464,7 +464,7 @@ function HomeScreenContent() {
             resting bars, which is what "no data yet" looks like. */}
             <BalanceChart
               loading={isBalanceLoading || earnDisplayBalance === null}
-              history={hasBalance ? history : []}
+              history={hasBalance ? history.points : []}
               style={{
                 marginTop: size(CHART_GAP_ABOVE),
                 marginBottom: size(SECTION_GAP),

@@ -176,6 +176,7 @@ function setup({
   }));
   const records = {
     oneAtATime: jest.fn((_: string, fn: () => Promise<unknown>) => fn()),
+    withRoomOf: jest.fn((_: string[], fn: () => Promise<unknown>) => fn()),
     countFor: jest.fn().mockResolvedValue(new Map()),
     create: jest.fn().mockResolvedValue(group),
     forUser: jest.fn().mockResolvedValue([group]),
@@ -334,6 +335,7 @@ function setup({
   return {
     service,
     records,
+    prepared,
     chain,
     spend,
     transfers,
@@ -1330,6 +1332,59 @@ describe('GroupsService', () => {
       });
       await expect(service.prepareSetup('ada', GROUP)).resolves.toMatchObject({
         step: 1,
+      });
+    });
+
+    it('holds a member’s last place for the group whose last step adds them', async () => {
+      const { service, chain, records, prepared } = setup({
+        status: 'setting-up',
+      });
+      chain.readSetup.mockResolvedValue({
+        policies: new Set(
+          [...policies.limits, policies.shared].map((p) => p.toBase58()),
+        ),
+        membersAdded: false,
+      });
+      const other = '00000000-0000-4000-8000-0000000000ff';
+      const group = (await records.find(GROUP))!;
+      records.find.mockImplementation((id: string) =>
+        Promise.resolve(
+          id === GROUP ? group : id === other ? { ...group, id: other } : null,
+        ),
+      );
+      records.countFor.mockResolvedValue(new Map([['bayo', 9]]));
+
+      // Another creator was handed the step adding bayo to their group first.
+      await prepared.set(
+        'groups:room:bayo',
+        { [other]: Date.now() + 60_000 },
+        600,
+      );
+      await expect(service.prepareSetup('ada', GROUP)).rejects.toMatchObject({
+        code: 'GROUP_LIMIT',
+        detail: { name: 'bayo' },
+      });
+      expect(records.withRoomOf).toHaveBeenCalledWith(
+        ['bayo', 'chi'],
+        expect.any(Function),
+      );
+
+      // That hold lapsed without the step landing: the place is free again,
+      // and now held for this group, which asking again does not count twice.
+      await prepared.set('groups:room:bayo', { [other]: Date.now() - 1 }, 600);
+      await expect(service.prepareSetup('ada', GROUP)).resolves.toMatchObject({
+        done: false,
+      });
+      await expect(service.prepareSetup('ada', GROUP)).resolves.toMatchObject({
+        done: false,
+      });
+      expect(
+        Object.keys(
+          (await prepared.get<Record<string, number>>('groups:room:bayo'))!,
+        ),
+      ).toEqual([GROUP]);
+      await expect(service.list('bayo')).resolves.toMatchObject({
+        canCreate: false,
       });
     });
 

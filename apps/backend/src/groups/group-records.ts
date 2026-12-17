@@ -133,6 +133,12 @@ export interface GroupRecords {
   /** Runs `fn` with every other group creation by this Consumer held back. */
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T>;
   /**
+   * Runs `fn` holding the lock `oneAtATime` takes for each of these
+   * Consumers, so adding them to a group queues behind any group they are
+   * starting themselves.
+   */
+  withRoomOf<T>(userIds: string[], fn: () => Promise<T>): Promise<T>;
+  /**
    * How many groups each of these Consumers is in, where a group still being
    * set up counts only for whoever started it. Absent means none.
    */
@@ -198,6 +204,13 @@ export class DrizzleGroupRecords implements GroupRecords {
 
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T> {
     return this.db.withAdvisoryLock(`group-create:${userId}`, fn);
+  }
+
+  withRoomOf<T>(userIds: string[], fn: () => Promise<T>): Promise<T> {
+    return this.db.withAdvisoryLocks(
+      userIds.map((id) => `group-create:${id}`),
+      fn,
+    );
   }
 
   async countFor(userIds: string[]) {

@@ -10,6 +10,12 @@ import { selectBalanceHistory } from "@/utils/balanceHistory";
 import type { BalanceDelta } from "@/utils/balanceDelta";
 import { groupMoves, groupMovesFrom } from "@/utils/groups";
 
+export interface BalanceHistory {
+  points: BalancePoint[];
+  /** Where `points` starts being complete, in ms. */
+  from: number;
+}
+
 /**
  * Portfolio value over time for the chart. The walk itself is
  * `selectBalanceHistory`; this supplies it with what the Consumer holds now.
@@ -18,7 +24,7 @@ import { groupMoves, groupMovesFrom } from "@/utils/groups";
  *   recomputed so the chart's right-hand end is the same number as the
  *   headline above it, Earn included.
  */
-export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
+export function useBalanceHistory(currentTotal: number | null): BalanceHistory {
   const { decimalsByMint, pricesByMint } = useBalances();
   // Stable per mount: Date.now() inside the memo is an impure render.
   const [now] = useState(() => Date.now());
@@ -33,15 +39,17 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
       : hasNextPage
         ? Math.min(...rows.map((r) => Date.parse(r.confirmedAt ?? r.createdAt)))
         : -Infinity;
-    return selectBalanceHistory(rows, {
+    const from = Math.max(personalFrom, groupMovesFrom(groups));
+    const points = selectBalanceHistory(rows, {
       currentTotal,
       pricesByMint,
       decimalsByMint,
       now,
       internal: new Set(groups?.groups.map((g) => g.vaultAddress)),
       moves: groupMoves(groups, { self: account?.address }),
-      from: Math.max(personalFrom, groupMovesFrom(groups)),
+      from,
     });
+    return { points, from };
   }, [
     data,
     hasNextPage,
@@ -54,7 +62,10 @@ export function useBalanceHistory(currentTotal: number | null): BalancePoint[] {
   ]);
 }
 
-export function useBalanceDelta(history: BalancePoint[]): BalanceDelta | null {
+export function useBalanceDelta(history: BalanceHistory): BalanceDelta | null {
   const [now] = useState(() => Date.now());
-  return useMemo(() => selectBalanceDelta(history, now), [history, now]);
+  return useMemo(
+    () => selectBalanceDelta(history.points, now, history.from),
+    [history, now]
+  );
 }

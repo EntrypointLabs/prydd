@@ -73,6 +73,17 @@ import {
 /** The seed comes from a counter every creator shares, so a lost race is retried. */
 const SEED_RETRIES = 3;
 
+/**
+ * How long a member's place stays held for a group whose last setup step
+ * was handed out: longer than that step can be sent and confirmed.
+ */
+const ROOM_HOLD_MS = 2 * PREPARED_TX_TTL_SECONDS * 1000;
+
+const roomKey = (userId: string) => `groups:room:${userId}`;
+
+/** Group id to when the place held for it lapses, in ms. */
+type Held = Record<string, number>;
+
 export interface GroupInput {
   name: string;
   kind: GroupKind;
@@ -221,7 +232,7 @@ export class GroupsService {
         this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
         MOVEMENT_LIMIT,
       ),
-      this.records.countFor([userId]),
+      this.roomUsed([userId]),
     ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
@@ -354,7 +365,7 @@ export class GroupsService {
     ];
 
     return this.records.oneAtATime(userId, async () => {
-      const counts = await this.records.countFor(members.map((m) => m.userId));
+      const counts = await this.roomUsed(members.map((m) => m.userId));
       const full = members.find(
         (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_PER_USER,
       );
@@ -440,9 +451,12 @@ export class GroupsService {
     if (next === steps.length - 1)
       await this.assertUntouched(group, members, mint, false);
 
-    if (next === steps.length - 1)
-      await this.assertRoomToJoin(members.filter((m) => m.userId !== userId));
     const unsigned = await this.spend.compile({ instructions: [steps[next]] });
+    if (next === steps.length - 1)
+      await this.admit(
+        group.id,
+        members.filter((m) => m.userId !== userId),
+      );
     await this.pin(unsigned, {
       kind: 'setup',
       groupId,
@@ -1044,8 +1058,57 @@ export class GroupsService {
    * nobody can use up someone's groups with ones never finished. The last
    * step, which adds them, is where their room is checked.
    */
-  private async assertRoomToJoin(members: GroupMember[]) {
-    const counts = await this.records.countFor(members.map((m) => m.userId));
+  /**
+   * Checks there is room for each member the last setup step adds, and holds
+   * it until that step has had time to land. Groups someone else is setting
+   * up do not count against a member, so without the hold two creators could
+   * each be handed a step that takes the same last place.
+   */
+  private admit(groupId: string, members: GroupMember[]) {
+    const ids = members.map((m) => m.userId);
+    return this.records.withRoomOf(ids, async () => {
+      await this.assertRoomToJoin(groupId, members);
+      const now = Date.now();
+      for (const id of ids) {
+        const held = (await this.prepared.get<Held>(roomKey(id))) ?? {};
+        const live = Object.entries(held).filter(([, until]) => until > now);
+        await this.prepared.set<Held>(
+          roomKey(id),
+          { ...Object.fromEntries(live), [groupId]: now + ROOM_HOLD_MS },
+          ROOM_HOLD_MS / 1000,
+        );
+      }
+    });
+  }
+
+  /**
+   * How many groups count against each Consumer's limit: what `countFor`
+   * finds, plus groups still being set up whose step adding them is out.
+   */
+  private async roomUsed(userIds: string[], except?: string) {
+    const counts = new Map(await this.records.countFor(userIds));
+    const now = Date.now();
+    await Promise.all(
+      userIds.map(async (id) => {
+        const held = (await this.prepared.get<Held>(roomKey(id))) ?? {};
+        const pending = await Promise.all(
+          Object.entries(held)
+            .filter(([groupId, until]) => groupId !== except && until > now)
+            .map(([groupId]) => this.records.find(groupId)),
+        );
+        // Once open, a group is already in countFor.
+        const extra = pending.filter((g) => g?.status === 'setting-up').length;
+        if (extra) counts.set(id, (counts.get(id) ?? 0) + extra);
+      }),
+    );
+    return counts;
+  }
+
+  private async assertRoomToJoin(groupId: string, members: GroupMember[]) {
+    const counts = await this.roomUsed(
+      members.map((m) => m.userId),
+      groupId,
+    );
     const full = members.find(
       (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_PER_USER,
     );
