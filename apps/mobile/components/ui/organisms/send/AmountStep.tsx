@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
 import {
   View,
   TouchableOpacity,
@@ -629,7 +630,9 @@ function BankReview({
         quotedMinor
       : 0n;
 
-  const confirm = async () => {
+  const singleFlight = useSingleFlight();
+  const confirm = () => singleFlight(confirmOnce);
+  const confirmOnce = async () => {
     if (busy || short) return;
     setBusy(true);
     setFailure(null);
@@ -842,7 +845,9 @@ function AmountPad({
     }
   };
 
-  const handleContinue = async () => {
+  const singleFlight = useSingleFlight();
+  const handleContinue = () => singleFlight(continueOnce);
+  const continueOnce = async () => {
     if (busy) return;
     setBusy(true);
     setFailure(null);

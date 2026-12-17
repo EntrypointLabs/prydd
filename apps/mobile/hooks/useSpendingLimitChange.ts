@@ -180,6 +180,29 @@ export function useSpendingLimitChange() {
 }
 
 /**
+ * Picks up a change this phone started and never finished approving, for
+ * example because Face ID was cancelled part way. Without it the change sits
+ * proposed forever: the runner only lands approved changes, and Change amount
+ * is closed while one waits.
+ */
+export function useResumeSpendingLimitChange() {
+  const queryClient = useQueryClient();
+  const embeddedSolana = useEmbeddedSolanaWallet();
+
+  return useMutation({
+    mutationFn: async (
+      account: AccountResponse
+    ): Promise<SpendingLimitChangeOutcome> => {
+      const wallet = embeddedSolana.wallets?.[0];
+      if (!wallet) throw new Error("Signing key not ready");
+      const provider = (await wallet.getProvider()) as SolanaProvider;
+      return runSpendingLimitChange(account, provider);
+    },
+    onSettled: () => invalidateAfterChange(queryClient),
+  });
+}
+
+/**
  * Lands a Spending Limit change whose security delay has run out.
  *
  * A query rather than an effect, for the reason the recovery key equivalent

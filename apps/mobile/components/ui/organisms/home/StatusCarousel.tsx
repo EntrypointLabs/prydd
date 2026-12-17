@@ -182,18 +182,17 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     banners.push({
       key: "pending-change",
       art: "clock",
-      title: mine ? "Key change on its way" : "Account change pending",
+      title: mine ? ownChangeTitle(change.kind) : "Account change pending",
       subtitle: remaining
         ? `Goes through in ${remaining}`
-        : "Waiting for a second approval",
-      // Reviewing means two different things depending on whose change it is.
-      // Their own is a key they can watch land, and the key list is where it
-      // lives. Somebody else's is a thing to refuse, and the only screen that
-      // offers that is the notice they dismissed to get here, so tapping puts
-      // it back rather than sending them to a list that says nothing about it.
-      onPress: mine
-        ? () => router.push("/settings/keys-and-recovery" as never)
-        : reopen,
+        : mine
+          ? "Needs your approval"
+          : "Waiting for a second approval",
+      // Their own change opens the review they asked for, which shows the wait
+      // and offers to cancel it, as the success screen promised. Somebody
+      // else's is a thing to refuse, and the only screen that offers that is
+      // the notice they dismissed to get here, so tapping puts it back.
+      onPress: mine ? requestReview : reopen,
     });
   } else if (restore?.needsRestore) {
     // Ahead of everything except a Payment somebody is waiting to finish: until
@@ -272,4 +271,18 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
       )}
     </View>
   );
+}
+
+/** Names the change by what it does, so the banner matches the page it is about. */
+function ownChangeTitle(kind: string | null): string {
+  switch (kind) {
+    case "spending_limit":
+      return "Quick pay change on its way";
+    case "passkey":
+      return "Passkey change on its way";
+    case "recovery_key":
+      return "Key change on its way";
+    default:
+      return "Change on its way";
+  }
 }

@@ -3,7 +3,11 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
-import { SETTINGS_TIME_LOCK_SECONDS } from '@prydd/smart-account';
+import {
+  buildCancelSettingsChange,
+  deriveAccountAddresses,
+  SETTINGS_TIME_LOCK_SECONDS,
+} from '@prydd/smart-account';
 
 import { AccountChangeService } from './account-change.service';
 import type { AccountEventsService } from '../activity/account-events.service';
@@ -431,6 +435,32 @@ describe('AccountChangeService rejection', () => {
     expect(compiled[0]).toHaveLength(2);
     expect(signers[0]).toContain(APPROVAL);
     expect(signers[1]).toContain(PRIMARY);
+  });
+
+  it('cancels an approved change, which can no longer be rejected', async () => {
+    const { chain, compiled } = fakeChain({
+      proposal: { status: 'Approved', cancelled: [PRIMARY] },
+    });
+
+    await service(chain).prepareRejection(USER);
+
+    // Once approved the program refuses a rejection, so the vote has to be a
+    // cancel, and only from the signer that has not cast one yet.
+    const [ix] = compiled[0] as {
+      data: Buffer;
+      keys: { pubkey: { toBase58(): string }; isSigner: boolean }[];
+    }[];
+    expect(compiled[0]).toHaveLength(1);
+    expect(
+      ix.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58()),
+    ).toContain(APPROVAL);
+    expect(ix.data).toEqual(
+      buildCancelSettingsChange({
+        addresses: deriveAccountAddresses(ACCOUNT.settingsSeed),
+        transactionIndex: 7n,
+        signer: new PublicKey(APPROVAL),
+      }).data,
+    );
   });
 
   it('skips a signer that has already rejected', async () => {
