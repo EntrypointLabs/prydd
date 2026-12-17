@@ -1,4 +1,5 @@
 import {
+  addMoneyFeeNote,
   dollarsToRaw,
   GroupDetailSchema,
   groupsUsd,
@@ -9,6 +10,17 @@ import {
 } from "../groups";
 
 describe("group money", () => {
+  it("says what the new recipient fee takes out of money added to a group", () => {
+    expect(addMoneyFeeNote(5_000_000n, 0n)).toBeNull();
+    expect(addMoneyFeeNote(0n, 100_000n)).toBe("$0.10 new recipient fee.");
+    expect(addMoneyFeeNote(5_000_000n, 100_000n)).toBe(
+      "$0.10 new recipient fee. The group gets $4.90."
+    );
+    expect(addMoneyFeeNote(100_000n, 100_000n)).toBe(
+      "Add more than the $0.10 new recipient fee."
+    );
+  });
+
   it("totals the groups in dollars, and knows nothing before they are read", () => {
     const summary = (balanceRaw: string) => ({
       id: "00000000-0000-4000-8000-00000000b001",

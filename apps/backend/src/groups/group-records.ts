@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { groupMembers, groupPayments, groups } from '../db/schema';
 import type {
@@ -77,7 +77,10 @@ export interface GroupOutcome {
 export interface GroupRecords {
   /** Runs `fn` with every other group creation by this Consumer held back. */
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T>;
-  /** How many groups each of these Consumers is in. Absent means none. */
+  /**
+   * How many groups each of these Consumers is in, where a group still being
+   * set up counts only for whoever started it. Absent means none.
+   */
   countFor(userIds: string[]): Promise<Map<string, number>>;
   create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
   /** The groups this Consumer is a member of, oldest first. */
@@ -115,7 +118,16 @@ export class DrizzleGroupRecords implements GroupRecords {
     const rows = await this.db.client
       .select({ userId: groupMembers.userId, n: count() })
       .from(groupMembers)
-      .where(inArray(groupMembers.userId, userIds))
+      .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+      .where(
+        and(
+          inArray(groupMembers.userId, userIds),
+          or(
+            eq(groups.status, 'active'),
+            eq(groups.createdBy, groupMembers.userId),
+          ),
+        ),
+      )
       .groupBy(groupMembers.userId);
     return new Map(rows.map((r) => [r.userId, Number(r.n)]));
   }

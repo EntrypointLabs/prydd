@@ -105,6 +105,8 @@ type Pin = {
   groupId: string;
   userId: string;
   lastValidBlockHeight: number;
+  /** Set once it is broadcast, so a retry asks after it instead of sending. */
+  sent?: string;
   /** Set once the transaction lands, so a retry only finishes the records. */
   landed?: string;
   /** Set once the records are saved, so a retry gets the same answer. */
@@ -137,6 +139,8 @@ interface Unsigned {
 @Injectable()
 export class GroupsService {
   private readonly logger = new Logger(GroupsService.name);
+  /** Sent transactions being asked after, so each has one follower. */
+  private readonly following = new Set<string>();
   private usdcTerms?: Promise<{ mint: PublicKey; tokenProgram: PublicKey }>;
 
   constructor(
@@ -340,6 +344,8 @@ export class GroupsService {
       return { done: true as const };
     }
 
+    if (next === steps.length - 1)
+      await this.assertRoomToJoin(members.filter((m) => m.userId !== userId));
     const unsigned = await this.spend.compile({ instructions: [steps[next]] });
     await this.pin(unsigned, {
       kind: 'setup',
@@ -489,34 +495,53 @@ export class GroupsService {
 
     let signature = pin.landed;
     if (!signature) {
-      // The primary signer signs from a session without asking, so anything
-      // that moves money also needs the device key, as a Send does.
-      if (pin.kind === 'alone' || pin.kind === 'propose') {
-        await this.transfers.requirePaymentPresence(
-          userId,
-          groupId,
-          signedTxBase64,
-          presenceProof,
-        );
-        await this.sendLimits.reserve(userId, {
-          intentId: key,
-          destination: pin.destination,
-          // Prepared before this was pinned: counted as the costly kind.
-          opensAccount: pin.opensAccount ?? true,
-        });
-      }
-      if (pin.kind === 'approve')
-        await this.transfers.requirePaymentPresence(
-          userId,
-          pin.paymentId,
-          signedTxBase64,
-          presenceProof,
-        );
+      let sent = pin.sent;
+      if (!sent) {
+        // The primary signer signs from a session without asking, so anything
+        // that moves money also needs the device key, as a Send does.
+        if (pin.kind === 'alone' || pin.kind === 'propose') {
+          await this.transfers.requirePaymentPresence(
+            userId,
+            groupId,
+            signedTxBase64,
+            presenceProof,
+          );
+          await this.sendLimits.reserve(userId, {
+            intentId: key,
+            destination: pin.destination,
+            // Prepared before this was pinned: counted as the costly kind.
+            opensAccount: pin.opensAccount ?? true,
+          });
+        }
+        if (pin.kind === 'approve')
+          await this.transfers.requirePaymentPresence(
+            userId,
+            pin.paymentId,
+            signedTxBase64,
+            presenceProof,
+          );
 
-      signature = await this.chain.submit(
-        signedTxBase64,
-        pin.lastValidBlockHeight,
-      );
+        sent = await this.chain.send(signedTxBase64);
+        // Whether it lands may not be known in time. The same signed
+        // transaction sent again only asks after this one.
+        await this.prepared.set<Pin>(
+          key,
+          { ...pin, sent },
+          PREPARED_TX_TTL_SECONDS,
+        );
+      }
+      try {
+        await this.chain.waitFor(
+          sent,
+          signedTxBase64,
+          pin.lastValidBlockHeight,
+        );
+      } catch (cause) {
+        if (stillConfirming(cause))
+          this.followUp(userId, groupId, signedTxBase64, key);
+        throw cause;
+      }
+      signature = sent;
       this.logger.log(
         `group.submitted group_id=${groupId} user_id=${userId} kind=${pin.kind} signature=${signature}`,
       );
@@ -524,7 +549,7 @@ export class GroupsService {
       // transaction sent again lands here and only saves it.
       await this.prepared.set<Pin>(
         key,
-        { ...pin, landed: signature },
+        { ...pin, sent, landed: signature },
         PREPARED_TX_TTL_SECONDS,
       );
     }
@@ -577,16 +602,83 @@ export class GroupsService {
       case 'decline': {
         // In a bigger group one decline is a vote: the others can still
         // approve, so the payment only closes once the chain says so.
-        if (!pin.closes && !(await this.rejected(groupId, pin.paymentId)))
+        const left = pin.closes
+          ? null
+          : await this.rejectedAndOpen(groupId, pin.paymentId);
+        if (!pin.closes && !left)
           return { signature, status: 'waiting', paymentId: pin.paymentId };
         await this.records.decide(pin.paymentId, {
           status: 'declined',
           decidedBy: userId,
           at,
         });
+        if (left) void this.closeSettled(left.policy, left.transactionIndex);
         return { signature, status: 'declined', paymentId: pin.paymentId };
       }
     }
+  }
+
+  /**
+   * A group counts against its other members only once it is set up, so
+   * nobody can use up someone's groups with ones never finished. The last
+   * step, which adds them, is where their room is checked.
+   */
+  private async assertRoomToJoin(members: GroupMember[]) {
+    const counts = await this.records.countFor(members.map((m) => m.userId));
+    const full = members.find(
+      (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_PER_USER,
+    );
+    if (!full) return;
+    const name = (await this.nameRecords.activeNamesFor([full.userId])).get(
+      full.userId,
+    );
+    throw new GroupError(
+      'GROUP_LIMIT',
+      name
+        ? `${name} is already in ${MAX_GROUPS_PER_USER} groups.`
+        : `Someone in this group is already in ${MAX_GROUPS_PER_USER} groups.`,
+      name ? { name } : {},
+    );
+  }
+
+  /**
+   * Keeps asking after a sent transaction nobody could confirm, and records it
+   * once it lands, so a payment is saved and shown to the other members even
+   * when the phone that sent it never asks again.
+   */
+  private followUp(
+    userId: string,
+    groupId: string,
+    signedTxBase64: string,
+    key: string,
+  ) {
+    if (this.following.has(key)) return;
+    this.following.add(key);
+    void (async () => {
+      try {
+        for (let attempt = 0; attempt < FOLLOW_UP_ATTEMPTS; attempt++) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, FOLLOW_UP_INTERVAL_MS),
+          );
+          try {
+            await this.submit(userId, groupId, signedTxBase64);
+            return;
+          } catch (cause) {
+            if (!stillConfirming(cause)) {
+              this.logger.warn(
+                `group.follow_up_stopped group_id=${groupId} user_id=${userId}: ${cause instanceof Error ? cause.message : String(cause)}`,
+              );
+              return;
+            }
+          }
+        }
+        this.logger.warn(
+          `group.follow_up_gave_up group_id=${groupId} user_id=${userId}`,
+        );
+      } finally {
+        this.following.delete(key);
+      }
+    })();
   }
 
   private async prepareDecision(
@@ -739,6 +831,7 @@ export class GroupsService {
       this.logger.log(
         `group.payment_reconciled group_id=${group.id} payment_id=${payment.id} status=${status}`,
       );
+      void this.closeSettled(policy.toBase58(), payment.transactionIndex!);
     }
     return still;
   }
@@ -912,24 +1005,46 @@ export class GroupsService {
 
   /** Whether the proposal behind a payment is rejected, or closed after it. */
   /**
-   * Whether a decline that did not close the payment still settled it. A
-   * proposal that is already gone says nothing: another member may have
-   * approved and closed it, and whoever closed it records the outcome.
+   * Where a decline that did not close the payment left it, when that decline
+   * still settled it. A proposal that is already gone says nothing: another
+   * member may have approved and closed it, and whoever closed it records the
+   * outcome.
    */
-  private async rejected(groupId: string, paymentId: string) {
+  private async rejectedAndOpen(groupId: string, paymentId: string) {
     const group = await this.records.find(groupId);
     const payment = await this.records.findPayment(groupId, paymentId);
-    if (!group || payment?.transactionIndex == null) return false;
+    if (!group || payment?.transactionIndex == null) return null;
     const { shared } = deriveGroupPolicies(
       new PublicKey(group.settingsAddress),
       group.memberCount,
     );
+    const policy = shared.toBase58();
     const proposal = (
-      await this.chain.readProposals(shared.toBase58(), [
-        payment.transactionIndex,
-      ])
+      await this.chain.readProposals(policy, [payment.transactionIndex])
     ).get(payment.transactionIndex);
-    return proposal?.status === 'Rejected';
+    return proposal?.status === 'Rejected'
+      ? { policy, transactionIndex: payment.transactionIndex }
+      : null;
+  }
+
+  /**
+   * Votes that settle a payment together, each prepared before the other
+   * landed, leave it settled but open, with the rent Prydd paid still in it.
+   * Closing a settled payment needs no member, so the fee payer takes it
+   * back. Failing that costs rent, not money, so nobody waits on it and the
+   * outcome stands either way.
+   */
+  private async closeSettled(policy: string, transactionIndex: bigint) {
+    try {
+      await this.chain.closePayment(policy, transactionIndex);
+      this.logger.log(
+        `group.payment_closed policy=${policy} index=${transactionIndex}`,
+      );
+    } catch (cause) {
+      this.logger.warn(
+        `group.close_failed policy=${policy} index=${transactionIndex}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
   }
 
   private async membership(userId: string, groupId: string) {
@@ -1009,6 +1124,17 @@ function applied(
 }
 
 /** Rejections that leave too few members to reach the threshold. */
+/**
+ * Together inside the five minutes a prepared transaction is kept, with room
+ * for each check to wait out the transaction's last valid block.
+ */
+const FOLLOW_UP_ATTEMPTS = 6;
+const FOLLOW_UP_INTERVAL_MS = 20_000;
+
+function stillConfirming(cause: unknown): boolean {
+  return cause instanceof GroupError && cause.code === 'GROUP_STILL_CONFIRMING';
+}
+
 function voteOf(proposal: ProposalState | undefined, signer: string) {
   return proposal?.approved.includes(signer)
     ? ('approved' as const)

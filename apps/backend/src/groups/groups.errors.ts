@@ -17,7 +17,8 @@ export type GroupErrorCode =
   | 'GROUP_OWN_PAYMENT'
   | 'GROUP_ALREADY_DECIDED'
   | 'GROUP_NOT_PREPARED'
-  | 'GROUP_CHAIN_FAILED';
+  | 'GROUP_CHAIN_FAILED'
+  | 'GROUP_STILL_CONFIRMING';
 
 export class GroupError extends Error {
   constructor(

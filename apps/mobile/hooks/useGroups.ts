@@ -20,7 +20,7 @@ import { useAccount } from "@/hooks/useAccount";
 import { useUserId } from "@/hooks/useUserId";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { signPresenceProof } from "@/modules/hardware-key/src/presence";
-import { apiClient } from "@/utils/apiClient";
+import { apiClient, apiErrorCode } from "@/utils/apiClient";
 import { getSolanaConnection } from "@/utils/chainReads";
 import { getUsdcMint } from "@/utils/cluster";
 import {
@@ -37,6 +37,8 @@ import { isUserCanceledSign } from "@/utils/signing";
 import { withRetry } from "@/utils/withRetry";
 
 const GROUPS = ["groups"] as const;
+const STILL_CONFIRMING =
+  "This was sent and is still being confirmed. Check the group in a minute before trying again.";
 
 export function useGroups() {
   const { isAuthenticated } = useAuth();
@@ -151,6 +153,10 @@ export function useGroupSigner() {
         return { status: "sent", paymentId: result.paymentId };
       } catch (error) {
         if (isUserCanceledSign(error)) return { status: "cancelled" };
+        // It went out and may yet land: asking again could pay twice. The
+        // server keeps checking and the group shows it once it is known.
+        if (apiErrorCode(error) === "GROUP_STILL_CONFIRMING")
+          return { status: "failed", message: STILL_CONFIRMING };
         return {
           status: "failed",
           message: sendRefusal(error) ?? "That did not go through. Try again.",

@@ -128,12 +128,16 @@ describePg('Group records, on PostgreSQL', () => {
     ]);
     expect(await records.forUser(chi)).toEqual([]);
     await group([bayo, chi]);
+    // Someone else's group counts against a member only once it is set up.
     const counts = await records.countFor([ada, bayo, chi]);
     expect([counts.get(ada), counts.get(bayo), counts.get(chi)]).toEqual([
-      1, 2, 1,
+      1,
+      1,
+      undefined,
     ]);
     await records.activate(created.id, new Date());
     expect(await records.find(created.id)).toMatchObject({ status: 'active' });
+    expect((await records.countFor([bayo])).get(bayo)).toBe(2);
   });
 
   it('writes a payment once per signature, and decides it only while it waits', async () => {

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
@@ -11,7 +11,10 @@ import { JarArt } from "@/components/jars/JarArt";
 import { useBalances } from "@/hooks/useBalances";
 import { useGroup } from "@/hooks/useGroups";
 import { useSendExecutor } from "@/hooks/useSendExecutor";
+import { apiClient } from "@/utils/apiClient";
 import { formatMoney } from "@/utils/balances";
+import { getUsdcMint } from "@/utils/cluster";
+import { addMoneyFeeNote, dollarsToRaw } from "@/utils/groups";
 import { SEED_DEMO } from "@/utils/devSeed";
 
 /** Moves money from Cash into a group, as an ordinary send to its account. */
@@ -25,6 +28,14 @@ export default function GroupAddScreen() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const mint = getUsdcMint();
+  const fee = useQuery({
+    queryKey: ["transfer-fee", group?.vaultAddress, mint],
+    queryFn: () => apiClient.transferFee(group!.vaultAddress, mint),
+    enabled: !!group,
+    staleTime: 0,
+  });
+  const feeRaw = fee.data ?? 0n;
 
   if (!group)
     return (
@@ -34,6 +45,7 @@ export default function GroupAddScreen() {
     );
 
   const amount = Number(input || "0");
+  const typedRaw = BigInt(dollarsToRaw(amount));
   const over = amount > usdc;
 
   const press = (key: string) => {
@@ -51,9 +63,16 @@ export default function GroupAddScreen() {
   const submit = async () => {
     if (SEED_DEMO) return router.back();
     setSending(true);
-    const result = await sendCrypto(group.vaultAddress, input);
+    const result = await sendCrypto(group.vaultAddress, input, {
+      mint,
+      decimals: 6,
+      feeRaw,
+    });
     setSending(false);
-    if (result.status === "failed") return setMessage(result.reason);
+    if (result.status === "failed") {
+      void fee.refetch();
+      return setMessage(result.reason);
+    }
     if (result.status === "cancelled") return;
     setTimeout(
       () => void queries.invalidateQueries({ queryKey: ["groups"] }),
@@ -70,7 +89,7 @@ export default function GroupAddScreen() {
           title={`Add to ${group.name}`}
           onPress={() => void submit()}
           loading={sending}
-          disabled={amount <= 0 || over}
+          disabled={over || fee.isLoading || typedRaw <= feeRaw}
         />
       }
     >
@@ -103,7 +122,8 @@ export default function GroupAddScreen() {
         >
           {over
             ? `You have $${formatMoney(usdc)} in Cash`
-            : `From Cash. Everyone in the group can see it.`}
+            : (addMoneyFeeNote(typedRaw, feeRaw) ??
+              "From Cash. Everyone in the group can see it.")}
         </Typography>
         {message && (
           <Typography

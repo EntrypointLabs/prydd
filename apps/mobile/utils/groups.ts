@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatUsdFromString } from "@/utils/balances";
 
 import { JAR_ARTS } from "@/utils/jars";
 
@@ -161,6 +162,26 @@ export function rawToDollars(raw: string | null | undefined): number | null {
 
 export function dollarsToRaw(dollars: number): string {
   return String(BigInt(Math.round(dollars * 100)) * 10_000n);
+}
+
+/**
+ * The line under an amount going into a group once the new-recipient fee
+ * applies. Like a Send's, the fee comes out of the amount. Null when free.
+ */
+export function addMoneyFeeNote(
+  typedRaw: bigint,
+  feeRaw: bigint
+): string | null {
+  if (feeRaw === 0n) return null;
+  const fee = rawDollars(feeRaw);
+  if (typedRaw === 0n) return `${fee} new recipient fee.`;
+  return typedRaw > feeRaw
+    ? `${fee} new recipient fee. The group gets ${rawDollars(typedRaw - feeRaw)}.`
+    : `Add more than the ${fee} new recipient fee.`;
+}
+
+function rawDollars(raw: bigint): string {
+  return formatUsdFromString(String(Number(raw) / 1e6));
 }
 
 /** "You", "@tolu", or "Someone" for a member with no Prydd name. */

@@ -92,6 +92,7 @@ const STATUS: Record<GroupErrorCode, HttpStatus> = {
   GROUP_OWN_PAYMENT: HttpStatus.CONFLICT,
   GROUP_ALREADY_DECIDED: HttpStatus.CONFLICT,
   GROUP_CHAIN_FAILED: HttpStatus.BAD_GATEWAY,
+  GROUP_STILL_CONFIRMING: HttpStatus.SERVICE_UNAVAILABLE,
 };
 
 @Controller('groups')

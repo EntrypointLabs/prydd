@@ -48,6 +48,21 @@ export interface GroupsChain {
     policy: string,
     indexes: bigint[],
   ): Promise<Map<bigint, ProposalState>>;
-  /** Adds the fee payer's signature, broadcasts, and waits for it to land. */
-  submit(signedTxBase64: string, lastValidBlockHeight: number): Promise<string>;
+  /** Adds the fee payer's signature and broadcasts it. Its signature. */
+  send(signedTxBase64: string): Promise<string>;
+  /**
+   * Waits for a sent transaction to land. Throws GROUP_CHAIN_FAILED when it
+   * failed or can no longer land, and GROUP_STILL_CONFIRMING when the
+   * network could not say either way.
+   */
+  waitFor(
+    signature: string,
+    signedTxBase64: string,
+    lastValidBlockHeight: number,
+  ): Promise<void>;
+  /**
+   * Closes a settled payment the fee payer paid rent for, which anyone may do
+   * once it is settled, and takes the rent back.
+   */
+  closePayment(policy: string, transactionIndex: bigint): Promise<void>;
 }

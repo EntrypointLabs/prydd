@@ -7,11 +7,14 @@ import {
 import {
   Connection,
   PublicKey,
+  TransactionExpiredBlockheightExceededError,
   type AccountInfo,
+  type SignatureStatus,
   type TransactionError,
 } from '@solana/web3.js';
 import { createHash } from 'node:crypto';
 import {
+  buildCloseGroupPayment,
   buildCreateGroup,
   decodeProposal,
   decodeSpendingLimit,
@@ -217,30 +220,89 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
     return proposals;
   }
 
-  async submit(
-    signedTxBase64: string,
-    lastValidBlockHeight: number,
-  ): Promise<string> {
-    const blockhash = readTransaction(Buffer.from(signedTxBase64, 'base64'))
-      .message.recentBlockhash;
-    let signature: string;
+  async send(signedTxBase64: string): Promise<string> {
     try {
-      signature = await this.authority.signAndSend(signedTxBase64);
+      return await this.authority.signAndSend(signedTxBase64);
     } catch (cause) {
       throw chainFailed(`The transaction was refused: ${describe(cause)}`);
     }
-    const landed = await this.confirm(
-      signature,
-      blockhash,
-      lastValidBlockHeight,
-    );
-    if (landed) {
+  }
+
+  async waitFor(
+    signature: string,
+    signedTxBase64: string,
+    lastValidBlockHeight: number,
+  ): Promise<void> {
+    const blockhash = readTransaction(Buffer.from(signedTxBase64, 'base64'))
+      .message.recentBlockhash;
+    let err: TransactionError | null;
+    try {
+      ({
+        value: { err },
+      } = await this.rpc.confirmTransaction(
+        { signature, blockhash, lastValidBlockHeight },
+        'confirmed',
+      ));
+    } catch (cause) {
+      if (!(cause instanceof TransactionExpiredBlockheightExceededError))
+        throw stillConfirming(signature, cause);
+      // Past its last valid block it can no longer land, though it may have
+      // landed without being seen. The history says which.
+      err = await this.landedError(signature);
+    }
+    if (err) {
       throw chainFailed(
-        `Transaction ${signature} failed on chain: ${JSON.stringify(landed)}`,
+        `Transaction ${signature} failed on chain: ${JSON.stringify(err)}`,
       );
     }
     this.logger.log(`group.submitted signature=${signature}`);
-    return signature;
+  }
+
+  async closePayment(policy: string, transactionIndex: bigint): Promise<void> {
+    const feePayer = new PublicKey(this.authority.address);
+    const instructions = await withPriorityFee(
+      this.rpc,
+      this.config,
+      feePayer,
+      [
+        buildCloseGroupPayment({
+          policy: new PublicKey(policy),
+          transactionIndex,
+          rentCollector: feePayer,
+        }),
+      ],
+    );
+    const { blockhash, lastValidBlockHeight } =
+      await this.rpc.getLatestBlockhash('confirmed');
+    const { unsignedTxBase64 } = compilePricedPacket(
+      'group-close',
+      feePayer,
+      blockhash,
+      instructions,
+    );
+    const signature = await this.send(unsignedTxBase64);
+    await this.waitFor(signature, unsignedTxBase64, lastValidBlockHeight);
+  }
+
+  /** The error an expired transaction landed with, null when it succeeded. */
+  private async landedError(
+    signature: string,
+  ): Promise<TransactionError | null> {
+    let status: SignatureStatus | null;
+    try {
+      ({
+        value: [status],
+      } = await this.rpc.getSignatureStatuses([signature], {
+        searchTransactionHistory: true,
+      }));
+    } catch (cause) {
+      throw stillConfirming(signature, cause);
+    }
+    if (!status)
+      throw chainFailed(`Transaction ${signature} expired without landing`);
+    if (status.confirmationStatus === 'processed')
+      throw stillConfirming(signature, 'only processed so far');
+    return status.err;
   }
 
   /** The error a landed transaction carries, or null when it succeeded. */
@@ -290,6 +352,20 @@ function chainFailed(detail: string): GroupError {
   return new GroupError(
     'GROUP_CHAIN_FAILED',
     "That didn't go through. Try again.",
+  );
+}
+
+/**
+ * Sent, but the network could not say whether it landed. Sending the same
+ * signed transaction again asks again; a fresh payment could pay twice.
+ */
+function stillConfirming(signature: string, cause: unknown): GroupError {
+  failures.warn(
+    `group.still_confirming signature=${signature} ${describe(cause)}`,
+  );
+  return new GroupError(
+    'GROUP_STILL_CONFIRMING',
+    'This was sent and is still being confirmed. Check the group in a minute before trying again.',
   );
 }
 
