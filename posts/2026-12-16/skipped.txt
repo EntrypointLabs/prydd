@@ -1,0 +1,5 @@
+Skipped 2026-12-16 (Africa/Lagos): fewer than 4 cards' worth of shipped work.
+
+Candidates:
+- PR #275 "take back the rent of finished settings changes": the only user-facing candidate (money returned to the account after settings changes). Kept as a possible card, but one card alone.
+- PR #274 "Add the daily shipped-update image renderer": internal tooling. Cut.
