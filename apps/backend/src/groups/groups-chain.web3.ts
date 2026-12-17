@@ -4,9 +4,11 @@ import {
   getAssociatedTokenAddressSync,
   unpackAccount,
 } from '@solana/spl-token';
+import { getBase58Decoder } from '@solana/kit';
 import {
   Connection,
   PublicKey,
+  SendTransactionError,
   TransactionExpiredBlockheightExceededError,
   type AccountInfo,
   type SignatureStatus,
@@ -37,6 +39,7 @@ import {
   type SettlementAuthoritySigner,
 } from '../settlement/settlement-authority.interface';
 import { withPriorityFee } from '../solana/priority-fee';
+import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import { compilePricedPacket } from '../solana/transaction-packet';
 import { GroupError } from './groups.errors';
 import type {
@@ -69,6 +72,7 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
     private readonly config: ConfigService,
     @Inject(SETTLEMENT_AUTHORITY_SIGNER)
     private readonly authority: SettlementAuthoritySigner,
+    @Inject(SOLANA_RPC) private readonly solana: SolanaRpc,
   ) {}
 
   onModuleInit(): void {
@@ -281,11 +285,30 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
     return proposals;
   }
 
-  async send(signedTxBase64: string): Promise<string> {
+  async sign(
+    signedTxBase64: string,
+  ): Promise<{ wire: string; signature: string }> {
+    if (!this.authority.signTransaction)
+      throw chainFailed('The fee payer cannot sign without sending');
+    let wire: string;
     try {
-      return await this.authority.signAndSend(signedTxBase64);
+      wire = await this.authority.signTransaction(signedTxBase64);
     } catch (cause) {
       throw chainFailed(`The transaction was refused: ${describe(cause)}`);
+    }
+    const { signatures } = readTransaction(Buffer.from(wire, 'base64'));
+    return { wire, signature: getBase58Decoder().decode(signatures[0]) };
+  }
+
+  async broadcast(wire: string, signature: string): Promise<void> {
+    try {
+      await this.solana.sendRawTransaction(wire);
+    } catch (cause) {
+      // An endpoint checked it and said no, so it cannot land.
+      if (cause instanceof SendTransactionError)
+        throw chainFailed(`The transaction was refused: ${describe(cause)}`);
+      // No endpoint answered. One may have taken it before the line dropped.
+      throw stillConfirming(signature, cause);
     }
   }
 
@@ -341,7 +364,8 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
       blockhash,
       instructions,
     );
-    const signature = await this.send(unsignedTxBase64);
+    const { wire, signature } = await this.sign(unsignedTxBase64);
+    await this.broadcast(wire, signature);
     await this.waitFor(signature, unsignedTxBase64, lastValidBlockHeight);
   }
 

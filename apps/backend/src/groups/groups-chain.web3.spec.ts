@@ -1,13 +1,16 @@
 import { ConfigService } from '@nestjs/config';
+import { getBase58Decoder } from '@solana/kit';
 import {
   Keypair,
   PublicKey,
+  SendTransactionError,
   TransactionExpiredBlockheightExceededError,
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
 
 import type { SettlementAuthoritySigner } from '../settlement/settlement-authority.interface';
+import type { SolanaRpc } from '../solana/solana-rpc.interface';
 import { Web3GroupsChain } from './groups-chain.web3';
 
 const signed = Buffer.from(
@@ -27,6 +30,7 @@ function chainWith(rpc: {
   const chain = new Web3GroupsChain(
     {} as ConfigService,
     { address: '', signAndSend: jest.fn() } as SettlementAuthoritySigner,
+    {} as SolanaRpc,
   );
   Object.assign(chain, { rpc });
   return chain;
@@ -97,5 +101,69 @@ describe('Web3GroupsChain.waitFor', () => {
     await expect(unreachable.waitFor('sig', signed, 100)).rejects.toMatchObject(
       { code: 'GROUP_STILL_CONFIRMING' },
     );
+  });
+});
+
+describe('Web3GroupsChain.broadcast', () => {
+  const chainSending = (sendRawTransaction: jest.Mock) =>
+    new Web3GroupsChain(
+      {} as ConfigService,
+      { address: '', signAndSend: jest.fn() } as SettlementAuthoritySigner,
+      { sendRawTransaction } as unknown as SolanaRpc,
+    );
+
+  it('says a refused transaction failed, since it cannot land', async () => {
+    const chain = chainSending(
+      jest.fn().mockRejectedValue(
+        new SendTransactionError({
+          action: 'send',
+          signature: 'sig',
+          transactionMessage: 'Transaction simulation failed',
+        }),
+      ),
+    );
+    await expect(chain.broadcast('wire', 'sig')).rejects.toMatchObject({
+      code: 'GROUP_CHAIN_FAILED',
+    });
+  });
+
+  it('says one no endpoint answered for is still being confirmed, since it may land', async () => {
+    const chain = chainSending(
+      jest.fn().mockRejectedValue(new Error('fetch failed')),
+    );
+    await expect(chain.broadcast('wire', 'sig')).rejects.toMatchObject({
+      code: 'GROUP_STILL_CONFIRMING',
+    });
+  });
+});
+
+describe('Web3GroupsChain.sign', () => {
+  it('names the transaction by the fee payer signature before it is sent', async () => {
+    const feePayer = Keypair.generate();
+    const tx = new VersionedTransaction(
+      new TransactionMessage({
+        payerKey: feePayer.publicKey,
+        recentBlockhash: PublicKey.default.toBase58(),
+        instructions: [],
+      }).compileToV0Message(),
+    );
+    const unsigned = Buffer.from(tx.serialize()).toString('base64');
+    tx.sign([feePayer]);
+    const wire = Buffer.from(tx.serialize()).toString('base64');
+    const sendRawTransaction = jest.fn();
+    const chain = new Web3GroupsChain(
+      {} as ConfigService,
+      {
+        address: feePayer.publicKey.toBase58(),
+        signAndSend: jest.fn(),
+        signTransaction: jest.fn().mockResolvedValue(wire),
+      } as SettlementAuthoritySigner,
+      { sendRawTransaction } as unknown as SolanaRpc,
+    );
+    await expect(chain.sign(unsigned)).resolves.toEqual({
+      wire,
+      signature: getBase58Decoder().decode(tx.signatures[0]),
+    });
+    expect(sendRawTransaction).not.toHaveBeenCalled();
   });
 });

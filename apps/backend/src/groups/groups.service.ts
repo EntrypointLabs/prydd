@@ -414,13 +414,12 @@ export class GroupsService {
     // Setup builds on whatever it finds, and until the others are added the
     // creator could have written anything into the group: check it all
     // before they join, and again before anyone can put money in.
-    if (next < 0 || next === steps.length - 1)
-      await this.assertUntouched(group, members, mint, next < 0);
     if (next < 0) {
-      await this.records.activate(group.id, new Date());
-      this.logger.log(`group.active group_id=${group.id}`);
+      await this.activate(group.id);
       return { done: true as const };
     }
+    if (next === steps.length - 1)
+      await this.assertUntouched(group, members, mint, false);
 
     if (next === steps.length - 1)
       await this.assertRoomToJoin(members.filter((m) => m.userId !== userId));
@@ -764,14 +763,25 @@ export class GroupsService {
           });
         }
 
-        sent = await this.chain.send(signedTxBase64);
-        // Whether it lands may not be known in time. The same signed
-        // transaction sent again only asks after this one.
+        const signed = await this.chain.sign(signedTxBase64);
+        sent = signed.signature;
+        // Kept before it goes out: whether it lands may not be known in time,
+        // and the same signed transaction sent again only asks after this one
+        // rather than paying twice.
         await this.prepared.set<Pin>(
           key,
           { ...pin, sent },
           PREPARED_TX_TTL_SECONDS,
         );
+        try {
+          await this.chain.broadcast(signed.wire, sent);
+        } catch (cause) {
+          if (stillConfirming(cause))
+            this.followUp(userId, groupId, signedTxBase64, key);
+          // Refused outright, so it never went out and may be sent again.
+          else await this.prepared.set<Pin>(key, pin, PREPARED_TX_TTL_SECONDS);
+          throw cause;
+        }
       }
       try {
         await this.chain.waitFor(
@@ -813,7 +823,7 @@ export class GroupsService {
     const at = new Date();
     switch (pin.kind) {
       case 'setup':
-        if (pin.final) await this.records.activate(groupId, at);
+        if (pin.final) await this.activate(groupId);
         return { signature };
       case 'alone':
       case 'propose': {
@@ -964,6 +974,24 @@ export class GroupsService {
       for (const index of indexes)
         await this.closeSettled(shared.toBase58(), index);
     })();
+  }
+
+  /**
+   * Opens a finished group for money, once the chain shows it holds exactly
+   * what setup made. The last step only adds the members, so anything the
+   * creator wrote into the group between preparing it and sending it is
+   * caught here, before anyone can put money in.
+   */
+  private async activate(groupId: string) {
+    const group = await this.records.find(groupId);
+    if (!group || group.status === 'active') return;
+    const [members, { mint }] = await Promise.all([
+      this.records.members(groupId),
+      this.usdc(),
+    ]);
+    await this.assertUntouched(group, members, mint, true);
+    await this.records.activate(groupId, new Date());
+    this.logger.log(`group.active group_id=${groupId}`);
   }
 
   private async assertUntouched(

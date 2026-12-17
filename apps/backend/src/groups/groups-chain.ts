@@ -72,8 +72,17 @@ export interface GroupsChain {
     policy: string,
     indexes: bigint[],
   ): Promise<Map<bigint, ProposalState>>;
-  /** Adds the fee payer's signature and broadcasts it. Its signature. */
-  send(signedTxBase64: string): Promise<string>;
+  /**
+   * Adds the fee payer's signature without sending. The signature names the
+   * transaction, so it can be kept before the transaction goes out.
+   */
+  sign(signedTxBase64: string): Promise<{ wire: string; signature: string }>;
+  /**
+   * Sends a fully signed transaction. Throws GROUP_CHAIN_FAILED when it was
+   * refused, so it cannot land, and GROUP_STILL_CONFIRMING when no endpoint
+   * answered, so it may have.
+   */
+  broadcast(wire: string, signature: string): Promise<void>;
   /**
    * Waits for a sent transaction to land. Throws GROUP_CHAIN_FAILED when it
    * failed or can no longer land, and GROUP_STILL_CONFIRMING when the
