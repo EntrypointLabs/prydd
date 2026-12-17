@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
+import { sql } from 'drizzle-orm';
 import { DbService } from './db.service';
 
 describe('DbService', () => {
@@ -57,5 +58,45 @@ describe('DbService', () => {
     ).rejects.toThrow('insert failed');
 
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  describe('lastUsedAt', () => {
+    let db: DbService;
+
+    beforeEach(async () => {
+      // Nothing listens on port 1, so every connection request fails fast:
+      // a failed request is still use, since the app asked for the database.
+      const env: Record<string, unknown> = { DB_CONNECTION_TIMEOUT_MS: 500 };
+      db = new DbService({
+        getOrThrow: () => 'postgresql://user@127.0.0.1:1/none',
+        get: (key: string) => env[key],
+      } as unknown as ConfigService);
+      jest.spyOn(Date, 'now').mockReturnValue(1_000);
+      await expect(db.onModuleInit()).rejects.toThrow();
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await db.onModuleDestroy();
+    });
+
+    it('records a connection request, even one that fails', () => {
+      expect(db.lastUsedAt).toBe(1_000);
+    });
+
+    it('records requests made through drizzle', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(2_000);
+      await expect(db.client.execute(sql`select 1`)).rejects.toThrow();
+      expect(db.lastUsedAt).toBe(2_000);
+    });
+
+    it('leaves it alone for work run without counting use', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(3_000);
+      await db.withoutCountingUse(async () => {
+        await expect(db.ping(500)).rejects.toThrow();
+        await expect(db.client.execute(sql`select 1`)).rejects.toThrow();
+      });
+      expect(db.lastUsedAt).toBe(1_000);
+    });
   });
 });
