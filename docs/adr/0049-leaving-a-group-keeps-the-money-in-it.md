@@ -1,0 +1,70 @@
+# 0049: A member can leave a group, and the money stays in it
+
+**Status:** Proposed
+**Date:** 2026-12-17
+**Deciders:** Founder, engineering
+**Tags:** groups, solana, backend, mobile
+
+## Context and Problem Statement
+
+ADR 0048 fixed a group's members when it is made. People drop out of trips and joint accounts end, and a member who stops using a group still holds a key that approves its payments and still counts against their limit of ten groups.
+
+Leaving raises three questions: what happens to the money, who has to agree, and what a group of two does, since every change to a group needs two signatures.
+
+## Decision Drivers
+
+- Follow the rules Wise's group spending already teaches: a member who leaves loses access to the money, and nothing is refunded.
+- No single key can move group money above a member's own limit, and leaving must not open a way around that.
+- The fewest steps for the person leaving and for the people staying.
+
+## Considered Options
+
+1. **The money stays, and one other member confirms**, with the change taking effect after the 24-hour lock.
+2. **Pay the leaver a share on the way out.**
+3. **Let the other members decline a leave.**
+
+## Decision Outcome
+
+Chosen option: **"The money stays, and one other member confirms"**, because it is the only option where leaving moves no money, so it cannot be used to take more than the leaver could already spend.
+
+- Leaving is one settings change on the group's Account: remove the leaver's key, remove their daily limit, and set the shared policy to the members who stay. The leaver signs the request, one other member confirms it, and it takes effect 24 hours after the confirmation.
+- The others can only confirm. Nobody can refuse a leave.
+- Until it takes effect, the leaver can still pay within their own limit. A leaver who wants money out asks for a payment to themselves first, as on Wise.
+- Changing the shared policy voids every payment still waiting for approval. They show as cancelled, and their rent goes back to the fee payer.
+- A seat is not reused. A group made for three that now has two still works out its policy addresses from three.
+- Once the lock has run, whichever member's phone gets there first finishes the leave in the background, the leaver's included, without asking anyone: everyone involved has already agreed.
+- A group of two cannot drop below the two signatures every change needs. Either member can close it, but only once it is empty, and closing it takes no signature.
+- Before confirming or finishing, the phone reads the staged change from the chain and checks it is exactly this member leaving. It also checks that the member list it was given is the group's signers on chain, so a list from anywhere else cannot add a key to the shared policy.
+
+### Consequences
+
+- ✅ **Good:** Nobody is stuck in a group, and no money moves as a side effect of leaving.
+- ✅ **Good:** One tap to ask, one to confirm, and nothing for anyone to finish by hand.
+- ⚠️ **Bad:** A leaver who forgets to ask for their share loses it to the group. The leave screen says so before they confirm.
+- ⚠️ **Bad:** Leaving cancels everyone's waiting payments, not only the leaver's, so those have to be asked for again.
+- ⚠️ **Bad:** A closed group's Account stays on chain with both keys. It is empty when it closes, but anything sent to it afterwards shows nowhere in Prydd.
+
+## Pros and Cons of the Options
+
+### The money stays, and one other member confirms
+
+- ✅ Leaving moves no money, so it is no route around the daily limits.
+- ✅ Matches what Wise users expect.
+- ❌ The leaver has to remember to ask for their share first.
+
+### Pay the leaver a share on the way out
+
+- ✅ Nobody loses money by forgetting.
+- ❌ Nothing on chain says whose money is whose: deposits and spending are pooled, so any split would be Prydd's guess, and paying it out above the leaver's limit needs a second approval anyway.
+
+### Let the other members decline a leave
+
+- ✅ A group could hold a member to a commitment.
+- ❌ Keeping someone's key in a group they want out of protects no one: a member held in against their will still approves nothing.
+
+## More Information
+
+- `packages/smart-account/src/group.ts`: `groupLeaveActions`, `buildLeaveGroup`, `buildConfirmLeave` and `buildFinishLeave`.
+- `packages/smart-account/src/group-verify.ts`: the phone's checks on the request, the confirmation and the finish.
+- `packages/smart-account/test/group.integration.test.ts`, proven in LiteSVM: a member leaving with the money kept, waiting payments voided and their rent returned, the leaver finishing their own leave, a five-member leave fitting one transaction, and a group of two refusing to shrink. Updating the shared policy has to come before removing the leaver's limit in the same change; the other order fails the program's balance check.
+- Wise's group spending help pages, on what happens to money when someone leaves a group.
