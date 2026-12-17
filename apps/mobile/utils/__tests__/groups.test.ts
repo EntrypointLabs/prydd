@@ -96,6 +96,13 @@ describe("group money", () => {
     expect(GroupListSchema.parse({ groups: [] }).movements).toEqual([]);
   });
 
+  it("takes the backend's word on whether another group fits", () => {
+    expect(GroupListSchema.parse({ groups: [] }).canCreate).toBe(true);
+    expect(
+      GroupListSchema.parse({ groups: [], canCreate: false }).canCreate
+    ).toBe(false);
+  });
+
   it("says from when the movements it was given are all there", () => {
     const cut = "2026-12-10T00:00:00.000Z";
     expect(

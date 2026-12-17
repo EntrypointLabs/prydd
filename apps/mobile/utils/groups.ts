@@ -76,6 +76,11 @@ export const GroupListSchema = z.object({
    * this time is all there.
    */
   movementsCompleteAfter: z.string().nullable().default(null),
+  /**
+   * Whether there is room for another group. A group someone else is still
+   * setting up is listed but does not use up any.
+   */
+  canCreate: z.boolean().default(true),
 });
 export type GroupList = z.infer<typeof GroupListSchema>;
 

@@ -1172,6 +1172,7 @@ export async function seedGroups(): Promise<GroupList> {
     groups: DEMO_GROUPS.map(summaryOf),
     movements: [],
     movementsCompleteAfter: null,
+    canCreate: true,
   };
 }
 
