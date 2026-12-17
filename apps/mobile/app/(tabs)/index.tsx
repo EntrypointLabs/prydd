@@ -4,7 +4,6 @@ import { Typography } from "@/components/ui/atoms/Typography";
 import { IconSymbol } from "@/components/ui/atoms/IconSymbol";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
 import React, { useEffect, useRef, useState } from "react";
 
 import { ScreenLayout } from "@/components/ui/layout";
@@ -34,6 +33,7 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useWalletName } from "@/hooks/useWalletName";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton, LIQUID_GLASS } from "@/components/ui/atoms/Glass";
+import { FlagWheel } from "@/components/ui/molecules/FlagWheel";
 import {
   StatusCarousel,
   type StatusItem,
@@ -71,7 +71,6 @@ import type { CountryCard } from "@/utils/countryCards";
 import type { DisplayRates } from "@/utils/displayRates";
 import { formatLocalAmount, formatRateLabel } from "@/utils/displayRates";
 import { analytics } from "@/utils/analytics";
-import { currencyFlagUrl } from "@/utils/currencies";
 import { apiClient } from "@/utils/apiClient";
 import { MY_NAME_KEY } from "@/utils/names";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
@@ -79,6 +78,10 @@ import { usePendingSwaps } from "@/utils/pendingSwaps";
 // Lifts the 15pt eye to a 39pt target. Short on the left, where the Total
 // Balance link ends, so a tap on its chevron still opens the breakdown.
 const EYE_HIT_SLOP = { top: 12, bottom: 12, left: 4, right: 12 };
+
+// The currencies someone can hold a bank account in, one flag each in the
+// header's account pill.
+const ACCOUNT_CURRENCIES = ["NGN"] as const;
 
 // The tab bar and the send button float over the content, anchored at
 // `insets.bottom + 8` from the screen edge and 50pt tall. ScreenLayout's
@@ -340,30 +343,32 @@ function HomeScreenContent() {
                   {walletName}
                 </TabHeaderText>
               </View>
-              {/* Naira is the only bank account there is, so its flag is the
-                  only one shown. The fractional sizes are measured: a
-                  72 by 46.7pt reference pill on a 440pt-wide screen, taken to
-                  the same share of a 402pt one. */}
+              {/* The fractional sizes are measured: a 72 by 46.7pt reference
+                  pill on a 440pt-wide screen, taken to the same share of a
+                  402pt one. The inner layer clips the flag wheel to the
+                  pill's outline; clipping the button would cut its shadow. */}
               <GlassButton
                 radius={999}
                 accessibilityRole="button"
-                accessibilityLabel="Naira account details"
+                accessibilityLabel="Account details"
                 onPress={() => {
                   trackHomeAction("account_details");
                   accountDetailsRef.current?.present();
                 }}
-                className="h-[42.6px] w-[65.8px] flex-row items-center gap-[4.75px] rounded-full pl-[11.65px]"
+                className="h-[42.6px] w-[65.8px] rounded-full"
               >
-                <IconSymbol
-                  name="building.columns.fill"
-                  size={20.65}
-                  weight="medium"
-                  color={S.colors.ink}
-                />
-                <Image
-                  source={{ uri: currencyFlagUrl("NGN") ?? undefined }}
-                  className="size-[17.5px] rounded-full bg-foreground/10"
-                />
+                <View className="flex-1 flex-row items-center gap-[4.75px] overflow-hidden rounded-full pl-[11.65px]">
+                  <IconSymbol
+                    name="building.columns.fill"
+                    size={20.65}
+                    weight="medium"
+                    color={S.colors.ink}
+                  />
+                  <FlagWheel
+                    codes={ACCOUNT_CURRENCIES}
+                    className="size-[17.5px]"
+                  />
+                </View>
               </GlassButton>
             </View>
 
