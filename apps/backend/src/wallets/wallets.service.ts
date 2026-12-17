@@ -14,12 +14,11 @@ import {
   smartAccounts,
   squadsAccounts,
   bankBeneficiaries,
-  groupMembers,
-  groups,
   supportRequests,
   users,
 } from '../db/schema';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
+import { groupVaultsToEmpty } from '../groups/group-records';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import type { SolanaRpc, TokenBalance } from '../solana/solana-rpc.interface';
 import type {
@@ -253,21 +252,11 @@ export class WalletsService {
     // money has to be spent or moved out while they can still approve. USDC
     // is the only thing a group can pay out, so anything else sent there is
     // not theirs to clear and does not hold them here.
-    const shared = await this.db.client
-      .select({ vault: groups.vaultAddress })
-      .from(groupMembers)
-      .innerJoin(groups, eq(groups.id, groupMembers.groupId))
-      .where(
-        and(
-          eq(groupMembers.userId, userId),
-          isNull(groupMembers.leftAt),
-          ne(groups.status, 'closed'),
-        ),
-      );
+    const shared = await groupVaultsToEmpty(this.db.client, userId);
     const usdc = shared.length
       ? this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS')
       : null;
-    for (const { vault } of shared) {
+    for (const vault of shared) {
       const tokens = await this.solana.getTokenBalances(vault);
       if (tokens.some((t) => t.mint === usdc && t.amountRaw > 0n)) {
         throw new AccountHasBalanceError(
