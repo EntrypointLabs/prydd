@@ -4,6 +4,7 @@ import { DbModule } from '../db/db.module';
 import { NamesModule } from '../names/names.module';
 import { PreparedModule } from '../prepared/prepared.module';
 import { SettlementAuthorityModule } from '../settlement/settlement-authority.module';
+import { SolanaModule } from '../solana/solana.module';
 import { SendLimitsModule } from '../transfer/send-limits';
 import { TransferModule } from '../transfer/transfer.module';
 import { DrizzleGroupRecords, GROUP_RECORDS } from './group-records';
@@ -17,6 +18,7 @@ import { GroupsService } from './groups.service';
     DbModule,
     SpendModule,
     SettlementAuthorityModule,
+    SolanaModule,
     PreparedModule,
     NamesModule,
     TransferModule,

@@ -184,7 +184,10 @@ function setup({
     readLimit: jest.fn().mockResolvedValue(limit(50_000_000n)),
     readTransactionIndex: jest.fn().mockResolvedValue(4n),
     readProposals: jest.fn().mockResolvedValue(new Map()),
-    send: jest.fn().mockResolvedValue('landed'),
+    sign: jest.fn((wire: string) =>
+      Promise.resolve({ wire, signature: 'landed' }),
+    ),
+    broadcast: jest.fn().mockResolvedValue(undefined),
     waitFor: jest.fn().mockResolvedValue(undefined),
     closePayment: jest.fn().mockResolvedValue(undefined),
   };
@@ -443,7 +446,7 @@ describe('GroupsService', () => {
       await expect(
         service.submit('bayo', GROUP, 'not a transaction'),
       ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
-      expect(chain.send).not.toHaveBeenCalled();
+      expect(chain.sign).not.toHaveBeenCalled();
     });
 
     it('refuses a transaction prepared for someone else or another group', async () => {
@@ -459,7 +462,7 @@ describe('GroupsService', () => {
       await expect(
         service.submit('bayo', PAYMENT, transactionBase64, 'proof'),
       ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
-      expect(chain.send).not.toHaveBeenCalled();
+      expect(chain.sign).not.toHaveBeenCalled();
     });
 
     it('refuses a payment with no presence proof, before anything is signed', async () => {
@@ -481,7 +484,7 @@ describe('GroupsService', () => {
         transactionBase64,
         undefined,
       );
-      expect(chain.send).not.toHaveBeenCalled();
+      expect(chain.sign).not.toHaveBeenCalled();
       expect(records.insertPayment).not.toHaveBeenCalled();
     });
 
@@ -505,7 +508,8 @@ describe('GroupsService', () => {
         transactionBase64,
         'proof',
       );
-      expect(chain.send).toHaveBeenCalledWith(transactionBase64);
+      expect(chain.sign).toHaveBeenCalledWith(transactionBase64);
+      expect(chain.broadcast).toHaveBeenCalledWith(transactionBase64, 'landed');
       expect(chain.waitFor).toHaveBeenCalledWith(
         'landed',
         transactionBase64,
@@ -530,7 +534,7 @@ describe('GroupsService', () => {
         status: 'sent',
         paymentId: 'new-payment',
       });
-      expect(chain.send).toHaveBeenCalledTimes(1);
+      expect(chain.sign).toHaveBeenCalledTimes(1);
       expect(records.insertPayment).toHaveBeenCalledTimes(1);
       expect(transfers.requirePaymentPresence).toHaveBeenCalledTimes(1);
     });
@@ -551,7 +555,7 @@ describe('GroupsService', () => {
       await expect(
         service.submit('bayo', GROUP, transactionBase64, 'proof'),
       ).resolves.toMatchObject({ signature: 'landed', status: 'waiting' });
-      expect(chain.send).toHaveBeenCalledTimes(1);
+      expect(chain.sign).toHaveBeenCalledTimes(1);
       expect(transfers.requirePaymentPresence).toHaveBeenCalledTimes(1);
       expect(sendLimits.reserve).toHaveBeenCalledTimes(1);
       expect(records.insertPayment).toHaveBeenLastCalledWith(
@@ -587,7 +591,7 @@ describe('GroupsService', () => {
         await expect(
           service.submit('bayo', GROUP, transactionBase64, 'proof'),
         ).resolves.toMatchObject({ signature: 'landed', status: 'sent' });
-        expect(chain.send).toHaveBeenCalledTimes(1);
+        expect(chain.sign).toHaveBeenCalledTimes(1);
         expect(chain.waitFor).toHaveBeenCalledTimes(2);
         expect(transfers.requirePaymentPresence).toHaveBeenCalledTimes(1);
         expect(sendLimits.reserve).toHaveBeenCalledTimes(1);
@@ -595,6 +599,63 @@ describe('GroupsService', () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+
+    it('keeps a payment no endpoint answered for, and asks after it rather than sending it again', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      try {
+        const { service, chain, records } = setup();
+        const { transactionBase64 } = await service.preparePayment(
+          'bayo',
+          GROUP,
+          pay('1000000'),
+        );
+        chain.broadcast.mockRejectedValueOnce(
+          new GroupError('GROUP_STILL_CONFIRMING', 'Still being confirmed.'),
+        );
+        await expect(
+          service.submit('bayo', GROUP, transactionBase64, 'proof'),
+        ).rejects.toMatchObject({ code: 'GROUP_STILL_CONFIRMING' });
+        expect(records.insertPayment).not.toHaveBeenCalled();
+
+        // It landed after all: the server finds out and saves it.
+        await jest.advanceTimersByTimeAsync(20_000);
+        expect(records.insertPayment).toHaveBeenCalledTimes(1);
+        await expect(
+          service.submit('bayo', GROUP, transactionBase64, 'proof'),
+        ).resolves.toMatchObject({ signature: 'landed', status: 'sent' });
+        expect(chain.sign).toHaveBeenCalledTimes(1);
+        expect(chain.broadcast).toHaveBeenCalledTimes(1);
+        expect(chain.waitFor).toHaveBeenCalledWith(
+          'landed',
+          transactionBase64,
+          100,
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('lets a payment the network refused be sent again', async () => {
+      const { service, chain, records } = setup();
+      const { transactionBase64 } = await service.preparePayment(
+        'bayo',
+        GROUP,
+        pay('1000000'),
+      );
+      chain.broadcast.mockRejectedValueOnce(
+        new GroupError('GROUP_CHAIN_FAILED', 'Refused.'),
+      );
+      await expect(
+        service.submit('bayo', GROUP, transactionBase64, 'proof'),
+      ).rejects.toMatchObject({ code: 'GROUP_CHAIN_FAILED' });
+      expect(chain.waitFor).not.toHaveBeenCalled();
+
+      await expect(
+        service.submit('bayo', GROUP, transactionBase64, 'proof'),
+      ).resolves.toMatchObject({ signature: 'landed', status: 'sent' });
+      expect(chain.broadcast).toHaveBeenCalledTimes(2);
+      expect(records.insertPayment).toHaveBeenCalledTimes(1);
     });
 
     it('counts a payment that opens the recipient account against the Send allowance', async () => {
@@ -1231,6 +1292,37 @@ describe('GroupsService', () => {
       });
       expect(chain.checkAccounts).toHaveBeenCalledWith(expect.anything(), true);
       expect(records.activate).not.toHaveBeenCalled();
+    });
+
+    it('does not open a group changed between preparing its last step and sending it', async () => {
+      const { service, chain, records } = setup({ status: 'setting-up' });
+      chain.readSetup.mockResolvedValue({
+        policies: new Set(
+          [...policies.limits, policies.shared].map((p) => p.toBase58()),
+        ),
+        membersAdded: false,
+      });
+      const last = await service.prepareSetup('ada', GROUP);
+      if (last.done) throw new Error('expected the last step');
+      expect(last.step).toBe(last.steps);
+
+      // The creator adds a policy of their own before sending the last step.
+      chain.checkAccounts.mockResolvedValue('An extra policy is on the group');
+      await expect(
+        service.submit('ada', GROUP, last.transactionBase64),
+      ).rejects.toMatchObject({ code: 'GROUP_SETUP_INVALID' });
+      expect(chain.checkAccounts).toHaveBeenLastCalledWith(
+        expect.anything(),
+        true,
+      );
+      expect(records.activate).not.toHaveBeenCalled();
+
+      chain.checkAccounts.mockResolvedValue(null);
+      await expect(
+        service.submit('ada', GROUP, last.transactionBase64),
+      ).resolves.toEqual({ signature: 'landed' });
+      expect(records.activate).toHaveBeenCalledWith(GROUP, expect.any(Date));
+      expect(chain.sign).toHaveBeenCalledTimes(1);
     });
 
     it('is the creator’s alone', async () => {
