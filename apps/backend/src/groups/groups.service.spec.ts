@@ -55,6 +55,22 @@ const addresses = deriveAccountAddresses(SEED);
 const policies = deriveGroupPolicies(addresses.settings, 3);
 const key = () => Keypair.generate().publicKey.toBase58();
 
+/** The fee payer opening a recipient's USDC account, as a Send does. */
+function openFor(recipient: string) {
+  return createAssociatedTokenAccountIdempotentInstruction(
+    new PublicKey(FEE_PAYER),
+    getAssociatedTokenAddressSync(
+      USDC,
+      new PublicKey(recipient),
+      true,
+      TOKEN_PROGRAM_ID,
+    ),
+    new PublicKey(recipient),
+    USDC,
+    TOKEN_PROGRAM_ID,
+  );
+}
+
 function limit(remaining: bigint, max = 50_000_000n): SpendingLimit {
   return {
     policy: policies.limits[1],
@@ -689,6 +705,61 @@ describe('GroupsService', () => {
     });
   });
 
+  describe('approving after the recipient closed their account', () => {
+    it('opens it again, counted against the approver', async () => {
+      const recipient = key();
+      const { service, spend, sendLimits } = setup({
+        payments: [{ destination: recipient }],
+      });
+      spend.createDestinationTokenAccount.mockResolvedValue(openFor(recipient));
+      const { transactionBase64 } = await service.prepareApprove(
+        'chi',
+        GROUP,
+        PAYMENT,
+      );
+      expect(sendLimits.assertAllowed).toHaveBeenCalledWith('chi', {
+        destination: recipient,
+        opensAccount: true,
+      });
+      await service.submit('chi', GROUP, transactionBase64, 'proof');
+      const [[userId, reserved]] = sendLimits.reserve.mock.calls as [
+        [string, { destination: string; opensAccount: boolean }],
+      ];
+      expect(userId).toBe('chi');
+      expect(reserved).toMatchObject({
+        destination: recipient,
+        opensAccount: true,
+      });
+    });
+
+    it('refuses before anything is signed once the approver has no allowance left', async () => {
+      const recipient = key();
+      const { service, spend, sendLimits } = setup({
+        payments: [{ destination: recipient }],
+      });
+      spend.createDestinationTokenAccount.mockResolvedValue(openFor(recipient));
+      sendLimits.assertAllowed.mockRejectedValue(
+        new SendRefusedError('NEW_RECIPIENT_LIMIT', 'Limit reached.'),
+      );
+      await expect(
+        service.prepareApprove('chi', GROUP, PAYMENT),
+      ).rejects.toBeInstanceOf(SendRefusedError);
+      expect(spend.compile).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing when the account is still there', async () => {
+      const { service, sendLimits } = setup({ payments: [{}] });
+      const { transactionBase64 } = await service.prepareApprove(
+        'chi',
+        GROUP,
+        PAYMENT,
+      );
+      await service.submit('chi', GROUP, transactionBase64, 'proof');
+      expect(sendLimits.assertAllowed).not.toHaveBeenCalled();
+      expect(sendLimits.reserve).not.toHaveBeenCalled();
+    });
+  });
+
   describe('deciding on a waiting payment', () => {
     it('does not let the proposer approve or decline their own payment', async () => {
       const { service, spend } = setup({ payments: [{}] });
@@ -1128,20 +1199,7 @@ describe('GroupsService', () => {
       const { service, spend, members, recipient } = setup({
         realCompile: true,
       });
-      spend.createDestinationTokenAccount.mockResolvedValue(
-        createAssociatedTokenAccountIdempotentInstruction(
-          new PublicKey(FEE_PAYER),
-          getAssociatedTokenAddressSync(
-            USDC,
-            new PublicKey(recipient),
-            true,
-            TOKEN_PROGRAM_ID,
-          ),
-          new PublicKey(recipient),
-          USDC,
-          TOKEN_PROGRAM_ID,
-        ),
-      );
+      spend.createDestinationTokenAccount.mockResolvedValue(openFor(recipient));
       const { transactionBase64 } = await service.preparePayment(
         'bayo',
         GROUP,
@@ -1203,6 +1261,31 @@ describe('GroupsService', () => {
           ...terms(members[2]),
           kind: 'decline',
           transactionIndex: 3n,
+        }),
+      ).toBeNull();
+    });
+
+    it('passes an approval that opens the recipient account again', async () => {
+      const recipient = key();
+      const { service, spend, members } = setup({
+        payments: [{ destination: recipient }],
+        realCompile: true,
+      });
+      spend.createDestinationTokenAccount.mockResolvedValue(openFor(recipient));
+      const approve = await service.prepareApprove('chi', GROUP, PAYMENT);
+      expect(
+        checkGroupMessage(approve.transactionBase64, {
+          ...terms(members[2]),
+          ...paymentTerms(recipient, 400_000_000n),
+          kind: 'approve',
+          transactionIndex: 3n,
+          proposed: groupPaymentMessage(
+            addresses,
+            groupPaymentTransfers({
+              addresses,
+              ...paymentTerms(recipient, 400_000_000n),
+            }),
+          ),
         }),
       ).toBeNull();
     });

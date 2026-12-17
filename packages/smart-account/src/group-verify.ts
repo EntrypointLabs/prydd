@@ -154,22 +154,23 @@ function expectedInstructions(
       )
     )
       return "The payment waiting for approval is not the one shown";
-    return [
-      [
-        ...buildApproveGroupPayment({
-          addresses,
-          policy: policies.shared,
-          transactionIndex: expected.transactionIndex,
-          approver: expected.signer,
-          transfers,
-        }),
-        buildCloseGroupPayment({
-          policy: policies.shared,
-          transactionIndex: expected.transactionIndex,
-          rentCollector: expected.feePayer,
-        }),
-      ],
+    const approve = [
+      ...buildApproveGroupPayment({
+        addresses,
+        policy: policies.shared,
+        transactionIndex: expected.transactionIndex,
+        approver: expected.signer,
+        transfers,
+      }),
+      buildCloseGroupPayment({
+        policy: policies.shared,
+        transactionIndex: expected.transactionIndex,
+        rentCollector: expected.feePayer,
+      }),
     ];
+    // The recipient may have closed their empty account while the payment
+    // waited; only theirs, for this mint, at the fee payer's cost.
+    return [approve, [openTokenAccount(expected), ...approve]];
   }
 
   const payment =

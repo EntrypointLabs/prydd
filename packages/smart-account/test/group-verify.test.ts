@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  associatedTokenAddress,
   buildApproveGroupPayment,
   buildCloseGroupPayment,
   buildDeclineGroupPayment,
@@ -97,6 +98,34 @@ function provision(
   }).steps;
 }
 
+const ASSOCIATED_TOKEN = new PublicKey(
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+);
+
+/** The fee payer opening `owner`'s USDC account if it is missing. */
+function openFor(owner: PublicKey) {
+  return new TransactionInstruction({
+    programId: ASSOCIATED_TOKEN,
+    keys: [
+      { pubkey: feePayer, isSigner: true, isWritable: true },
+      {
+        pubkey: associatedTokenAddress(owner, USDC, TOKEN),
+        isSigner: false,
+        isWritable: true,
+      },
+      { pubkey: owner, isSigner: false, isWritable: false },
+      { pubkey: USDC, isSigner: false, isWritable: false },
+      {
+        pubkey: new PublicKey("11111111111111111111111111111111"),
+        isSigner: false,
+        isWritable: false,
+      },
+      { pubkey: TOKEN, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  });
+}
+
 describe("checkGroupMessage", () => {
   it("accepts a payment within the member's own limit, with or without opening the recipient", () => {
     const check: GroupCheck = {
@@ -182,6 +211,16 @@ describe("checkGroupMessage", () => {
       proposed: groupPaymentMessage(addresses, transfers),
     };
     expect(checkGroupMessage(wire(approve), check)).toBeNull();
+    // The recipient closed their empty account while it waited.
+    expect(
+      checkGroupMessage(wire([openFor(destination), ...approve]), check),
+    ).toBeNull();
+    expect(
+      checkGroupMessage(wire([openFor(other), ...approve]), check),
+    ).not.toBeNull();
+    expect(
+      checkGroupMessage(wire([...approve, openFor(destination)]), check),
+    ).not.toBeNull();
     const bigger = groupPaymentTransfers({
       addresses,
       ...terms,

@@ -114,7 +114,12 @@ type Pin = {
 } & (
   | { kind: 'setup'; final: boolean }
   | ({ kind: 'alone' | 'propose' } & PaymentPin)
-  | { kind: 'approve'; paymentId: string }
+  | {
+      kind: 'approve';
+      paymentId: string;
+      /** The recipient, when the fee payer opens their token account again. */
+      reopens?: string;
+    }
   | {
       kind: 'decline';
       paymentId: string;
@@ -513,13 +518,20 @@ export class GroupsService {
             opensAccount: pin.opensAccount ?? true,
           });
         }
-        if (pin.kind === 'approve')
+        if (pin.kind === 'approve') {
           await this.transfers.requirePaymentPresence(
             userId,
             pin.paymentId,
             signedTxBase64,
             presenceProof,
           );
+          if (pin.reopens)
+            await this.sendLimits.reserve(userId, {
+              intentId: key,
+              destination: pin.reopens,
+              opensAccount: true,
+            });
+        }
 
         sent = await this.chain.send(signedTxBase64);
         // Whether it lands may not be known in time. The same signed
@@ -723,9 +735,25 @@ export class GroupsService {
     const transactionIndex = waiting.transactionIndex!;
     const signer = new PublicKey(me.signer);
     let instructions: TransactionInstruction[];
+    let reopens: string | undefined;
     if (kind === 'approve') {
       const { mint, tokenProgram } = await this.usdc();
+      // An empty account can be closed by its owner at any time, so the one
+      // opened when this was proposed may be gone by the time it is approved.
+      const open = await this.spend.createDestinationTokenAccount({
+        mint: mint.toBase58(),
+        destination: waiting.destination,
+        tokenProgram,
+      });
+      if (open) {
+        reopens = waiting.destination;
+        await this.sendLimits.assertAllowed(userId, {
+          destination: reopens,
+          opensAccount: true,
+        });
+      }
       instructions = [
+        ...(open ? [open] : []),
         ...buildApproveGroupPayment({
           addresses,
           policy: shared,
@@ -765,7 +793,7 @@ export class GroupsService {
     const unsigned = await this.spend.compile({ instructions });
     await this.pin(unsigned, {
       ...(kind === 'approve'
-        ? { kind }
+        ? { kind, ...(reopens ? { reopens } : {}) }
         : { kind, closes: instructions.length > 1 }),
       groupId,
       userId,
