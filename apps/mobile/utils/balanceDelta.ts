@@ -17,6 +17,9 @@ export interface BalanceDelta {
  * Change over the last 24 hours, or null when there is nothing to compare
  * against.
  *
+ * `from` is where `history` starts being complete. Before it, nothing is
+ * known, so a history that starts less than a day ago has no baseline.
+ *
  * Returning null is the common case for a new wallet, and it has to be: a
  * percentage needs a positive baseline. "-100%" against a wallet that was
  * always empty reads as a loss the Consumer never took, and a rise from zero
@@ -24,7 +27,8 @@ export interface BalanceDelta {
  */
 export function selectBalanceDelta(
   history: BalancePoint[],
-  now: number
+  now: number,
+  from = -Infinity
 ): BalanceDelta | null {
   if (history.length < 2) return null;
 
@@ -32,8 +36,12 @@ export function selectBalanceDelta(
   if (!history.some((point) => point.value > 0)) return null;
 
   const cutoff = now - DAY_MS;
+  // With no point that old, the first one stands for the day's start only
+  // when nothing before it was left out.
   const prior =
-    [...history].reverse().find((point) => point.at <= cutoff) ?? history[0]!;
+    [...history].reverse().find((point) => point.at <= cutoff) ??
+    (from <= cutoff ? history[0]! : null);
+  if (!prior) return null;
 
   // A baseline below a cent gives no percentage worth showing. Zero or less
   // means the replayed transfers are incomplete rather than that the Consumer
