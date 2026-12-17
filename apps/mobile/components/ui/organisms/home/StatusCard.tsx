@@ -10,7 +10,6 @@ import Svg, {
 } from "react-native-svg";
 
 import { Illustration } from "@/components/ui/feature/Illustration";
-import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import {
   StatusIllustration,
   type StatusScene,
@@ -19,7 +18,7 @@ import { Typography } from "@/components/ui/atoms/Typography";
 
 /** The illustration's own proportions, 240 by 160. */
 const ART_WIDTH = 88;
-const CARD_HEIGHT = 90;
+export const STATUS_CARD_HEIGHT = 80;
 
 /** Each scene's wash, light to deep, so pages read apart as they swipe past. */
 type StatusArt = StatusScene | "name" | "invite" | "convert";
@@ -46,10 +45,17 @@ export interface StatusCardProps {
   onPress?: () => void;
 }
 
-export function StatusCard({ title, subtitle, art, onPress }: StatusCardProps) {
-  const body = (
-    <>
-      <Wash scene={art} />
+/**
+ * A banner's words and art, without its wash. The carousel keeps every wash in
+ * one card and fades these over them, so the two have to come apart.
+ */
+export function StatusCardFace({
+  title,
+  subtitle,
+  art,
+}: Omit<StatusCardProps, "onPress">) {
+  return (
+    <View className="flex-1 flex-row items-center pl-5 pr-4">
       <View className="flex-1 pr-2">
         <Typography
           weight="500"
@@ -71,35 +77,7 @@ export function StatusCard({ title, subtitle, art, onPress }: StatusCardProps) {
       ) : (
         <StatusIllustration scene={art} width={ART_WIDTH} />
       )}
-    </>
-  );
-
-  const className =
-    "flex-row items-center overflow-hidden rounded-[20px] pl-5 pr-4";
-  const style = { height: CARD_HEIGHT };
-
-  if (!onPress) {
-    return (
-      <View
-        accessible
-        accessibilityLabel={`${title}. ${subtitle}`}
-        className={className}
-        style={style}
-      >
-        {body}
-      </View>
-    );
-  }
-  return (
-    <HapticPressable
-      accessibilityRole="button"
-      accessibilityLabel={`${title}. ${subtitle}`}
-      onPress={onPress}
-      className={className}
-      style={style}
-    >
-      {body}
-    </HapticPressable>
+    </View>
   );
 }
 
