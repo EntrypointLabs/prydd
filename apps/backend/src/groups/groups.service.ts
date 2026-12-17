@@ -6,7 +6,10 @@ import {
   associatedTokenAddress,
   buildApproveGroupPayment,
   buildCloseGroupPayment,
+  buildConfirmLeave,
   buildDeclineGroupPayment,
+  buildFinishLeave,
+  buildLeaveGroup,
   buildProposeGroupPayment,
   buildProvisionGroup,
   buildSpend,
@@ -14,6 +17,7 @@ import {
   deriveGroupPolicies,
   GROUP_THRESHOLD,
   groupPaymentTransfers,
+  groupPolicySeeds,
   readTransaction,
   resolveSpendRoute,
   SETTINGS_TIME_LOCK_SECONDS,
@@ -44,6 +48,7 @@ import { TransferService } from '../transfer/transfer.service';
 import {
   GROUP_RECORDS,
   type Group,
+  type GroupLeave,
   type GroupMember,
   type GroupPayment,
   type GroupRecords,
@@ -127,7 +132,17 @@ type Pin = {
       /** The decline that settles the payment also closes it, in one go. */
       closes: boolean;
     }
+  | { kind: 'leave'; transactionIndex: string }
+  | { kind: 'confirm-leave' | 'finish-leave'; leaveId: string }
 );
+
+/** A member's leave still waiting, as the chain has it now. */
+interface Leaving {
+  leave: GroupLeave;
+  leaver: GroupMember;
+  /** When it can be carried out, once someone else has confirmed it. */
+  readyAt: Date | null;
+}
 
 interface Unsigned {
   unsignedTxBase64: string;
@@ -163,14 +178,31 @@ export class GroupsService {
   ) {}
 
   async list(userId: string) {
-    const groups = await this.records.forUser(userId);
-    if (!groups.length) return { groups: [] };
-    const [balances, others] = await Promise.all([
-      this.balances(groups.map((g) => g.vaultAddress)),
-      this.records.waitingCounts(
-        groups.map((g) => g.id),
-        userId,
+    const all = await this.records.forUser(userId);
+    if (!all.length) return { groups: [] };
+    const leaving = new Map<string, Leaving>();
+    const left = new Set<string>();
+    await Promise.all(
+      (await this.records.openLeaves(all.map((g) => g.id))).map(
+        async (leave) => {
+          const group = all.find((g) => g.id === leave.groupId)!;
+          const now = await this.settleLeave(
+            group,
+            await this.records.members(group.id),
+            leave,
+          );
+          if (!now.members.some((m) => m.userId === userId)) left.add(group.id);
+          else if (now.leaving) leaving.set(group.id, now.leaving);
+        },
       ),
+    );
+    const groups = all.filter((g) => !left.has(g.id));
+    if (!groups.length) return { groups: [] };
+    const ids = groups.map((g) => g.id);
+    const [balances, others, memberCounts] = await Promise.all([
+      this.balances(groups.map((g) => g.vaultAddress)),
+      this.records.waitingCounts(ids, userId),
+      this.records.memberCounts(ids),
     ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
@@ -184,14 +216,24 @@ export class GroupsService {
       ),
     );
     return {
-      groups: groups.map((g) =>
-        summary(g, balances.get(g.vaultAddress) ?? 0n, waiting.get(g.id) ?? 0),
-      ),
+      groups: groups.map((g) => {
+        const leave = leaving.get(g.id);
+        return summary(g, {
+          balance: balances.get(g.vaultAddress) ?? 0n,
+          memberCount: memberCounts.get(g.id) ?? 0,
+          waitingCount:
+            (waiting.get(g.id) ?? 0) + (toConfirm(leave, userId) ? 1 : 0),
+          leavingReadyAt: leave?.readyAt ?? null,
+        });
+      }),
     };
   }
 
   async get(userId: string, groupId: string) {
-    const { group, members, me } = await this.membership(userId, groupId);
+    const { group, members, me, leaving } = await this.membership(
+      userId,
+      groupId,
+    );
     const waiting = await this.reconcile(
       group,
       members,
@@ -214,11 +256,15 @@ export class GroupsService {
       isMe: id === userId,
     });
     return {
-      ...summary(
-        group,
+      ...summary(group, {
         balance,
-        waiting.filter((entry) => needsVote(entry, me)).length,
-      ),
+        memberCount: members.length,
+        waitingCount:
+          waiting.filter((entry) => needsVote(entry, me)).length +
+          (toConfirm(leaving, userId) ? 1 : 0),
+        leavingReadyAt: leaving?.readyAt ?? null,
+      }),
+      seats: group.seats,
       settingsAddress: group.settingsAddress,
       vaultAddress: group.vaultAddress,
       dailyLimitRaw: group.dailyLimitRaw.toString(),
@@ -242,6 +288,12 @@ export class GroupsService {
         transactionIndex: p.transactionIndex!.toString(),
         myVote: voteOf(proposal, me.signer),
       })),
+      leaving: leaving && {
+        member: person(leaving.leaver.userId),
+        transactionIndex: leaving.leave.transactionIndex.toString(),
+        requestedAt: leaving.leave.requestedAt.toISOString(),
+        readyAt: leaving.readyAt?.toISOString() ?? null,
+      },
       activity: recent.map((p) => ({
         id: p.id,
         amountRaw: p.amountRaw.toString(),
@@ -291,7 +343,7 @@ export class GroupsService {
           settingsAddress: created.settingsAddress,
           vaultAddress: created.vaultAddress,
           createdBy: userId,
-          memberCount: members.length,
+          seats: members.length,
           dailyLimitRaw: BigInt(input.dailyLimitRaw),
         },
         members.map((m, position) => ({
@@ -339,7 +391,7 @@ export class GroupsService {
     const state = await this.chain.readSetup(
       addresses.settings.toBase58(),
       policyAddresses,
-      group.memberCount,
+      group.seats,
     );
     const next = steps.findIndex(
       (step) => !applied(step, policyAddresses, state),
@@ -389,7 +441,7 @@ export class GroupsService {
       );
 
     const addresses = deriveAccountAddresses(group.settingsSeed);
-    const policies = deriveGroupPolicies(addresses.settings, group.memberCount);
+    const policies = deriveGroupPolicies(addresses.settings, group.seats);
     const limitPolicy = policies.limits[me.position];
     const signer = new PublicKey(me.signer);
     const recipient = new PublicKey(destination);
@@ -490,6 +542,164 @@ export class GroupsService {
 
   prepareDecline(userId: string, groupId: string, paymentId: string) {
     return this.prepareDecision(userId, groupId, paymentId, 'decline');
+  }
+
+  /**
+   * Asks to leave. The money stays in the group. Leaving changes who approves,
+   * so it is a settings change: another member confirms it and it takes
+   * effect after the time lock. A group of two cannot shrink, so leaving it
+   * closes it, and only once it is empty.
+   */
+  async prepareLeave(userId: string, groupId: string) {
+    const { group, members, me, leaving } = await this.activeMembership(
+      userId,
+      groupId,
+    );
+    if (leaving)
+      throw new GroupError(
+        'GROUP_LEAVE_PENDING',
+        leaving.leaver.userId === userId
+          ? "You're already leaving this group."
+          : 'Someone is already leaving this group. Try again once they have.',
+      );
+
+    if (members.length <= GROUP_THRESHOLD) {
+      const balance =
+        (await this.balances([group.vaultAddress])).get(group.vaultAddress) ??
+        0n;
+      if (balance > 0n)
+        throw new GroupError(
+          'GROUP_LEAVE_NOT_EMPTY',
+          'Pay out what is in the group first, then you can close it.',
+          { balanceRaw: balance.toString() },
+        );
+      const cancelled = await this.records.close(group.id, new Date());
+      this.logger.log(
+        `group.closed group_id=${group.id} user_id=${userId} cancelled=${cancelled.length}`,
+      );
+      return { closed: true as const };
+    }
+
+    const settings = await this.chain.readSettings(group.settingsAddress);
+    const onChain = new Set(settings.signers.map((s) => s.key.toBase58()));
+    if (
+      onChain.size !== members.length ||
+      members.some((m) => !onChain.has(m.signer))
+    )
+      throw new GroupError(
+        'GROUP_CHANGED',
+        "This group was changed outside Prydd, so Prydd can't change it.",
+      );
+    const transactionIndex = settings.transactionIndex + 1n;
+    const seeds = groupPolicySeeds(group.seats);
+    const unsigned = await this.spend.compile({
+      instructions: buildLeaveGroup({
+        addresses: deriveAccountAddresses(group.settingsSeed),
+        members: members.map((m) => new PublicKey(m.signer)),
+        leaver: new PublicKey(me.signer),
+        leaverSeed: seeds.limits[me.position],
+        sharedSeed: seeds.shared,
+        transactionIndex,
+        rentPayer: new PublicKey(this.spend.feePayer),
+      }),
+    });
+    await this.pin(unsigned, {
+      kind: 'leave',
+      groupId,
+      userId,
+      transactionIndex: transactionIndex.toString(),
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    });
+    return {
+      closed: false as const,
+      transactionBase64: unsigned.unsignedTxBase64,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+      transactionIndex: transactionIndex.toString(),
+    };
+  }
+
+  /** Another member agreeing to a leave. Nobody can refuse one. */
+  async prepareConfirmLeave(userId: string, groupId: string) {
+    const { group, me, leaving } = await this.activeMembership(userId, groupId);
+    if (!leaving)
+      throw new GroupError(
+        'GROUP_LEAVE_NOT_FOUND',
+        'No one is leaving this group.',
+      );
+    if (leaving.leaver.userId === userId)
+      throw new GroupError(
+        'GROUP_OWN_LEAVE',
+        'Someone else in the group confirms this.',
+      );
+    if (leaving.readyAt)
+      throw new GroupError(
+        'GROUP_ALREADY_DECIDED',
+        'Someone has already confirmed this.',
+      );
+    const unsigned = await this.spend.compile({
+      instructions: [
+        buildConfirmLeave({
+          addresses: deriveAccountAddresses(group.settingsSeed),
+          transactionIndex: leaving.leave.transactionIndex,
+          signer: new PublicKey(me.signer),
+        }),
+      ],
+    });
+    await this.pin(unsigned, {
+      kind: 'confirm-leave',
+      groupId,
+      userId,
+      leaveId: leaving.leave.id,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    });
+    return {
+      transactionBase64: unsigned.unsignedTxBase64,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    };
+  }
+
+  /**
+   * Carries out a confirmed leave once the time lock has run. Any member's
+   * phone may do it, the leaver's included, and no one is asked: they all
+   * agreed already.
+   */
+  async prepareFinishLeave(userId: string, groupId: string) {
+    const { group, me, leaving } = await this.activeMembership(userId, groupId);
+    if (!leaving) return { done: true as const };
+    if (!leaving.readyAt)
+      throw new GroupError(
+        'GROUP_LEAVE_NOT_READY',
+        'Someone else in the group has to confirm this first.',
+      );
+    if (leaving.readyAt.getTime() > Date.now())
+      throw new GroupError(
+        'GROUP_LEAVE_NOT_READY',
+        'This takes effect 24 hours after it was confirmed.',
+        { readyAt: leaving.readyAt.toISOString() },
+      );
+    const seeds = groupPolicySeeds(group.seats);
+    const unsigned = await this.spend.compile({
+      instructions: buildFinishLeave({
+        addresses: deriveAccountAddresses(group.settingsSeed),
+        transactionIndex: leaving.leave.transactionIndex,
+        signer: new PublicKey(me.signer),
+        leaverSeed: seeds.limits[leaving.leaver.position],
+        sharedSeed: seeds.shared,
+        rentCollector: new PublicKey(this.spend.feePayer),
+      }),
+    });
+    await this.pin(unsigned, {
+      kind: 'finish-leave',
+      groupId,
+      userId,
+      leaveId: leaving.leave.id,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    });
+    return {
+      done: false as const,
+      transactionBase64: unsigned.unsignedTxBase64,
+      lastValidBlockHeight: unsigned.lastValidBlockHeight,
+    };
   }
 
   async submit(
@@ -633,7 +843,112 @@ export class GroupsService {
         if (left) void this.closeSettled(left.policy, left.transactionIndex);
         return { signature, status: 'declined', paymentId: pin.paymentId };
       }
+      case 'leave': {
+        const leave = await this.records.insertLeave({
+          groupId,
+          userId,
+          transactionIndex: BigInt(pin.transactionIndex),
+          requestedAt: at,
+        });
+        if (!leave)
+          this.logger.warn(
+            `group.leave_unrecorded group_id=${groupId} user_id=${userId} index=${pin.transactionIndex}`,
+          );
+        return { signature };
+      }
+      case 'confirm-leave':
+        await this.records.confirmLeave(pin.leaveId, userId, at);
+        return { signature };
+      case 'finish-leave': {
+        const [group, [leave]] = await Promise.all([
+          this.records.find(groupId),
+          this.records.openLeaves([groupId]),
+        ]);
+        if (group && leave?.id === pin.leaveId)
+          await this.completeLeave(group, leave, at);
+        return { signature };
+      }
     }
+  }
+
+  /**
+   * Brings a waiting leave in line with the chain. It took effect once the
+   * leaver's key is off the Account, whoever carried it out. It is void once
+   * its change is settled any other way, or made stale by another change.
+   */
+  private async settleLeave(
+    group: Group,
+    members: GroupMember[],
+    leave: GroupLeave,
+  ): Promise<{ members: GroupMember[]; leaving: Leaving | null }> {
+    const at = new Date();
+    const leaver = members.find((m) => m.userId === leave.userId);
+    if (!leaver) {
+      await this.records.voidLeave(leave.id, at);
+      return { members, leaving: null };
+    }
+    const [settings, proposal] = await Promise.all([
+      this.chain.readSettings(group.settingsAddress),
+      this.chain.readSettingsProposal(
+        group.settingsAddress,
+        leave.transactionIndex,
+      ),
+    ]);
+    if (!settings.signers.some((s) => s.key.toBase58() === leaver.signer)) {
+      await this.completeLeave(group, leave, at);
+      return { members: members.filter((m) => m !== leaver), leaving: null };
+    }
+    // A node a moment behind may not show a proposal that just landed.
+    const gone =
+      !proposal &&
+      at.getTime() - leave.requestedAt.getTime() > LEAVE_SETTLE_GRACE_MS;
+    if (
+      gone ||
+      proposal?.settled ||
+      settings.staleTransactionIndex >= leave.transactionIndex
+    ) {
+      await this.records.voidLeave(leave.id, at);
+      this.logger.log(
+        `group.leave_void group_id=${group.id} user_id=${leave.userId} status=${proposal?.status ?? 'closed'}`,
+      );
+      return { members, leaving: null };
+    }
+    let readyAt: Date | null = null;
+    if (proposal?.status === 'Approved' && proposal.statusTimestamp !== null) {
+      readyAt = new Date(
+        (Number(proposal.statusTimestamp) + settings.timeLockSeconds) * 1000 +
+          CHAIN_CLOCK_MARGIN_MS,
+      );
+      if (!leave.confirmedAt) {
+        const by = members.find(
+          (m) => m !== leaver && proposal.approved.includes(m.signer),
+        );
+        await this.records.confirmLeave(leave.id, by?.userId ?? null, at);
+      }
+    }
+    return { members, leaving: { leave, leaver, readyAt } };
+  }
+
+  /**
+   * Changing who approves voids every payment waiting on the shared policy.
+   * Closing them only takes back the rent Prydd paid, so nobody waits on it.
+   */
+  private async completeLeave(group: Group, leave: GroupLeave, at: Date) {
+    const cancelled = await this.records.finishLeave(leave, at);
+    this.logger.log(
+      `group.member_left group_id=${group.id} user_id=${leave.userId} cancelled=${cancelled.length}`,
+    );
+    const { shared } = deriveGroupPolicies(
+      new PublicKey(group.settingsAddress),
+      group.seats,
+    );
+    const indexes = cancelled.flatMap((p) =>
+      p.transactionIndex === null ? [] : [p.transactionIndex],
+    );
+    void (async () => {
+      for (const index of indexes)
+        await this.closeSettled(shared.toBase58(), index);
+    })();
   }
 
   private async assertUntouched(
@@ -760,10 +1075,7 @@ export class GroupsService {
       );
 
     const addresses = deriveAccountAddresses(group.settingsSeed);
-    const { shared } = deriveGroupPolicies(
-      addresses.settings,
-      group.memberCount,
-    );
+    const { shared } = deriveGroupPolicies(addresses.settings, group.seats);
     const transactionIndex = waiting.transactionIndex!;
     const signer = new PublicKey(me.signer);
     let instructions: TransactionInstruction[];
@@ -810,7 +1122,10 @@ export class GroupsService {
       ];
       // Squads settles a proposal as rejected once approving is out of reach,
       // and closing it in the same transaction returns its rent.
-      if ((proposal?.rejected.length ?? 0) + 1 >= rejectionsToSettle(group))
+      if (
+        (proposal?.rejected.length ?? 0) + 1 >=
+        rejectionsToSettle(members.length)
+      )
         instructions.push(
           buildCloseGroupPayment({
             policy: shared,
@@ -862,19 +1177,29 @@ export class GroupsService {
     if (!shared.length) return waiting.map((payment) => ({ payment }));
     const { shared: policy } = deriveGroupPolicies(
       new PublicKey(group.settingsAddress),
-      group.memberCount,
+      group.seats,
     );
-    const proposals = await this.chain.readProposals(
-      policy.toBase58(),
-      shared.map((p) => p.transactionIndex!),
-    );
+    const [proposals, stale] = await Promise.all([
+      this.chain.readProposals(
+        policy.toBase58(),
+        shared.map((p) => p.transactionIndex!),
+      ),
+      // Only a member leaving changes the shared policy, which voids what
+      // was waiting on it.
+      group.seats > members.length
+        ? this.chain.readStaleIndex(policy.toBase58())
+        : -1n,
+    ]);
     const still: { payment: GroupPayment; proposal?: ProposalState }[] = [];
     for (const payment of waiting) {
       const proposal =
         payment.transactionIndex === null
           ? undefined
           : proposals.get(payment.transactionIndex);
-      const status = proposal ? settledAs(proposal.status) : null;
+      const status = !proposal
+        ? null
+        : (settledAs(proposal.status) ??
+          (payment.transactionIndex! <= stale ? 'cancelled' : null));
       if (!proposal || !status) {
         still.push({ payment, proposal });
         continue;
@@ -931,8 +1256,9 @@ export class GroupsService {
   ): Promise<bigint> {
     if (group.status !== 'active') return 0n;
     const addresses = deriveAccountAddresses(group.settingsSeed);
-    const policy = deriveGroupPolicies(addresses.settings, group.memberCount)
-      .limits[me.position];
+    const policy = deriveGroupPolicies(addresses.settings, group.seats).limits[
+      me.position
+    ];
     const limit = await this.chain.readLimit(policy.toBase58());
     if (!limit) return 0n;
     if (limit.remainingInPeriod >= limit.maxPerPeriod)
@@ -1074,7 +1400,7 @@ export class GroupsService {
     if (!group || payment?.transactionIndex == null) return null;
     const { shared } = deriveGroupPolicies(
       new PublicKey(group.settingsAddress),
-      group.memberCount,
+      group.seats,
     );
     const policy = shared.toBase58();
     const proposal = (
@@ -1105,13 +1431,26 @@ export class GroupsService {
     }
   }
 
+  /** A waiting leave is settled first, so a member who has left is out. */
   private async membership(userId: string, groupId: string) {
     const group = await this.records.find(groupId);
-    const members = group ? await this.records.members(groupId) : [];
+    let members =
+      group && group.status !== 'closed'
+        ? await this.records.members(groupId)
+        : [];
+    let leaving: Leaving | null = null;
+    if (
+      group?.status === 'active' &&
+      members.some((m) => m.userId === userId)
+    ) {
+      const [open] = await this.records.openLeaves([groupId]);
+      if (open)
+        ({ members, leaving } = await this.settleLeave(group, members, open));
+    }
     const me = members.find((m) => m.userId === userId);
     if (!group || !me)
       throw new GroupError('GROUP_NOT_FOUND', 'No such group.');
-    return { group, members, me };
+    return { group, members, me, leaving };
   }
 
   private async activeMembership(userId: string, groupId: string) {
@@ -1151,18 +1490,33 @@ export class GroupsService {
   }
 }
 
-function summary(group: Group, balance: bigint, waitingCount: number) {
+function summary(
+  group: Group,
+  now: {
+    balance: bigint;
+    /** Those still in it. */
+    memberCount: number;
+    waitingCount: number;
+    leavingReadyAt: Date | null;
+  },
+) {
   return {
     id: group.id,
     name: group.name,
     kind: group.kind,
     art: group.art,
     status: group.status,
-    memberCount: group.memberCount,
+    memberCount: now.memberCount,
     vaultAddress: group.vaultAddress,
-    balanceRaw: balance.toString(),
-    waitingCount,
+    balanceRaw: now.balance.toString(),
+    waitingCount: now.waitingCount,
+    leavingReadyAt: now.leavingReadyAt?.toISOString() ?? null,
   };
+}
+
+/** Someone else's leave this member can still confirm. */
+function toConfirm(leaving: Leaving | null | undefined, userId: string) {
+  return !!leaving && leaving.leaver.userId !== userId && !leaving.readyAt;
 }
 
 /**
@@ -1189,6 +1543,14 @@ function applied(
 const FOLLOW_UP_ATTEMPTS = 6;
 const FOLLOW_UP_INTERVAL_MS = 20_000;
 
+/** How long a just-recorded leave may go unseen on chain before it is void. */
+const LEAVE_SETTLE_GRACE_MS = 2 * 60_000;
+/**
+ * The chain's clock can trail the server's, and a change carried out before
+ * the program thinks its time lock has run fails.
+ */
+const CHAIN_CLOCK_MARGIN_MS = 60_000;
+
 function stillConfirming(cause: unknown): boolean {
   return cause instanceof GroupError && cause.code === 'GROUP_STILL_CONFIRMING';
 }
@@ -1210,8 +1572,8 @@ function needsVote(
 }
 
 /** Rejections that leave too few members to reach the threshold. */
-function rejectionsToSettle(group: Group): number {
-  return group.memberCount - GROUP_THRESHOLD + 1;
+function rejectionsToSettle(memberCount: number): number {
+  return memberCount - GROUP_THRESHOLD + 1;
 }
 
 function votersFor(proposal: ProposalState): string[] {

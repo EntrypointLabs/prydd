@@ -2,9 +2,10 @@ import type { ProposalStatusName } from '@prydd/smart-account';
 
 export const GROUP_KINDS = ['joint', 'trip'] as const;
 export type GroupKind = (typeof GROUP_KINDS)[number];
-export type GroupStatus = 'setting-up' | 'active';
+export type GroupStatus = 'setting-up' | 'active' | 'closed';
 export type GroupPaymentRoute = 'alone' | 'shared';
-export type GroupPaymentStatus = 'waiting' | 'sent' | 'declined';
+export type GroupPaymentStatus = 'waiting' | 'sent' | 'declined' | 'cancelled';
+export type GroupLeaveStatus = 'waiting' | 'done' | 'void';
 
 export const USDC_DECIMALS = 6;
 /** Every group a Consumer is in is read on each list, so the list stays small. */

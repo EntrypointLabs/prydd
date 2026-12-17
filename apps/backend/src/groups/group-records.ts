@@ -1,9 +1,20 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, inArray, ne, or } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  or,
+} from 'drizzle-orm';
 import { DbService } from '../db/db.service';
-import { groupMembers, groupPayments, groups } from '../db/schema';
+import { groupLeaves, groupMembers, groupPayments, groups } from '../db/schema';
 import type {
   GroupKind,
+  GroupLeaveStatus,
   GroupPaymentRoute,
   GroupPaymentStatus,
   GroupStatus,
@@ -20,11 +31,16 @@ export interface Group {
   settingsAddress: string;
   vaultAddress: string;
   createdBy: string;
-  memberCount: number;
+  /**
+   * How many members the group was made with. It fixes the policy addresses,
+   * so it stays the same when members leave.
+   */
+  seats: number;
   dailyLimitRaw: bigint;
   status: GroupStatus;
   createdAt: Date;
   activatedAt: Date | null;
+  closedAt: Date | null;
 }
 
 export interface GroupMember {
@@ -33,6 +49,19 @@ export interface GroupMember {
   signer: string;
   position: number;
   joinedAt: Date;
+  leftAt: Date | null;
+}
+
+export interface GroupLeave {
+  id: string;
+  groupId: string;
+  userId: string;
+  transactionIndex: bigint;
+  status: GroupLeaveStatus;
+  confirmedBy: string | null;
+  requestedAt: Date;
+  confirmedAt: Date | null;
+  decidedAt: Date | null;
 }
 
 export interface GroupPayment {
@@ -55,7 +84,7 @@ export interface GroupPayment {
 
 export type NewGroup = Omit<
   Group,
-  'id' | 'status' | 'createdAt' | 'activatedAt'
+  'id' | 'status' | 'createdAt' | 'activatedAt' | 'closedAt'
 >;
 export type NewGroupMember = Pick<
   GroupMember,
@@ -83,11 +112,13 @@ export interface GroupRecords {
    */
   countFor(userIds: string[]): Promise<Map<string, number>>;
   create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
-  /** The groups this Consumer is a member of, oldest first. */
+  /** The open groups this Consumer is still a member of, oldest first. */
   forUser(userId: string): Promise<Group[]>;
   find(groupId: string): Promise<Group | null>;
-  /** In policy order, the creator first. */
+  /** Those still in the group, in policy order, the creator first. */
   members(groupId: string): Promise<GroupMember[]>;
+  /** Per group, how many are still in it. */
+  memberCounts(groupIds: string[]): Promise<Map<string, number>>;
   activate(groupId: string, at: Date): Promise<void>;
   /** Per group, the waiting payments someone other than `userId` asked for. */
   waitingCounts(
@@ -103,6 +134,25 @@ export interface GroupRecords {
   insertPayment(payment: NewGroupPayment): Promise<GroupPayment>;
   /** False when the payment was no longer waiting. */
   decide(paymentId: string, outcome: GroupOutcome): Promise<boolean>;
+  /** The leaves still waiting, at most one per group. */
+  openLeaves(groupIds: string[]): Promise<GroupLeave[]>;
+  /** The existing row when this leave was already written. */
+  insertLeave(leave: {
+    groupId: string;
+    userId: string;
+    transactionIndex: bigint;
+    requestedAt: Date;
+  }): Promise<GroupLeave | null>;
+  confirmLeave(leaveId: string, by: string | null, at: Date): Promise<void>;
+  /**
+   * The leave took effect: the member is out and every payment still waiting
+   * is cancelled, because changing who approves voids them on chain. The
+   * cancelled payments.
+   */
+  finishLeave(leave: GroupLeave, at: Date): Promise<GroupPayment[]>;
+  voidLeave(leaveId: string, at: Date): Promise<void>;
+  /** Ends the group for everyone in it. The payments it cancelled. */
+  close(groupId: string, at: Date): Promise<GroupPayment[]>;
 }
 
 @Injectable()
@@ -122,9 +172,13 @@ export class DrizzleGroupRecords implements GroupRecords {
       .where(
         and(
           inArray(groupMembers.userId, userIds),
+          isNull(groupMembers.leftAt),
           or(
             eq(groups.status, 'active'),
-            eq(groups.createdBy, groupMembers.userId),
+            and(
+              eq(groups.status, 'setting-up'),
+              eq(groups.createdBy, groupMembers.userId),
+            ),
           ),
         ),
       )
@@ -150,7 +204,13 @@ export class DrizzleGroupRecords implements GroupRecords {
       .select({ group: groups })
       .from(groups)
       .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
-      .where(eq(groupMembers.userId, userId))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          isNull(groupMembers.leftAt),
+          ne(groups.status, 'closed'),
+        ),
+      )
       .orderBy(asc(groups.createdAt));
     return rows.map((r) => r.group as Group);
   }
@@ -168,8 +228,25 @@ export class DrizzleGroupRecords implements GroupRecords {
     return this.db.client
       .select()
       .from(groupMembers)
-      .where(eq(groupMembers.groupId, groupId))
+      .where(
+        and(eq(groupMembers.groupId, groupId), isNull(groupMembers.leftAt)),
+      )
       .orderBy(asc(groupMembers.position));
+  }
+
+  async memberCounts(groupIds: string[]) {
+    if (!groupIds.length) return new Map<string, number>();
+    const rows = await this.db.client
+      .select({ groupId: groupMembers.groupId, n: count() })
+      .from(groupMembers)
+      .where(
+        and(
+          inArray(groupMembers.groupId, groupIds),
+          isNull(groupMembers.leftAt),
+        ),
+      )
+      .groupBy(groupMembers.groupId);
+    return new Map(rows.map((r) => [r.groupId, Number(r.n)]));
   }
 
   async activate(groupId: string, at: Date) {
@@ -263,5 +340,119 @@ export class DrizzleGroupRecords implements GroupRecords {
       )
       .returning({ id: groupPayments.id });
     return rows.length > 0;
+  }
+
+  async openLeaves(groupIds: string[]) {
+    if (!groupIds.length) return [];
+    return (await this.db.client
+      .select()
+      .from(groupLeaves)
+      .where(
+        and(
+          inArray(groupLeaves.groupId, groupIds),
+          eq(groupLeaves.status, 'waiting'),
+        ),
+      )) as GroupLeave[];
+  }
+
+  async insertLeave(leave: {
+    groupId: string;
+    userId: string;
+    transactionIndex: bigint;
+    requestedAt: Date;
+  }) {
+    const [row] = await this.db.client
+      .insert(groupLeaves)
+      .values({ ...leave, status: 'waiting' })
+      .onConflictDoNothing()
+      .returning();
+    if (row) return row as GroupLeave;
+    const [existing] = await this.db.client
+      .select()
+      .from(groupLeaves)
+      .where(
+        and(
+          eq(groupLeaves.groupId, leave.groupId),
+          eq(groupLeaves.transactionIndex, leave.transactionIndex),
+        ),
+      )
+      .limit(1);
+    return (existing as GroupLeave | undefined) ?? null;
+  }
+
+  async confirmLeave(leaveId: string, by: string | null, at: Date) {
+    await this.db.client
+      .update(groupLeaves)
+      .set({ confirmedBy: by, confirmedAt: at })
+      .where(
+        and(
+          eq(groupLeaves.id, leaveId),
+          eq(groupLeaves.status, 'waiting'),
+          isNull(groupLeaves.confirmedAt),
+        ),
+      );
+  }
+
+  finishLeave(leave: GroupLeave, at: Date) {
+    return this.db.withTransaction(async () => {
+      await this.db.client
+        .update(groupLeaves)
+        .set({ status: 'done', decidedAt: at })
+        .where(
+          and(eq(groupLeaves.id, leave.id), eq(groupLeaves.status, 'waiting')),
+        );
+      await this.db.client
+        .update(groupMembers)
+        .set({ leftAt: at })
+        .where(
+          and(
+            eq(groupMembers.groupId, leave.groupId),
+            eq(groupMembers.userId, leave.userId),
+            isNull(groupMembers.leftAt),
+          ),
+        );
+      return this.cancelWaiting(leave.groupId, at);
+    });
+  }
+
+  async voidLeave(leaveId: string, at: Date) {
+    await this.db.client
+      .update(groupLeaves)
+      .set({ status: 'void', decidedAt: at })
+      .where(
+        and(eq(groupLeaves.id, leaveId), eq(groupLeaves.status, 'waiting')),
+      );
+  }
+
+  close(groupId: string, at: Date) {
+    return this.db.withTransaction(async () => {
+      await this.db.client
+        .update(groups)
+        .set({ status: 'closed', closedAt: at })
+        .where(and(eq(groups.id, groupId), eq(groups.status, 'active')));
+      await this.db.client
+        .update(groupLeaves)
+        .set({ status: 'void', decidedAt: at })
+        .where(
+          and(
+            eq(groupLeaves.groupId, groupId),
+            eq(groupLeaves.status, 'waiting'),
+          ),
+        );
+      return this.cancelWaiting(groupId, at);
+    });
+  }
+
+  private async cancelWaiting(groupId: string, at: Date) {
+    return (await this.db.client
+      .update(groupPayments)
+      .set({ status: 'cancelled', decidedAt: at })
+      .where(
+        and(
+          eq(groupPayments.groupId, groupId),
+          eq(groupPayments.status, 'waiting'),
+        ),
+      )
+      .returning()) as GroupPayment[];
   }
 }
