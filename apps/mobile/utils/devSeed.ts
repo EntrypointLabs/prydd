@@ -15,7 +15,12 @@ import type {
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
 import type { Jar, JarDetail, JarList } from "@/utils/jars";
-import type { GroupDetail, GroupInput, GroupSummary } from "@/utils/groups";
+import type {
+  GroupDetail,
+  GroupInput,
+  GroupList,
+  GroupSummary,
+} from "@/utils/groups";
 
 /**
  * Demo seed for screenshots and offline UI work. When enabled, `AuthContext`
@@ -1287,8 +1292,12 @@ const summaryOf = (g: GroupDetail): GroupSummary => ({
   leavingReadyAt: g.leaving?.readyAt ?? null,
 });
 
-export async function seedGroups() {
-  return { groups: DEMO_GROUPS.map(summaryOf), movements: [] };
+export async function seedGroups(): Promise<GroupList> {
+  return {
+    groups: DEMO_GROUPS.map(summaryOf),
+    movements: [],
+    movementsCompleteAfter: null,
+  };
 }
 
 export async function seedGroup(id: string): Promise<GroupDetail> {

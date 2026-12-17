@@ -180,7 +180,8 @@ export class GroupsService {
 
   async list(userId: string) {
     const all = await this.records.forUser(userId);
-    if (!all.length) return { groups: [], movements: [] };
+    if (!all.length)
+      return { groups: [], movements: [], movementsCompleteAfter: null };
     const leaving = new Map<string, Leaving>();
     const left = new Set<string>();
     await Promise.all(
@@ -198,9 +199,10 @@ export class GroupsService {
       ),
     );
     const groups = all.filter((g) => !left.has(g.id));
-    if (!groups.length) return { groups: [], movements: [] };
+    if (!groups.length)
+      return { groups: [], movements: [], movementsCompleteAfter: null };
     const ids = groups.map((g) => g.id);
-    const [balances, others, memberCounts, movements] = await Promise.all([
+    const [balances, others, memberCounts, moved] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(ids, userId),
       this.records.memberCounts(ids),
@@ -234,13 +236,16 @@ export class GroupsService {
       }),
       // Every member's total includes all of a group's money, so whoever
       // moves it moves everyone's total. The balance chart replays these.
-      movements: movements.map((m) => ({
+      movements: moved.movements.map((m) => ({
         groupId: m.groupId,
         direction: m.direction,
         amountRaw: m.amountRaw.toString(),
         counterparty: m.counterparty,
         at: m.at.toISOString(),
       })),
+      // The chart replays nothing older, so it never walks past a movement
+      // the limit left out.
+      movementsCompleteAfter: moved.completeAfter?.toISOString() ?? null,
     };
   }
 

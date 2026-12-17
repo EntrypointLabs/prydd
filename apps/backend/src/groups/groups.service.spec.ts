@@ -207,7 +207,9 @@ function setup({
       .mockResolvedValue(rows.filter((r) => r.status === 'waiting')),
     voidLeave: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue([]),
-    movements: jest.fn().mockResolvedValue([]),
+    movements: jest
+      .fn()
+      .mockResolvedValue({ movements: [], completeAfter: null }),
   };
   const chain = {
     createGroup: jest.fn().mockResolvedValue({
@@ -1217,6 +1219,7 @@ describe('GroupsService', () => {
           }),
         ],
         movements: [],
+        movementsCompleteAfter: null,
       });
       expect(chain.tokenBalances).toHaveBeenCalledTimes(1);
     });
@@ -1224,15 +1227,19 @@ describe('GroupsService', () => {
     it('lists the money moving in and out of the groups, for the balance chart', async () => {
       const { service, records } = setup();
       const at = new Date('2026-12-16T10:00:00.000Z');
-      records.movements.mockResolvedValue([
-        {
-          groupId: GROUP,
-          direction: 'out',
-          amountRaw: 50_000_000n,
-          counterparty: 'shop',
-          at,
-        },
-      ]);
+      const completeAfter = new Date('2026-12-01T00:00:00.000Z');
+      records.movements.mockResolvedValue({
+        movements: [
+          {
+            groupId: GROUP,
+            direction: 'out',
+            amountRaw: 50_000_000n,
+            counterparty: 'shop',
+            at,
+          },
+        ],
+        completeAfter,
+      });
       const list = await service.list('bayo');
       expect(list.movements).toEqual([
         {
@@ -1243,6 +1250,7 @@ describe('GroupsService', () => {
           at: at.toISOString(),
         },
       ]);
+      expect(list.movementsCompleteAfter).toBe(completeAfter.toISOString());
       expect(records.movements).toHaveBeenCalledWith(
         [expect.objectContaining({ id: GROUP })],
         expect.any(String),
@@ -1813,6 +1821,7 @@ describe('GroupsService', () => {
       await expect(service.list('chi')).resolves.toEqual({
         groups: [],
         movements: [],
+        movementsCompleteAfter: null,
       });
     });
 

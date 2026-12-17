@@ -336,25 +336,40 @@ describePg('Group records, on PostgreSQL', () => {
     await sent({ amountRaw: '2', mint: 'other-mint' });
     await sent({ amountRaw: '3', direction: 'RECEIVE' });
     await sent({ amountRaw: '4', toAddress: 'elsewhere' });
+    // Confirmed before the time was kept: it counts from when it was written.
+    await sent({ amountRaw: '5', confirmedAt: null, createdAt: hoursAgo(5) });
 
-    expect(await records.movements([g], 'usdc', 10)).toEqual([
-      expect.objectContaining({
-        groupId: g.id,
-        direction: 'out',
-        counterparty: 'cafe',
-        amountRaw: 400_000_000n,
-      }),
-      expect.objectContaining({
-        groupId: g.id,
-        direction: 'in',
-        counterparty: 'bayo-vault',
-        amountRaw: 25_000_000n,
-      }),
-      expect.objectContaining({ direction: 'out', counterparty: 'shop' }),
-    ]);
-    expect(await records.movements([g], 'usdc', 1)).toEqual([
+    expect(await records.movements([g], 'usdc', 10)).toEqual({
+      movements: [
+        expect.objectContaining({
+          groupId: g.id,
+          direction: 'out',
+          counterparty: 'cafe',
+          amountRaw: 400_000_000n,
+        }),
+        expect.objectContaining({
+          groupId: g.id,
+          direction: 'in',
+          counterparty: 'bayo-vault',
+          amountRaw: 25_000_000n,
+        }),
+        expect.objectContaining({ direction: 'out', counterparty: 'shop' }),
+        expect.objectContaining({ direction: 'in', amountRaw: 5n }),
+      ],
+      completeAfter: null,
+    });
+
+    const cut = await records.movements([g], 'usdc', 1);
+    expect(cut.movements).toEqual([
       expect.objectContaining({ counterparty: 'cafe' }),
-      expect.objectContaining({ counterparty: 'bayo-vault' }),
+      expect.objectContaining({ direction: 'in', amountRaw: 25_000_000n }),
     ]);
+    // Both lists were cut, the payments one closer to now.
+    expect(cut.completeAfter).toEqual(cut.movements[0].at);
+
+    const into = await records.movements([g], 'usdc', 2);
+    expect(into.completeAfter).toEqual(
+      into.movements.find((m) => m.counterparty === 'shop')!.at,
+    );
   });
 });

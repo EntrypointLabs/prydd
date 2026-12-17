@@ -19,6 +19,12 @@ export interface HistoryInputs {
    * in ms: what moved the money in the Consumer's groups.
    */
   moves?: readonly { at: number; delta: number }[];
+  /**
+   * Where the history starts, in ms. Everything from here on must be in
+   * `rows` and `moves`, so the walk never undoes one change while missing
+   * another that came after it.
+   */
+  from?: number;
 }
 
 /** Decimals for a mint the balance read never returned. USDC's, the common case. */
@@ -45,6 +51,7 @@ export function selectBalanceHistory(
     now,
     internal,
     moves = [],
+    from = -Infinity,
   }: HistoryInputs
 ): BalancePoint[] {
   if (currentTotal === null || (rows.length === 0 && moves.length === 0))
@@ -76,7 +83,7 @@ export function selectBalanceHistory(
     })
     .filter((row): row is { at: number; delta: number } => row !== null)
     .concat(moves)
-    .filter((row) => Number.isFinite(row.at))
+    .filter((row) => Number.isFinite(row.at) && row.at >= from)
     .sort((a, b) => b.at - a.at);
 
   if (confirmed.length === 0) return [];

@@ -73,6 +73,11 @@ export const GroupListSchema = z.object({
   groups: z.array(GroupSummarySchema),
   /** Newest first: payments out, and money Prydd Accounts put in. */
   movements: z.array(GroupMovementSchema).default([]),
+  /**
+   * Null when `movements` holds every one. Otherwise only what happened after
+   * this time is all there.
+   */
+  movementsCompleteAfter: z.string().nullable().default(null),
 });
 export type GroupList = z.infer<typeof GroupListSchema>;
 
@@ -80,12 +85,11 @@ export type GroupList = z.infer<typeof GroupListSchema>;
  * Each group's money moving, as a change to the Consumer's total, which holds
  * every group's whole balance. Money moved between their own Account and a
  * group, or between two of their groups, leaves the total where it was, so it
- * is left out. So is anything before `since`, where the personal history the
- * chart replays alongside these stops.
+ * is left out.
  */
 export function groupMoves(
   list: GroupList | undefined,
-  { self, since }: { self: string | undefined; since: number }
+  { self }: { self: string | undefined }
 ): { at: number; delta: number }[] {
   if (!list) return [];
   const own = new Set(list.groups.map((g) => g.vaultAddress));
@@ -96,7 +100,16 @@ export function groupMoves(
       at: Date.parse(m.at),
       delta: (Number(m.amountRaw) / 1e6) * (m.direction === "out" ? -1 : 1),
     }))
-    .filter((m) => Number.isFinite(m.at) && m.at >= since);
+    .filter((m) => Number.isFinite(m.at));
+}
+
+/**
+ * The earliest time, in ms, from which `groupMoves` holds every movement.
+ * Replaying anything older would skip what the list left out.
+ */
+export function groupMovesFrom(list: GroupList | undefined): number {
+  const cut = list?.movementsCompleteAfter;
+  return cut ? Date.parse(cut) + 1 : -Infinity;
 }
 
 /**

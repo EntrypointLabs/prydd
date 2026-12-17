@@ -84,6 +84,23 @@ describe("selectBalanceHistory", () => {
     ]);
   });
 
+  it("starts where every history it replays is complete", () => {
+    const spentAt = DEPOSIT_AT + 3_600_000;
+    const points = selectBalanceHistory([row()], {
+      ...inputs,
+      currentTotal: 150,
+      moves: [{ at: spentAt, delta: -50 }],
+      from: DEPOSIT_AT + 1,
+    });
+    // The deposit came before the group list was complete, so it is not
+    // undone: something the list left out may have come between them.
+    expect(points).toEqual([
+      { at: spentAt - 1, value: 200 },
+      { at: spentAt, value: 150 },
+      { at: NOW, value: 150 },
+    ]);
+  });
+
   it("does not anchor history to an incomplete portfolio while Earn is unknown", () => {
     expect(
       selectBalanceHistory([row()], { ...inputs, currentTotal: null })

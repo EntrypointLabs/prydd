@@ -120,6 +120,15 @@ export interface GroupMovement {
   at: Date;
 }
 
+export interface GroupMovements {
+  movements: GroupMovement[];
+  /**
+   * Null when `movements` holds every one. Otherwise a limit cut a list
+   * short, so only what happened after this time is all there.
+   */
+  completeAfter: Date | null;
+}
+
 export interface GroupRecords {
   /** Runs `fn` with every other group creation by this Consumer held back. */
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T>;
@@ -179,7 +188,7 @@ export interface GroupRecords {
     groups: Pick<Group, 'id' | 'vaultAddress'>[],
     mint: string,
     limit: number,
-  ): Promise<GroupMovement[]>;
+  ): Promise<GroupMovements>;
 }
 
 @Injectable()
@@ -487,10 +496,11 @@ export class DrizzleGroupRecords implements GroupRecords {
     groupsIn: Pick<Group, 'id' | 'vaultAddress'>[],
     mint: string,
     limit: number,
-  ): Promise<GroupMovement[]> {
-    if (!groupsIn.length) return [];
+  ): Promise<GroupMovements> {
+    if (!groupsIn.length) return { movements: [], completeAfter: null };
     const byVault = new Map(groupsIn.map((g) => [g.vaultAddress, g.id]));
     const sentAt = sql<Date>`coalesce(${groupPayments.decidedAt}, ${groupPayments.createdAt})`;
+    const receivedAt = sql<Date>`coalesce(${transfers.confirmedAt}, ${transfers.createdAt})`;
     const [out, into] = await Promise.all([
       this.db.client
         .select({
@@ -529,10 +539,10 @@ export class DrizzleGroupRecords implements GroupRecords {
             eq(transfers.mint, mint),
           ),
         )
-        .orderBy(desc(transfers.confirmedAt))
+        .orderBy(desc(receivedAt))
         .limit(limit),
     ]);
-    return [
+    const movements = [
       ...out.map(
         (p): GroupMovement => ({
           groupId: p.groupId,
@@ -551,6 +561,18 @@ export class DrizzleGroupRecords implements GroupRecords {
           at: t.confirmedAt ?? t.createdAt,
         }),
       ),
-    ].sort((a, b) => b.at.getTime() - a.at.getTime());
+    ];
+    // Each list is newest first, so a full one may be missing what came
+    // before its last entry.
+    const cuts = [
+      out.length === limit ? movements[out.length - 1].at.getTime() : null,
+      into.length === limit
+        ? movements[movements.length - 1].at.getTime()
+        : null,
+    ].filter((at): at is number => at !== null);
+    return {
+      movements: movements.sort((a, b) => b.at.getTime() - a.at.getTime()),
+      completeAfter: cuts.length ? new Date(Math.max(...cuts)) : null,
+    };
   }
 }
