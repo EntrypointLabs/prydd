@@ -18,6 +18,7 @@ import {
   users,
 } from '../db/schema';
 import { eq } from 'drizzle-orm';
+import { groupVaultsToEmpty } from '../groups/group-records';
 import { SOLANA_RPC } from '../solana/solana-rpc.interface';
 import type { SolanaRpc, TokenBalance } from '../solana/solana-rpc.interface';
 import type {
@@ -243,6 +244,23 @@ export class WalletsService {
       if (lamports > 0n || tokens.some((t) => t.amountRaw > 0n)) {
         throw new AccountHasBalanceError(
           'Balance must be zero before the account can be deleted',
+        );
+      }
+    }
+
+    // A group stays tied to this Consumer's key after they leave, so its money
+    // has to be spent or moved out while they can still approve. USDC is the
+    // only thing a group can pay out, so anything else sent there is not
+    // theirs to clear and does not hold them here.
+    const shared = await groupVaultsToEmpty(this.db.client, userId);
+    const usdc = shared.length
+      ? this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS')
+      : null;
+    for (const vault of shared) {
+      const tokens = await this.solana.getTokenBalances(vault);
+      if (tokens.some((t) => t.mint === usdc && t.amountRaw > 0n)) {
+        throw new AccountHasBalanceError(
+          'Money in a group must be spent or moved out before the account can be deleted',
         );
       }
     }

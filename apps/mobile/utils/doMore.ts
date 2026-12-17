@@ -21,7 +21,7 @@ export interface DoMoreItem {
   tile: string;
   glyph: string;
   /** A built screen to open, or the intro page for one that is not built. */
-  route?: "/earn" | "/swap" | "/scheduled" | "/jars";
+  route?: "/earn" | "/swap" | "/scheduled" | "/jars" | "/groups";
   intro?: Omit<FeatureIntroProps, "cta">;
   /** Hidden unless this feature flag is on. */
   flag?: "swap";
@@ -67,6 +67,7 @@ export const DO_MORE_ITEMS: DoMoreItem[] = [
     icon: "people-outline",
     tile: "#163300",
     glyph: "#9FE870",
+    route: "/groups",
     intro: {
       illustration: "group",
       headline: "Spend with others",
@@ -83,8 +84,8 @@ export const DO_MORE_ITEMS: DoMoreItem[] = [
         },
         {
           icon: "shield-checkmark-outline",
-          title: "You stay in control",
-          body: "Only you can send or withdraw the group's money.",
+          title: "No one waits on one person",
+          body: "Each of you pays alone up to a daily limit. Anything bigger needs one other person to approve.",
         },
       ],
     },

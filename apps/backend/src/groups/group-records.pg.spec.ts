@@ -1,0 +1,343 @@
+/** Opt-in real PostgreSQL checks; only this test's random schema is touched. */
+import type { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pool } from 'pg';
+import { DbService } from '../db/db.service';
+import { smartAccounts, transfers, users } from '../db/schema';
+import {
+  DrizzleGroupRecords,
+  groupVaultsToEmpty,
+  type NewGroupPayment,
+} from './group-records';
+
+const DATABASE_URL = process.env.CONSUMER_PG_TEST_DATABASE_URL;
+const describePg = DATABASE_URL ? describe : describe.skip;
+
+const DRIZZLE = join(__dirname, '..', '..', 'drizzle');
+
+describePg('Group records, on PostgreSQL', () => {
+  const namespace = `groups_test_${randomBytes(6).toString('hex')}`;
+  let admin: Pool;
+  let db: DbService;
+  let records: DrizzleGroupRecords;
+  let next = 0;
+  let seeds = 0;
+
+  beforeAll(async () => {
+    admin = new Pool({ connectionString: DATABASE_URL });
+    await admin.query(`CREATE SCHEMA "${namespace}"`);
+    const scoped = new URL(DATABASE_URL!);
+    scoped.searchParams.set('options', `-c search_path=${namespace}`);
+    const migrate = new Pool({ connectionString: scoped.toString(), max: 1 });
+    const journal = JSON.parse(
+      readFileSync(join(DRIZZLE, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: { tag: string }[] };
+    for (const { tag } of journal.entries) {
+      const migration = readFileSync(join(DRIZZLE, `${tag}.sql`), 'utf8');
+      for (const statement of migration
+        .replaceAll('"public".', `"${namespace}".`)
+        .split('--> statement-breakpoint')) {
+        if (statement.trim() !== '') await migrate.query(statement);
+      }
+    }
+    await migrate.end();
+    db = new DbService({
+      getOrThrow: () => scoped.toString(),
+      get: () => undefined,
+    } as unknown as ConfigService);
+    await db.onModuleInit();
+    records = new DrizzleGroupRecords(db);
+  }, 120_000);
+
+  afterAll(async () => {
+    await db?.onModuleDestroy();
+    if (admin) {
+      await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
+      await admin.end();
+    }
+  });
+
+  async function consumer(): Promise<string> {
+    next += 1;
+    const [row] = await db.client
+      .insert(users)
+      .values({ email: `groups-${namespace}-${next}@example.com` })
+      .returning({ id: users.id });
+    return row.id;
+  }
+
+  async function group(members: string[]) {
+    seeds += 1;
+    const seed = BigInt(seeds);
+    return records.create(
+      {
+        name: 'Flat',
+        kind: 'joint',
+        art: 'home',
+        settingsSeed: seed,
+        settingsAddress: `settings-${namespace}-${seed}`,
+        vaultAddress: `vault-${namespace}-${seed}`,
+        createdBy: members[0],
+        memberCount: members.length,
+        dailyLimitRaw: 50_000_000n,
+      },
+      members.map((userId, position) => ({
+        userId,
+        signer: `signer-${userId}`,
+        position,
+      })),
+    );
+  }
+
+  const payment = (
+    groupId: string,
+    proposedBy: string,
+    change: Partial<NewGroupPayment>,
+  ): NewGroupPayment => ({
+    groupId,
+    proposedBy,
+    route: 'shared',
+    transactionIndex: 1n,
+    amountRaw: 400_000_000n,
+    destination: 'wallet',
+    destinationTokenAccount: 'token-account',
+    recipientLabel: 'tolu',
+    note: null,
+    status: 'waiting',
+    signature: `sig-${randomBytes(4).toString('hex')}`,
+    decidedAt: null,
+    ...change,
+  });
+
+  it('creates a group with its members in policy order, and lists it for each of them', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const created = await group([ada, bayo]);
+    expect(created).toMatchObject({
+      status: 'setting-up',
+      dailyLimitRaw: 50_000_000n,
+    });
+    expect(typeof created.settingsSeed).toBe('bigint');
+    expect((await records.members(created.id)).map((m) => m.userId)).toEqual([
+      ada,
+      bayo,
+    ]);
+    expect((await records.forUser(bayo)).map((g) => g.id)).toEqual([
+      created.id,
+    ]);
+    expect(await records.forUser(chi)).toEqual([]);
+    await group([bayo, chi]);
+    // Someone else's group counts against a member only once it is set up.
+    const counts = await records.countFor([ada, bayo, chi]);
+    expect([counts.get(ada), counts.get(bayo), counts.get(chi)]).toEqual([
+      1,
+      1,
+      undefined,
+    ]);
+    await records.activate(created.id, new Date());
+    expect(await records.find(created.id)).toMatchObject({ status: 'active' });
+    expect((await records.countFor([bayo])).get(bayo)).toBe(2);
+  });
+
+  it('holds someone to emptying only the groups they can act in', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id, vaultAddress } = await group([ada, bayo]);
+    // Ada started it and can finish it; Bayo was only named in it.
+    expect(await groupVaultsToEmpty(db.client, ada)).toEqual([vaultAddress]);
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
+    await records.activate(id, new Date());
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([vaultAddress]);
+  });
+
+  it('writes a payment once per signature, and decides it only while it waits', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id } = await group([ada, bayo]);
+    const first = await records.insertPayment(payment(id, ada, {}));
+    const again = await records.insertPayment(
+      payment(id, ada, { signature: first.signature, amountRaw: 1n }),
+    );
+    expect(again).toMatchObject({ id: first.id, amountRaw: 400_000_000n });
+    expect(await records.waitingCounts([id], bayo)).toEqual(new Map([[id, 1]]));
+    expect(await records.waitingCounts([id], ada)).toEqual(new Map());
+
+    const at = new Date();
+    await expect(
+      records.decide(first.id, {
+        status: 'sent',
+        decidedBy: bayo,
+        signature: 'executed',
+        at,
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      records.decide(first.id, { status: 'declined', decidedBy: bayo, at }),
+    ).resolves.toBe(false);
+    expect(await records.findPayment(id, first.id)).toMatchObject({
+      status: 'sent',
+      decidedBy: bayo,
+      signature: 'executed',
+    });
+    expect(await records.waiting(id)).toEqual([]);
+
+    await records.insertPayment(
+      payment(id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+      }),
+    );
+    await records.insertPayment(
+      payment(id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+      }),
+    );
+    expect(await records.recent(id, 2)).toHaveLength(2);
+    await expect(
+      records.insertPayment(payment(id, ada, { transactionIndex: 1n })),
+    ).rejects.toThrow();
+  });
+
+  it('lists what left a group and what Prydd Accounts sent into it, newest first', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const g = await group([ada, bayo]);
+    const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000);
+    await records.insertPayment(
+      payment(g.id, ada, {
+        status: 'sent',
+        decidedAt: hoursAgo(3),
+        destination: 'shop',
+      }),
+    );
+    await records.insertPayment(
+      payment(g.id, ada, {
+        transactionIndex: 2n,
+        status: 'declined',
+        decidedAt: hoursAgo(2),
+      }),
+    );
+    await records.insertPayment(payment(g.id, ada, { transactionIndex: 3n }));
+    await records.insertPayment(
+      payment(g.id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+        destination: 'cafe',
+      }),
+    );
+
+    const account = `sa_${bayo}`;
+    await db.client.insert(smartAccounts).values({
+      id: account,
+      userId: bayo,
+      walletAddress: `wallet-${bayo}`,
+      providerUserId: `did:privy:${bayo}`,
+    });
+    const sent = (change: Partial<typeof transfers.$inferInsert>) =>
+      db.client.insert(transfers).values({
+        smartAccountId: account,
+        direction: 'SEND',
+        mint: 'usdc',
+        amountRaw: '25000000',
+        fromAddress: 'bayo-vault',
+        toAddress: g.vaultAddress,
+        status: 'CONFIRMED',
+        confirmedAt: hoursAgo(1),
+        ...change,
+      });
+    await sent({});
+    await sent({ amountRaw: '1', status: 'PENDING', confirmedAt: null });
+    await sent({ amountRaw: '2', mint: 'other-mint' });
+    await sent({ amountRaw: '3', direction: 'RECEIVE' });
+    await sent({ amountRaw: '4', toAddress: 'elsewhere' });
+    // Confirmed before the time was kept: it counts from when it was written.
+    await sent({ amountRaw: '5', confirmedAt: null, createdAt: hoursAgo(5) });
+
+    expect(await records.movements([g], 'usdc', 10)).toEqual({
+      movements: [
+        expect.objectContaining({
+          groupId: g.id,
+          direction: 'out',
+          counterparty: 'cafe',
+          amountRaw: 400_000_000n,
+        }),
+        expect.objectContaining({
+          groupId: g.id,
+          direction: 'in',
+          counterparty: 'bayo-vault',
+          amountRaw: 25_000_000n,
+        }),
+        expect.objectContaining({ direction: 'out', counterparty: 'shop' }),
+        expect.objectContaining({ direction: 'in', amountRaw: 5n }),
+      ],
+      completeAfter: null,
+    });
+
+    const cut = await records.movements([g], 'usdc', 1);
+    expect(cut.movements).toEqual([
+      expect.objectContaining({ counterparty: 'cafe' }),
+      expect.objectContaining({ direction: 'in', amountRaw: 25_000_000n }),
+    ]);
+    // Both lists were cut, the payments one closer to now.
+    expect(cut.completeAfter).toEqual(cut.movements[0].at);
+
+    const into = await records.movements([g], 'usdc', 2);
+    expect(into.completeAfter).toEqual(
+      into.movements.find((m) => m.counterparty === 'shop')!.at,
+    );
+  });
+
+  it('counts what another group paid in, from the paying group', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const home = await group([ada, bayo]);
+    const trip = await group([bayo, chi]);
+    const paidAt = new Date(Date.now() - 2 * 3_600_000);
+    await records.insertPayment(
+      payment(trip.id, bayo, {
+        status: 'sent',
+        decidedAt: paidAt,
+        destination: home.vaultAddress,
+        amountRaw: 30_000_000n,
+      }),
+    );
+    await records.insertPayment(
+      payment(trip.id, bayo, {
+        transactionIndex: 2n,
+        destination: home.vaultAddress,
+      }),
+    );
+
+    expect(await records.movements([home], 'usdc', 10)).toEqual({
+      movements: [
+        expect.objectContaining({
+          groupId: home.id,
+          direction: 'in',
+          counterparty: trip.vaultAddress,
+          amountRaw: 30_000_000n,
+          at: paidAt,
+        }),
+      ],
+      completeAfter: null,
+    });
+    // A member of both sees it leave one group and reach the other.
+    expect(
+      (await records.movements([home, trip], 'usdc', 10)).movements,
+    ).toEqual([
+      expect.objectContaining({ groupId: trip.id, direction: 'out' }),
+      expect.objectContaining({ groupId: home.id, direction: 'in' }),
+    ]);
+    expect((await records.movements([home], 'usdc', 1)).completeAfter).toEqual(
+      paidAt,
+    );
+  });
+});

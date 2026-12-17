@@ -119,6 +119,11 @@ describe("unknown Earn valuation", () => {
     expect(selectPortfolioTotal(cash, selectEarnBalance([]))).toBe(15);
     expect(selectPortfolioTotal(null, 0)).toBeNull();
   });
+  it("withholds the total while group balances are unknown, and counts no groups as zero", () => {
+    expect(selectPortfolioTotal(cash, 0, null)).toBeNull();
+    expect(selectPortfolioTotal(cash, 0, 0)).toBe(15);
+    expect(selectPortfolioTotal(cash, 0, 120.5)).toBe(135.5);
+  });
 });
 
 describe("Earn deposit maximum", () => {
