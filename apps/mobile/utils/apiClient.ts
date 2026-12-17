@@ -18,6 +18,8 @@ import {
 import {
   GroupDecisionPreparedSchema,
   GroupDetailSchema,
+  GroupLeaveFinishPreparedSchema,
+  GroupLeavePreparedSchema,
   GroupListSchema,
   GroupPaymentPreparedSchema,
   GroupSetupStepSchema,
@@ -2793,6 +2795,30 @@ class BackendClient {
     return GroupDecisionPreparedSchema.parse(
       await this.request<unknown>(
         `/groups/${encodeURIComponent(id)}/payments/${encodeURIComponent(paymentId)}/${decision}/prepare`,
+        { auth: true, method: "POST" }
+      )
+    );
+  }
+  async prepareGroupLeave(id: string) {
+    return GroupLeavePreparedSchema.parse(
+      await this.request<unknown>(
+        `/groups/${encodeURIComponent(id)}/leave/prepare`,
+        { auth: true, method: "POST" }
+      )
+    );
+  }
+  async prepareGroupLeaveConfirm(id: string) {
+    return GroupDecisionPreparedSchema.parse(
+      await this.request<unknown>(
+        `/groups/${encodeURIComponent(id)}/leave/confirm/prepare`,
+        { auth: true, method: "POST" }
+      )
+    );
+  }
+  async prepareGroupLeaveFinish(id: string) {
+    return GroupLeaveFinishPreparedSchema.parse(
+      await this.request<unknown>(
+        `/groups/${encodeURIComponent(id)}/leave/finish/prepare`,
         { auth: true, method: "POST" }
       )
     );

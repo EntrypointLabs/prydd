@@ -3,6 +3,7 @@ import React from "react";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { AccountSetupReminder } from "@/components/AccountSetupReminder";
 import { DeviceRotationRunner } from "@/components/DeviceRotationRunner";
+import { GroupLeaveRunner } from "@/components/groups/GroupLeaveRunner";
 import { PrimaryRotationRunner } from "@/components/PrimaryRotationRunner";
 import { PendingChangeNotice } from "@/components/PendingChangeNotice";
 import { RecoveryChangeRunner } from "@/components/RecoveryChangeRunner";
@@ -55,6 +56,7 @@ export default function TabLayout() {
       <PendingChangeNotice />
       <RecoveryChangeRunner />
       <SpendingLimitChangeRunner />
+      <GroupLeaveRunner />
       <SwapAccessRunner />
       <OtherAssetsRunner />
     </ProtectedRoute>

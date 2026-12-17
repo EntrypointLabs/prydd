@@ -55,7 +55,7 @@ export default function GroupsScreen() {
         title="Groups"
         line={
           waiting > 0
-            ? `${waiting} ${waiting === 1 ? "payment needs" : "payments need"} your OK`
+            ? `${waiting} ${waiting === 1 ? "request needs" : "requests need"} your OK`
             : `${money(String(total))} shared with the people you trust`
         }
       />

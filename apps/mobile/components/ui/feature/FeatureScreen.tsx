@@ -23,6 +23,7 @@ export function FeatureScreen({
   scroll = true,
   avoidKeyboard = false,
   onBack,
+  action,
   children,
 }: {
   leave?: FeatureLeave;
@@ -32,6 +33,8 @@ export function FeatureScreen({
   avoidKeyboard?: boolean;
   /** Replaces the default back, for a page that must not return to where it was opened from. */
   onBack?: () => void;
+  /** A round control across from the back button, such as a page's menu. */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -64,7 +67,7 @@ export function FeatureScreen({
       style={{ paddingTop: insets.top + 8 }}
     >
       <StatusBar style="auto" />
-      <View className="px-5 pb-4">
+      <View className="flex-row items-center justify-between px-5 pb-4">
         <GlassButton
           radius={999}
           accessibilityRole="button"
@@ -79,6 +82,7 @@ export function FeatureScreen({
             color={palette.dark ? palette.foreground : "#0A0A0A"}
           />
         </GlassButton>
+        {action}
       </View>
       <KeyboardAvoidingView
         className="flex-1"
