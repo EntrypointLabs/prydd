@@ -6,13 +6,12 @@ import {
   TransactionInstruction,
   TransactionMessage,
 } from "@solana/web3.js";
-import { instructions } from "@sqds/smart-account";
-
 import {
   buildApproveGroupPayment,
   buildCloseGroupPayment,
   buildDeclineGroupPayment,
   buildProposeGroupPayment,
+  buildProvisionGroup,
   deriveGroupPolicies,
   groupPaymentMessage,
   groupPaymentTransfers,
@@ -21,13 +20,9 @@ import { deriveVaultAddress } from "./describe.js";
 import { readTransaction } from "./packet.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID } from "./programs.js";
 import { associatedTokenAddress, buildSpend } from "./spend.js";
-import type { AccountAddresses } from "./types.js";
+import { SETTINGS_TIME_LOCK_SECONDS, type AccountAddresses } from "./types.js";
 
-const SQUADS_PROGRAM_ID = new PublicKey(
-  "SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG",
-);
-
-interface GroupCheckBase {
+export interface GroupCheckBase {
   feePayer: PublicKey;
   /** This member's primary signer, the only key the phone signs with here. */
   signer: PublicKey;
@@ -51,8 +46,16 @@ interface GroupPaymentTerms {
   destination: PublicKey;
 }
 
+interface GroupSetupTerms {
+  /** The members as the group's page lists them, the creator first. */
+  members: { signer: PublicKey }[];
+  /** What each member may pay alone per day, in the mint's smallest units. */
+  dailyLimit: bigint;
+  mint: PublicKey;
+}
+
 export type GroupCheck =
-  | (GroupCheckBase & { kind: "setup" })
+  | (GroupCheckBase & GroupSetupTerms & { kind: "setup" })
   | (GroupCheckBase &
       GroupPaymentTerms & { kind: "alone"; memberIndex: number })
   | (GroupCheckBase &
@@ -84,20 +87,21 @@ export function checkGroupMessage(
     if (!tx.message.staticAccountKeys[0]?.equals(expected.feePayer))
       return "Unexpected fee payer";
     const decoded = TransactionMessage.decompile(tx.message);
-    const { budget, rest } = splitBudget(decoded.instructions);
+    const { budget } = splitBudget(decoded.instructions);
     if (!budget) return "Unexpected compute budget";
-
-    if (expected.kind === "setup") return checkSetup(rest, expected);
 
     const addresses: AccountAddresses = {
       settings: expected.settings,
       vault: deriveVaultAddress(expected.settings),
     };
-    const policies = deriveGroupPolicies(
-      expected.settings,
-      expected.memberCount,
-    );
-    const candidates = expectedInstructions(expected, addresses, policies);
+    const candidates =
+      expected.kind === "setup"
+        ? setupSteps(expected, addresses)
+        : expectedInstructions(
+            expected,
+            addresses,
+            deriveGroupPolicies(expected.settings, expected.memberCount),
+          );
     if (typeof candidates === "string") return candidates;
 
     const actual = Buffer.from(tx.message.serialize());
@@ -202,41 +206,31 @@ function expectedInstructions(
 }
 
 /**
- * Provisioning steps are settings changes the creator signs alone. Each must
- * act on this group's Settings with this member as the only signer, and the
- * server pays for everything.
+ * Every provisioning step for the group as the member sees it: each member's
+ * own daily limit, the shared policy, then the other members joining with a
+ * threshold of two and the time lock. Setup signs one of these or nothing, so
+ * no step can name a signer or a limit the group page does not show.
  */
-function checkSetup(
-  rest: TransactionInstruction[],
-  expected: GroupCheckBase,
-): string | null {
-  const discriminator = instructions
-    .executeSettingsTransactionSync({
-      settingsPda: expected.settings,
-      signers: [expected.signer],
-      actions: [],
-      feePayer: expected.feePayer,
-    })
-    .data.subarray(0, 8);
-  if (rest.length !== 1) return "Unexpected group setup";
-  const ix = rest[0]!;
-  if (
-    !ix.programId.equals(SQUADS_PROGRAM_ID) ||
-    !sameBytes(ix.data, discriminator, 8) ||
-    !ix.keys[0]?.pubkey.equals(expected.settings) ||
-    !ix.keys[1]?.pubkey.equals(expected.feePayer)
-  )
+function setupSteps(
+  expected: GroupCheckBase & GroupSetupTerms,
+  addresses: AccountAddresses,
+): TransactionInstruction[][] | string {
+  if (expected.members.length !== expected.memberCount)
     return "Unexpected group setup";
-  const signers = ix.keys.filter((k) => k.isSigner);
-  if (
-    signers.some(
-      (k) =>
-        !k.pubkey.equals(expected.signer) &&
-        !k.pubkey.equals(expected.feePayer),
-    )
-  )
-    return "Unexpected group setup";
-  return null;
+  if (!expected.members[0]?.signer.equals(expected.signer))
+    return "Only the person who started this group can set it up";
+  const { steps } = buildProvisionGroup({
+    addresses,
+    members: expected.members.map((member) => ({
+      signer: member.signer,
+      maxPerPeriod: expected.dailyLimit,
+      period: "Daily",
+    })),
+    mint: expected.mint,
+    feePayer: expected.feePayer,
+    timeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
+  });
+  return steps.map((step) => [step]);
 }
 
 function openTokenAccount(terms: GroupPaymentTerms & { feePayer: PublicKey }) {
@@ -292,12 +286,4 @@ function splitBudget(all: TransactionInstruction[]): {
     budget.push(ix);
   }
   return { budget, rest: all.slice(i) };
-}
-
-// Hermes hands back a plain Uint8Array from Buffer#subarray, so a slice has
-// no Buffer methods on the phone. Compare bytes by hand.
-function sameBytes(a: Uint8Array, b: Uint8Array, length: number): boolean {
-  if (a.length < length || b.length < length) return false;
-  for (let i = 0; i < length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }

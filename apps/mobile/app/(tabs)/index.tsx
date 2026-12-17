@@ -152,8 +152,10 @@ function HomeScreenContent() {
   } = useEarnPosition();
   const { holdings } = useInvestments();
   const { data: groups } = useGroups();
-  const groupsUsd =
-    groups?.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0) ?? 0;
+  // No groups is zero; groups that could not be read leave the total unknown.
+  const groupsUsd = groups
+    ? groups.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0)
+    : null;
   const gateSend = useSendGate();
   const [hidden, setHidden] = useState(false);
   const { data: rates, isError: ratesFailed } = useDisplayRates();

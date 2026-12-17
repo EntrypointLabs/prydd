@@ -92,7 +92,13 @@ type PaymentPin = {
 };
 
 /** What a prepared message was built to do, held until it comes back signed. */
-type Pin = { groupId: string; userId: string; lastValidBlockHeight: number } & (
+type Pin = {
+  groupId: string;
+  userId: string;
+  lastValidBlockHeight: number;
+  /** Set once the transaction lands, so a retry only finishes the records. */
+  landed?: string;
+} & (
   | { kind: 'setup'; final: boolean }
   | ({ kind: 'alone' | 'propose' } & PaymentPin)
   | { kind: 'approve' | 'decline'; paymentId: string }
@@ -131,13 +137,24 @@ export class GroupsService {
   async list(userId: string) {
     const groups = await this.records.forUser(userId);
     if (!groups.length) return { groups: [] };
-    const [balances, waiting] = await Promise.all([
+    const [balances, others] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(
         groups.map((g) => g.id),
         userId,
       ),
     ]);
+    // Votes live on chain, so only groups with someone else's payment
+    // waiting are asked which of those this member has not voted on yet.
+    const waiting = new Map(
+      await Promise.all(
+        groups
+          .filter((g) => others.has(g.id))
+          .map(
+            async (g) => [g.id, await this.awaitingVote(userId, g)] as const,
+          ),
+      ),
+    );
     return {
       groups: groups.map((g) =>
         summary(g, balances.get(g.vaultAddress) ?? 0n, waiting.get(g.id) ?? 0),
@@ -152,12 +169,6 @@ export class GroupsService {
       members,
       await this.records.waiting(groupId),
     );
-    const voteOf = (proposal: ProposalState | undefined) =>
-      proposal?.approved.includes(me.signer)
-        ? ('approved' as const)
-        : proposal?.rejected.includes(me.signer)
-          ? ('declined' as const)
-          : null;
     const [recent, balances] = await Promise.all([
       this.records.recent(groupId, ACTIVITY_LIMIT),
       this.balances([group.vaultAddress]),
@@ -178,10 +189,7 @@ export class GroupsService {
       ...summary(
         group,
         balance,
-        waiting.filter(
-          ({ payment, proposal }) =>
-            payment.proposedBy !== userId && !voteOf(proposal),
-        ).length,
+        waiting.filter((entry) => needsVote(entry, me)).length,
       ),
       settingsAddress: group.settingsAddress,
       vaultAddress: group.vaultAddress,
@@ -204,7 +212,7 @@ export class GroupsService {
         proposedBy: person(p.proposedBy),
         createdAt: p.createdAt.toISOString(),
         transactionIndex: p.transactionIndex!.toString(),
-        myVote: voteOf(proposal),
+        myVote: voteOf(proposal, me.signer),
       })),
       activity: recent.map((p) => ({
         id: p.id,
@@ -452,33 +460,49 @@ export class GroupsService {
     if (!pin || pin.userId !== userId || pin.groupId !== groupId)
       throw notPrepared();
 
-    // The primary signer signs from a session without asking, so anything
-    // that moves money also needs the device key, as a Send does.
-    if (pin.kind === 'alone' || pin.kind === 'propose')
-      await this.transfers.requirePaymentPresence(
-        userId,
-        groupId,
-        signedTxBase64,
-        presenceProof,
-      );
-    if (pin.kind === 'approve')
-      await this.transfers.requirePaymentPresence(
-        userId,
-        pin.paymentId,
-        signedTxBase64,
-        presenceProof,
-      );
+    let signature = pin.landed;
+    if (!signature) {
+      // The primary signer signs from a session without asking, so anything
+      // that moves money also needs the device key, as a Send does.
+      if (pin.kind === 'alone' || pin.kind === 'propose')
+        await this.transfers.requirePaymentPresence(
+          userId,
+          groupId,
+          signedTxBase64,
+          presenceProof,
+        );
+      if (pin.kind === 'approve')
+        await this.transfers.requirePaymentPresence(
+          userId,
+          pin.paymentId,
+          signedTxBase64,
+          presenceProof,
+        );
 
-    const signature = await this.chain.submit(
-      signedTxBase64,
-      pin.lastValidBlockHeight,
-    );
+      signature = await this.chain.submit(
+        signedTxBase64,
+        pin.lastValidBlockHeight,
+      );
+      this.logger.log(
+        `group.submitted group_id=${groupId} user_id=${userId} kind=${pin.kind} signature=${signature}`,
+      );
+      // The money has moved. If saving it below fails, the same signed
+      // transaction sent again lands here and only saves it.
+      await this.prepared.set<Pin>(
+        key,
+        { ...pin, landed: signature },
+        PREPARED_TX_TTL_SECONDS,
+      );
+    }
+
+    const result = await this.record(pin, signature);
     await this.prepared.delete(key);
-    this.logger.log(
-      `group.submitted group_id=${groupId} user_id=${userId} kind=${pin.kind} signature=${signature}`,
-    );
-    const at = new Date();
+    return result;
+  }
 
+  private async record(pin: Pin, signature: string) {
+    const { groupId, userId } = pin;
+    const at = new Date();
     switch (pin.kind) {
       case 'setup':
         if (pin.final) await this.records.activate(groupId, at);
@@ -625,6 +649,18 @@ export class GroupsService {
    * ones still waiting. A proposal that is gone was closed after it settled,
    * but nothing left says how, so that payment is left as it was.
    */
+  private async awaitingVote(userId: string, group: Group) {
+    const members = await this.records.members(group.id);
+    const me = members.find((m) => m.userId === userId);
+    if (!me) return 0;
+    const waiting = await this.reconcile(
+      group,
+      members,
+      await this.records.waiting(group.id),
+    );
+    return waiting.filter((entry) => needsVote(entry, me)).length;
+  }
+
   private async reconcile(
     group: Group,
     members: GroupMember[],
@@ -926,6 +962,22 @@ function applied(
 }
 
 /** Rejections that leave too few members to reach the threshold. */
+function voteOf(proposal: ProposalState | undefined, signer: string) {
+  return proposal?.approved.includes(signer)
+    ? ('approved' as const)
+    : proposal?.rejected.includes(signer)
+      ? ('declined' as const)
+      : null;
+}
+
+/** Someone else's payment this member has not voted on yet. */
+function needsVote(
+  { payment, proposal }: { payment: GroupPayment; proposal?: ProposalState },
+  me: GroupMember,
+): boolean {
+  return payment.proposedBy !== me.userId && !voteOf(proposal, me.signer);
+}
+
 function rejectionsToSettle(group: Group): number {
   return group.memberCount - GROUP_THRESHOLD + 1;
 }

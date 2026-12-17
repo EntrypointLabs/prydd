@@ -72,6 +72,31 @@ const alone = buildSpend({
   tokenProgram: TOKEN,
 });
 
+const setup: GroupCheck = {
+  ...base,
+  kind: "setup",
+  members: [{ signer }, { signer: other }],
+  dailyLimit: 100_000_000n,
+  mint: USDC,
+};
+
+function provision(
+  members: PublicKey[],
+  { dailyLimit = 100_000_000n, timeLock = 86_400 } = {},
+): TransactionInstruction[] {
+  return buildProvisionGroup({
+    addresses,
+    members: members.map((key) => ({
+      signer: key,
+      maxPerPeriod: dailyLimit,
+      period: "Daily" as const,
+    })),
+    mint: USDC,
+    feePayer,
+    timeLockSeconds: timeLock,
+  }).steps;
+}
+
 describe("checkGroupMessage", () => {
   it("accepts a payment within the member's own limit, with or without opening the recipient", () => {
     const check: GroupCheck = {
@@ -198,25 +223,36 @@ describe("checkGroupMessage", () => {
   });
 
   it("accepts each provisioning step and refuses a step with anything beside it", () => {
-    const { steps } = buildProvisionGroup({
-      addresses,
-      members: [
-        { signer, maxPerPeriod: 100_000_000n, period: "Daily" },
-        { signer: other, maxPerPeriod: 100_000_000n, period: "Daily" },
-      ],
-      mint: USDC,
-      feePayer,
-      timeLockSeconds: 86_400,
-    });
-    const check: GroupCheck = { ...base, kind: "setup" };
+    const steps = provision([signer, other]);
     for (const step of steps)
-      expect(checkGroupMessage(wire([step]), check)).toBeNull();
-    expect(checkGroupMessage(wire([steps[0]!, alone]), check)).not.toBeNull();
+      expect(checkGroupMessage(wire([step]), setup)).toBeNull();
+    expect(checkGroupMessage(wire([steps[0]!, alone]), setup)).not.toBeNull();
     expect(
       checkGroupMessage(wire([steps[0]!]), {
-        ...check,
+        ...setup,
         settings: personal.settings,
       }),
     ).toBe("This is not a group");
+  });
+
+  it("refuses setup steps that name anyone or any limit the group does not show", () => {
+    const stranger = Keypair.generate().publicKey;
+    for (const step of [
+      ...provision([signer, stranger]),
+      // The closing step names no limit, so only the policy steps differ.
+      ...provision([signer, other], { dailyLimit: 900_000_000n }).slice(0, -1),
+    ])
+      expect(checkGroupMessage(wire([step]), setup)).not.toBeNull();
+    const unlocked = provision([signer, other], { timeLock: 0 });
+    expect(
+      checkGroupMessage(wire([unlocked[unlocked.length - 1]!]), setup),
+    ).not.toBeNull();
+    expect(
+      checkGroupMessage(wire([provision([signer, other])[0]!]), {
+        ...setup,
+        signer: other,
+        members: [{ signer: other }, { signer }],
+      }),
+    ).not.toBeNull();
   });
 });

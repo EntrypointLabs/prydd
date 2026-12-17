@@ -138,9 +138,9 @@ export function selectPortfolio(tokens: TokenBalance[] | undefined): Portfolio {
 export function selectPortfolioTotal(
   portfolio: Portfolio | null,
   earnUsd: number | null,
-  groupsUsd = 0
+  groupsUsd: number | null = 0
 ): number | null {
-  return portfolio === null || earnUsd === null
+  return portfolio === null || earnUsd === null || groupsUsd === null
     ? null
     : portfolio.cashUsd + portfolio.investmentsUsd + earnUsd + groupsUsd;
 }

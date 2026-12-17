@@ -12,6 +12,7 @@ import {
   readTransaction,
   serializePacket,
   type GroupCheck,
+  type GroupCheckBase,
 } from "@prydd/smart-account";
 
 import { useAuth } from "@/contexts/AuthContext";
@@ -33,6 +34,7 @@ import {
 import type { GroupDetail, GroupInput } from "@/utils/groups";
 import { sendRefusal } from "@/utils/sendRefusal";
 import { isUserCanceledSign } from "@/utils/signing";
+import { withRetry } from "@/utils/withRetry";
 
 const GROUPS = ["groups"] as const;
 
@@ -55,9 +57,9 @@ export function useGroup(id: string | undefined) {
     queryFn: () => (SEED_DEMO ? seedGroup(id!) : apiClient.getGroup(id!)),
     enabled: !!isAuthenticated && !!id,
     staleTime: 10_000,
-    // A waiting payment can be approved by someone else at any moment.
+    // Someone else can ask for an approval, or settle one, at any moment.
     refetchInterval: (query) =>
-      query.state.data?.waiting.length ? 15_000 : false,
+      query.state.data?.waiting.length ? 15_000 : 30_000,
   });
 }
 
@@ -127,12 +129,17 @@ export function useGroupSigner() {
           method: "signTransaction",
           params: { transaction: tx },
         });
-        const result = await apiClient.submitGroup(group.id, {
+        const body = {
           signedTransactionBase64: Buffer.from(
             serializePacket(signedTransaction)
           ).toString("base64"),
           ...(presenceProof ? { presenceProof } : {}),
-        });
+        };
+        // Sending the same signed transaction again is safe: once it has
+        // landed the backend only saves it, so nothing is paid twice.
+        const result = await withRetry(() =>
+          apiClient.submitGroup(group.id, body)
+        );
         return { status: "sent", paymentId: result.paymentId };
       } catch (error) {
         if (isUserCanceledSign(error)) return { status: "cancelled" };
@@ -172,7 +179,15 @@ export function useGroupSigner() {
           const outcome = await run(
             group,
             next.transactionBase64,
-            (base) => ({ ...base, kind: "setup" }),
+            (base) => ({
+              ...base,
+              kind: "setup",
+              members: [...group.members]
+                .sort((a, b) => a.position - b.position)
+                .map((m) => ({ signer: new PublicKey(m.signer) })),
+              dailyLimit: BigInt(group.dailyLimitRaw),
+              mint: usdc().mint,
+            }),
             false
           );
           if (outcome.status !== "sent") return outcome;
@@ -316,8 +331,6 @@ export function useGroupSigner() {
 
   return { busy, finishSetup, pay, decide };
 }
-
-type GroupCheckBase = Omit<Extract<GroupCheck, { kind: "setup" }>, "kind">;
 
 function usdc() {
   return {

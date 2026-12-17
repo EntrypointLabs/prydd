@@ -490,6 +490,32 @@ describe('GroupsService', () => {
       ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
     });
 
+    it('saves a landed proposal on a retry when saving it failed, without sending it again', async () => {
+      const { service, chain, transfers, records } = setup();
+      chain.readLimit.mockResolvedValue(limit(0n));
+      const { transactionBase64 } = await service.preparePayment(
+        'bayo',
+        GROUP,
+        pay('30000000'),
+      );
+      records.insertPayment.mockRejectedValueOnce(new Error('db down'));
+      await expect(
+        service.submit('bayo', GROUP, transactionBase64, 'proof'),
+      ).rejects.toThrow('db down');
+
+      await expect(
+        service.submit('bayo', GROUP, transactionBase64, 'proof'),
+      ).resolves.toMatchObject({ signature: 'landed', status: 'waiting' });
+      expect(chain.submit).toHaveBeenCalledTimes(1);
+      expect(transfers.requirePaymentPresence).toHaveBeenCalledTimes(1);
+      expect(records.insertPayment).toHaveBeenLastCalledWith(
+        expect.objectContaining({ signature: 'landed', transactionIndex: 5n }),
+      );
+      await expect(
+        service.submit('bayo', GROUP, transactionBase64, 'proof'),
+      ).rejects.toMatchObject({ code: 'GROUP_NOT_PREPARED' });
+    });
+
     it('records a proposal as waiting at its index', async () => {
       const { service, chain, records } = setup();
       chain.readLimit.mockResolvedValue(limit(0n));
@@ -720,6 +746,22 @@ describe('GroupsService', () => {
       expect(forAda.waitingCount).toBe(0);
     });
 
+    it('leaves a payment the reader already voted on out of the group list count', async () => {
+      const { service, chain, records, members } = setup({ payments: [{}] });
+      records.waitingCounts.mockResolvedValue(new Map([[GROUP, 1]]));
+      chain.readProposals.mockResolvedValue(
+        new Map([[3n, proposal('Active', { rejected: [members[2].signer] })]]),
+      );
+      const listed = async (userId: string) =>
+        (await service.list(userId)).groups[0]?.waitingCount;
+      await expect(listed('chi')).resolves.toBe(0);
+      await expect(listed('bayo')).resolves.toBe(1);
+      records.waitingCounts.mockResolvedValue(new Map());
+      chain.readProposals.mockClear();
+      await expect(listed('ada')).resolves.toBe(0);
+      expect(chain.readProposals).not.toHaveBeenCalled();
+    });
+
     it('shows members in policy order with their signers', async () => {
       const { service, members } = setup();
       const detail = await service.get('bayo', GROUP);
@@ -852,7 +894,15 @@ describe('GroupsService', () => {
         expect(
           checkGroupMessage(
             (prepared as { transactionBase64: string }).transactionBase64,
-            { ...terms(members[0]), kind: 'setup' },
+            {
+              ...terms(members[0]),
+              kind: 'setup',
+              members: members.map((m) => ({
+                signer: new PublicKey(m.signer),
+              })),
+              dailyLimit: 50_000_000n,
+              mint: USDC,
+            },
           ),
         ).toBeNull();
       }

@@ -250,4 +250,8 @@ export {
   type ProvisionGroupParams,
 } from "./group.js";
 
-export { checkGroupMessage, type GroupCheck } from "./group-verify.js";
+export {
+  checkGroupMessage,
+  type GroupCheck,
+  type GroupCheckBase,
+} from "./group-verify.js";
