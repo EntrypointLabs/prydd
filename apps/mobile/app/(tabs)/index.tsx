@@ -375,9 +375,19 @@ function HomeScreenContent() {
             <View>
               {isBalanceError || isEarnError ? (
                 <>
-                  <Typography weight="500" className={cn("text-sm", S.caption)}>
-                    Total Balance
-                  </Typography>
+                  <View className="flex-row items-center gap-1">
+                    <Typography
+                      weight="500"
+                      className={cn("text-sm", S.caption)}
+                    >
+                      Total Balance
+                    </Typography>
+                    <BalanceEye
+                      hidden={hidden}
+                      onToggle={() => setHidden((value) => !value)}
+                      color={S.colors.caption}
+                    />
+                  </View>
                   <HapticPressable
                     className="flex-row items-center gap-1.5 self-start py-2"
                     onPress={() => {
@@ -462,22 +472,11 @@ function HomeScreenContent() {
                         size={13}
                         color={S.colors.caption}
                       />
-                      <HapticPressable
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                          hidden ? "Show balances" : "Hide balances"
-                        }
-                        feedback="selection"
-                        hitSlop={EYE_HIT_SLOP}
-                        onPress={() => setHidden((value) => !value)}
-                        className="ml-1.5"
-                      >
-                        <Ionicons
-                          name={hidden ? "eye-off" : "eye"}
-                          size={15}
-                          color={S.colors.caption}
-                        />
-                      </HapticPressable>
+                      <BalanceEye
+                        hidden={hidden}
+                        onToggle={() => setHidden((value) => !value)}
+                        color={S.colors.caption}
+                      />
                     </View>
                     <View className="flex-row flex-wrap items-baseline gap-x-2">
                       <Amount
@@ -772,4 +771,27 @@ function localLabels(
 export default function HomeScreen() {
   usePendingInvite();
   return <HomeScreenContent />;
+}
+
+function BalanceEye({
+  hidden,
+  onToggle,
+  color,
+}: {
+  hidden: boolean;
+  onToggle: () => void;
+  color: string;
+}) {
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={hidden ? "Show balances" : "Hide balances"}
+      feedback="selection"
+      hitSlop={EYE_HIT_SLOP}
+      onPress={onToggle}
+      className="ml-1.5"
+    >
+      <Ionicons name={hidden ? "eye-off" : "eye"} size={15} color={color} />
+    </HapticPressable>
+  );
 }
