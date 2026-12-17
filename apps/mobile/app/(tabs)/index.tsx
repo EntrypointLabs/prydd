@@ -1,8 +1,10 @@
 import { Alert, ScrollView, View } from "react-native";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
+import { IconSymbol } from "@/components/ui/atoms/IconSymbol";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
 import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
 import React, { useEffect, useRef, useState } from "react";
 
 import { ScreenLayout } from "@/components/ui/layout";
@@ -69,12 +71,14 @@ import type { CountryCard } from "@/utils/countryCards";
 import type { DisplayRates } from "@/utils/displayRates";
 import { formatLocalAmount, formatRateLabel } from "@/utils/displayRates";
 import { analytics } from "@/utils/analytics";
+import { currencyFlagUrl } from "@/utils/currencies";
 import { apiClient } from "@/utils/apiClient";
 import { MY_NAME_KEY } from "@/utils/names";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
 
-// Lifts the 31pt header controls to a 47pt target without growing them.
-const HEADER_HIT_SLOP = 8;
+// Lifts the 15pt eye to a 39pt target. Short on the left, where the Total
+// Balance link ends, so a tap on its chevron still opens the breakdown.
+const EYE_HIT_SLOP = { top: 12, bottom: 12, left: 4, right: 12 };
 
 // The tab bar and the send button float over the content, anchored at
 // `insets.bottom + 8` from the screen edge and 50pt tall. ScreenLayout's
@@ -321,7 +325,7 @@ function HomeScreenContent() {
             ref={scrollRef}
             {...collapseOnScroll}
             // The scroll view clips what it draws, so it starts higher and
-            // pads back down: the hide-balance glass and its shadow get room
+            // pads back down: the account pill's glass and its shadow get room
             // above the first row instead of being cut flat at the edge.
             className="-mx-5 -mt-4 flex-1"
             contentContainerClassName="px-5 pt-4"
@@ -336,19 +340,29 @@ function HomeScreenContent() {
                   {walletName}
                 </TabHeaderText>
               </View>
+              {/* Naira is the only bank account there is, so its flag is the
+                  only one shown. The fractional sizes are measured: a
+                  72 by 46.7pt reference pill on a 440pt-wide screen, taken to
+                  the same share of a 402pt one. */}
               <GlassButton
                 radius={999}
                 accessibilityRole="button"
-                accessibilityLabel={hidden ? "Show balances" : "Hide balances"}
-                hitSlop={HEADER_HIT_SLOP}
-                onPress={() => setHidden((value) => !value)}
-                className="h-9 w-9 items-center justify-center rounded-full"
-                fallbackClassName=""
+                accessibilityLabel="Naira account details"
+                onPress={() => {
+                  trackHomeAction("account_details");
+                  accountDetailsRef.current?.present();
+                }}
+                className="h-[42.6px] w-[65.8px] flex-row items-center gap-[4.75px] rounded-full pl-[11.65px]"
               >
-                <Ionicons
-                  name={hidden ? "eye-off-outline" : "eye-outline"}
-                  size={20}
-                  color={S.colors.caption}
+                <IconSymbol
+                  name="building.columns.fill"
+                  size={20.65}
+                  weight="medium"
+                  color={S.colors.ink}
+                />
+                <Image
+                  source={{ uri: currencyFlagUrl("NGN") ?? undefined }}
+                  className="size-[17.5px] rounded-full bg-foreground/10"
                 />
               </GlassButton>
             </View>
@@ -416,6 +430,15 @@ function HomeScreenContent() {
                           : `Total balance, $${totalDisplay}`
                     }
                     accessibilityHint="Shows what it is made of"
+                    // The eye inside this link is out of VoiceOver's reach,
+                    // since the link reads as one element; this is its way in.
+                    accessibilityActions={[
+                      {
+                        name: "toggleHidden",
+                        label: hidden ? "Show balances" : "Hide balances",
+                      },
+                    ]}
+                    onAccessibilityAction={() => setHidden((value) => !value)}
                     onPress={() => {
                       trackHomeAction("balance");
                       router.push("/balance");
@@ -434,6 +457,22 @@ function HomeScreenContent() {
                         size={13}
                         color={S.colors.caption}
                       />
+                      <HapticPressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          hidden ? "Show balances" : "Hide balances"
+                        }
+                        feedback="selection"
+                        hitSlop={EYE_HIT_SLOP}
+                        onPress={() => setHidden((value) => !value)}
+                        className="ml-1.5"
+                      >
+                        <Ionicons
+                          name={hidden ? "eye-off" : "eye"}
+                          size={15}
+                          color={S.colors.caption}
+                        />
+                      </HapticPressable>
                     </View>
                     <View className="flex-row flex-wrap items-baseline gap-x-2">
                       <Amount
@@ -560,24 +599,6 @@ function HomeScreenContent() {
                 />
               </View>
             ) : null}
-
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel="Account details"
-              onPress={() => {
-                trackHomeAction("account_details");
-                accountDetailsRef.current?.present();
-              }}
-              className={cn(
-                "mb-6 flex-row items-center gap-1.5 self-center rounded-full px-5 py-3",
-                S.quietPill
-              )}
-            >
-              <Ionicons name="wallet-outline" size={17} color={S.colors.ink} />
-              <Typography weight="600" className={cn("text-sm", S.ink)}>
-                Account details
-              </Typography>
-            </HapticPressable>
           </ScrollView>
           <BankDetailsSheet ref={accountDetailsRef} variant="account" />
           <SendModal
