@@ -5,6 +5,7 @@ import {
   getProgramConfigPda,
   getSettingsPda,
   getSmartAccountPda,
+  getTransactionPda,
 } from "@sqds/smart-account";
 
 import type { AccountAddresses } from "./types.js";
@@ -38,6 +39,14 @@ export function derivePolicyAddress(
     settingsPda: settings,
     policySeed: policySeed as unknown as number,
   })[0];
+}
+
+/** Where a staged settings change at `transactionIndex` is stored. */
+export function deriveSettingsTransactionAddress(
+  settings: PublicKey,
+  transactionIndex: bigint,
+): PublicKey {
+  return getTransactionPda({ settingsPda: settings, transactionIndex })[0];
 }
 
 export interface ProgramConfig {
