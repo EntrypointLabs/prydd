@@ -26,3 +26,10 @@ test("allows checked packets and message-only serialization for pinning", () => 
     [],
   );
 });
+test("allows encoding account state to compare with what the chain holds", () => {
+  assert.deepEqual(
+    check("const [bytes] = accounts.Policy.fromArgs(args).serialize();"),
+    [],
+  );
+  assert.equal(check("tx.serialize()").length, 1);
+});

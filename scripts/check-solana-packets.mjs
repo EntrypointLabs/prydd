@@ -46,11 +46,17 @@ export function violations(file, source) {
       const synthetic =
         file === "apps/mobile/utils/verifyTransaction.ts" &&
         owner === "withInstructions";
+      // A generated account class encodes account state, never a transaction.
+      const accountState =
+        receiver &&
+        ts.isCallExpression(receiver) &&
+        name(receiver.expression) === "fromArgs";
       if (
         callee === "serialize" &&
         receiver &&
         !message &&
         !synthetic &&
+        !accountState &&
         !wrapped
       )
         reject(node, "serializePacket or encodePacket");
