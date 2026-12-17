@@ -23,7 +23,7 @@ import {
   instructions,
   types,
 } from "@sqds/smart-account";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LiteSVM } from "./litesvm.js";
 import {
@@ -852,6 +852,76 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
       new VersionedTransaction(message).serialize().length,
     ).toBeLessThanOrEqual(1232);
     ok(g.svm, g.payer, request, [g.members[4]!]);
+  });
+
+  it("checks a leave the way a phone does, where a slice of a Buffer is a plain byte array", () => {
+    const g = group(3);
+    const index = nextSettingsIndex(g);
+    ok(
+      g.svm,
+      g.payer,
+      buildLeaveGroup({
+        addresses: g.addresses,
+        members: g.members.map((m) => m.publicKey),
+        leaver: g.members[2]!.publicKey,
+        ...leave(g, 2),
+        transactionIndex: index,
+        rentPayer: g.payer.publicKey,
+      }),
+      [g.members[2]!],
+    );
+    const confirm = [
+      buildConfirmLeave({
+        addresses: g.addresses,
+        transactionIndex: index,
+        signer: g.members[0]!.publicKey,
+      }),
+    ];
+    const finish = buildFinishLeave({
+      addresses: g.addresses,
+      transactionIndex: index,
+      signer: g.members[1]!.publicKey,
+      ...leave(g, 2),
+      rentCollector: g.payer.publicKey,
+    });
+    const confirmCheck = {
+      ...leaveCheck(g, 0, 2, index),
+      kind: "confirm-leave" as const,
+      staged: staged(g, index),
+    };
+    const finishCheck = {
+      ...leaveCheck(g, 1, 2, index),
+      kind: "finish-leave" as const,
+      staged: staged(g, index),
+    };
+    const confirmWire = wire(g, confirm);
+    const finishWire = wire(g, finish);
+
+    vi.spyOn(Buffer.prototype, "subarray").mockImplementation(function (
+      this: Buffer,
+      ...range: unknown[]
+    ) {
+      const [start = 0, end = this.length] = range as (number | undefined)[];
+      const from = Math.max(0, Math.min(start, this.length));
+      const to = Math.max(from, Math.min(end, this.length));
+      return new Uint8Array(
+        this.buffer,
+        this.byteOffset + from,
+        to - from,
+      ) as unknown as Buffer;
+    });
+    try {
+      expect(checkGroupMessage(confirmWire, confirmCheck)).toBeNull();
+      expect(checkGroupMessage(finishWire, finishCheck)).toBeNull();
+      expect(
+        checkGroupMessage(confirmWire, {
+          ...confirmCheck,
+          leaver: g.members[1]!.publicKey,
+        }),
+      ).toBe("The change waiting is not this member leaving");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("keeps at least two members", () => {

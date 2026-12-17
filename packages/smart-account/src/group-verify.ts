@@ -413,10 +413,13 @@ function stagedIs(
     bump: actual.bump,
     actions: want.actions,
   }).serialize();
-  const data = Buffer.from(info.data);
+  // Compared byte by byte: on a phone a slice of a Buffer is a plain byte
+  // array, without Buffer's own methods.
+  const data = info.data;
   return (
-    data.subarray(0, bytes.length).equals(bytes) &&
-    data.subarray(bytes.length).every((byte) => byte === 0)
+    data.length >= bytes.length &&
+    bytes.every((byte, i) => data[i] === byte) &&
+    data.every((byte, i) => i < bytes.length || byte === 0)
   );
 }
 
