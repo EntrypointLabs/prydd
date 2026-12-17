@@ -45,6 +45,7 @@ import type {
 import type { GroupsChain } from './groups-chain';
 import { GroupError } from './groups.errors';
 import { GroupsService } from './groups.service';
+import { MOVEMENT_LIMIT } from './groups';
 
 const GROUP = '6f1e1c1e-7a52-4a8e-9a39-2b8a4a1f0c11';
 const PAYMENT = '0b6a7f52-31c4-4b1a-8f0e-3f1d2c4b5a69';
@@ -166,6 +167,7 @@ function setup({
       Promise.resolve({ ...p, id: 'new-payment' }),
     ),
     decide: jest.fn().mockResolvedValue(true),
+    movements: jest.fn().mockResolvedValue([]),
   };
   const chain = {
     createGroup: jest.fn().mockResolvedValue({
@@ -1094,8 +1096,38 @@ describe('GroupsService', () => {
             waitingCount: 0,
           }),
         ],
+        movements: [],
       });
       expect(chain.tokenBalances).toHaveBeenCalledTimes(1);
+    });
+
+    it('lists the money moving in and out of the groups, for the balance chart', async () => {
+      const { service, records } = setup();
+      const at = new Date('2026-12-16T10:00:00.000Z');
+      records.movements.mockResolvedValue([
+        {
+          groupId: GROUP,
+          direction: 'out',
+          amountRaw: 50_000_000n,
+          counterparty: 'shop',
+          at,
+        },
+      ]);
+      const list = await service.list('bayo');
+      expect(list.movements).toEqual([
+        {
+          groupId: GROUP,
+          direction: 'out',
+          amountRaw: '50000000',
+          counterparty: 'shop',
+          at: at.toISOString(),
+        },
+      ]);
+      expect(records.movements).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: GROUP })],
+        expect.any(String),
+        MOVEMENT_LIMIT,
+      );
     });
   });
 

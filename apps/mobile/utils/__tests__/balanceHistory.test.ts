@@ -58,6 +58,32 @@ describe("selectBalanceHistory", () => {
     ).toEqual(selectBalanceHistory([rows[0]!], inputs));
   });
 
+  it("replays group money moving, so the total another member spends from is undone", () => {
+    const spentAt = DEPOSIT_AT + 3_600_000;
+    const points = selectBalanceHistory([row()], {
+      ...inputs,
+      currentTotal: 150,
+      moves: [{ at: spentAt, delta: -50 }],
+    });
+    expect(points).toEqual([
+      { at: DEPOSIT_AT - 1, value: 180 },
+      { at: DEPOSIT_AT, value: 200 },
+      { at: spentAt, value: 150 },
+      { at: NOW, value: 150 },
+    ]);
+    expect(
+      selectBalanceHistory([], {
+        ...inputs,
+        currentTotal: 150,
+        moves: [{ at: spentAt, delta: -50 }],
+      })
+    ).toEqual([
+      { at: spentAt - 1, value: 200 },
+      { at: spentAt, value: 150 },
+      { at: NOW, value: 150 },
+    ]);
+  });
+
   it("does not anchor history to an incomplete portfolio while Earn is unknown", () => {
     expect(
       selectBalanceHistory([row()], { ...inputs, currentTotal: null })

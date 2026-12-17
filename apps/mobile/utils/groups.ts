@@ -58,17 +58,50 @@ export const GroupSummarySchema = z.object({
 });
 export type GroupSummary = z.infer<typeof GroupSummarySchema>;
 
+export const GroupMovementSchema = z.object({
+  groupId: z.string(),
+  direction: z.enum(["in", "out"]),
+  amountRaw: integer,
+  /** Who paid in, or who was paid. */
+  counterparty: z.string(),
+  at: z.string(),
+});
+
 export const GroupListSchema = z.object({
   groups: z.array(GroupSummarySchema),
+  /** Newest first: payments out, and money Prydd Accounts put in. */
+  movements: z.array(GroupMovementSchema).default([]),
 });
+export type GroupList = z.infer<typeof GroupListSchema>;
+
+/**
+ * Each group's money moving, as a change to the Consumer's total, which holds
+ * every group's whole balance. Money moved between their own Account and a
+ * group, or between two of their groups, leaves the total where it was, so it
+ * is left out. So is anything before `since`, where the personal history the
+ * chart replays alongside these stops.
+ */
+export function groupMoves(
+  list: GroupList | undefined,
+  { self, since }: { self: string | undefined; since: number }
+): { at: number; delta: number }[] {
+  if (!list) return [];
+  const own = new Set(list.groups.map((g) => g.vaultAddress));
+  if (self) own.add(self);
+  return list.movements
+    .filter((m) => !own.has(m.counterparty))
+    .map((m) => ({
+      at: Date.parse(m.at),
+      delta: (Number(m.amountRaw) / 1e6) * (m.direction === "out" ? -1 : 1),
+    }))
+    .filter((m) => Number.isFinite(m.at) && m.at >= since);
+}
 
 /**
  * What the Consumer's groups hold, in dollars. Null until the list has been
  * read: no groups is zero, groups that could not be read are unknown.
  */
-export function groupsUsd(
-  list: z.infer<typeof GroupListSchema> | undefined
-): number | null {
+export function groupsUsd(list: GroupList | undefined): number | null {
   return list
     ? list.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0)
     : null;

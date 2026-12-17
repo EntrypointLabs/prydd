@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { DbService } from '../db/db.service';
-import { users } from '../db/schema';
+import { smartAccounts, transfers, users } from '../db/schema';
 import { DrizzleGroupRecords, type NewGroupPayment } from './group-records';
 
 const DATABASE_URL = process.env.CONSUMER_PG_TEST_DATABASE_URL;
@@ -188,5 +188,79 @@ describePg('Group records, on PostgreSQL', () => {
     await expect(
       records.insertPayment(payment(id, ada, { transactionIndex: 1n })),
     ).rejects.toThrow();
+  });
+
+  it('lists what left a group and what Prydd Accounts sent into it, newest first', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const g = await group([ada, bayo]);
+    const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000);
+    await records.insertPayment(
+      payment(g.id, ada, {
+        status: 'sent',
+        decidedAt: hoursAgo(3),
+        destination: 'shop',
+      }),
+    );
+    await records.insertPayment(
+      payment(g.id, ada, {
+        transactionIndex: 2n,
+        status: 'declined',
+        decidedAt: hoursAgo(2),
+      }),
+    );
+    await records.insertPayment(payment(g.id, ada, { transactionIndex: 3n }));
+    await records.insertPayment(
+      payment(g.id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+        destination: 'cafe',
+      }),
+    );
+
+    const account = `sa_${bayo}`;
+    await db.client.insert(smartAccounts).values({
+      id: account,
+      userId: bayo,
+      walletAddress: `wallet-${bayo}`,
+      providerUserId: `did:privy:${bayo}`,
+    });
+    const sent = (change: Partial<typeof transfers.$inferInsert>) =>
+      db.client.insert(transfers).values({
+        smartAccountId: account,
+        direction: 'SEND',
+        mint: 'usdc',
+        amountRaw: '25000000',
+        fromAddress: 'bayo-vault',
+        toAddress: g.vaultAddress,
+        status: 'CONFIRMED',
+        confirmedAt: hoursAgo(1),
+        ...change,
+      });
+    await sent({});
+    await sent({ amountRaw: '1', status: 'PENDING', confirmedAt: null });
+    await sent({ amountRaw: '2', mint: 'other-mint' });
+    await sent({ amountRaw: '3', direction: 'RECEIVE' });
+    await sent({ amountRaw: '4', toAddress: 'elsewhere' });
+
+    expect(await records.movements([g], 'usdc', 10)).toEqual([
+      expect.objectContaining({
+        groupId: g.id,
+        direction: 'out',
+        counterparty: 'cafe',
+        amountRaw: 400_000_000n,
+      }),
+      expect.objectContaining({
+        groupId: g.id,
+        direction: 'in',
+        counterparty: 'bayo-vault',
+        amountRaw: 25_000_000n,
+      }),
+      expect.objectContaining({ direction: 'out', counterparty: 'shop' }),
+    ]);
+    expect(await records.movements([g], 'usdc', 1)).toEqual([
+      expect.objectContaining({ counterparty: 'cafe' }),
+      expect.objectContaining({ counterparty: 'bayo-vault' }),
+    ]);
   });
 });
