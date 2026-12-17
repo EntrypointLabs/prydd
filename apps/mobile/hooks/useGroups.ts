@@ -48,6 +48,12 @@ export function useGroups() {
     queryFn: () => (SEED_DEMO ? seedGroups() : apiClient.getGroups()),
     enabled: !!isAuthenticated,
     staleTime: 15_000,
+    // Other members spend and ask for approvals at any moment, and Home's
+    // total includes what each group holds.
+    refetchInterval: (query) =>
+      query.state.data?.groups.some((g) => g.waitingCount > 0)
+        ? 15_000
+        : 30_000,
   });
 }
 
