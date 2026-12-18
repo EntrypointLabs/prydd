@@ -689,11 +689,24 @@ describe('PrimaryRotationService beside a waiting policy change', () => {
     const described = describeTransaction(transactionOf(instructions), {
       addresses: deriveAccountAddresses(row.settingsSeed),
     });
-    if (described.kind !== 'stop-changes') throw new Error(described.kind);
-    return {
-      signer: described.signer.toBase58(),
-      count: described.proposals.length,
-    };
+    if (described.kind === 'stop-changes') {
+      return {
+        signer: described.signer.toBase58(),
+        count: described.proposals.length,
+      };
+    }
+    // A single change is stopped by a plain vote on it, which the phone reads
+    // as a stop too. Every change waiting here is already approved, so the
+    // only vote that stops it is a cancel.
+    const [only] = described.kind === 'vote' ? described.votes : [];
+    if (
+      described.kind !== 'vote' ||
+      described.votes.length !== 1 ||
+      only?.kind !== 'cancel'
+    ) {
+      throw new Error(described.kind);
+    }
+    return { signer: only.signer.toBase58(), count: 1 };
   }
 
   it.each([
