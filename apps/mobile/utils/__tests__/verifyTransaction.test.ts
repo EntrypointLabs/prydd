@@ -664,6 +664,28 @@ describe("checkRejection", () => {
     );
   });
 
+  it("accepts cancelling an approved change from both phone keys", () => {
+    const cancel = compile(
+      [approval, primary].map((signer) =>
+        buildCancelSettingsChange({ addresses, transactionIndex: 4n, signer })
+      )
+    );
+    expect(checkRejection(cancel, { vault, transactionIndex: "4" })).toBeNull();
+  });
+
+  it("refuses a cancel of another change", () => {
+    const cancel = compile([
+      buildCancelSettingsChange({
+        addresses,
+        transactionIndex: 5n,
+        signer: primary,
+      }),
+    ]);
+    expect(
+      checkRejection(cancel, { vault, transactionIndex: "4" })
+    ).not.toBeNull();
+  });
+
   it("refuses a rejection of another change", () => {
     expect(checkRejection(reject(5n), { vault, transactionIndex: "4" })).toBe(
       "it approves a different change"
@@ -755,13 +777,17 @@ describe("checkStopsWaiting", () => {
     }
   });
 
-  it("is never taken for a settings change or a rejection", () => {
+  it("is never taken for a settings change, or a rejection of several", () => {
     expect(
-      checkSettings(stop([8n]), { vault, signers: keys, transactionIndex: "8" })
+      checkSettings(stop([8n, 9n]), {
+        vault,
+        signers: keys,
+        transactionIndex: "8",
+      })
     ).toBe("it is not a settings change (stop-changes)");
-    expect(checkRejection(stop([8n]), { vault, transactionIndex: "8" })).toBe(
-      "it is not a rejection (stop-changes)"
-    );
+    expect(
+      checkRejection(stop([8n, 9n]), { vault, transactionIndex: "8" })
+    ).toBe("it is not a rejection (stop-changes)");
   });
 });
 

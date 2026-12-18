@@ -188,7 +188,13 @@ export function useFinishRecoveryChange() {
   const { data: changes } = usePendingAccountChanges();
 
   const wallet = embeddedSolana.wallets?.[0];
-  const mine = changes?.some((change) => change.kind === "recovery_key");
+  // Only once both keys have approved it, as the Quick pay runner does. Before
+  // that the next step asks for Face ID, and a prompt that appears on opening
+  // the app, with nothing on screen to say why, reads as an attack. An
+  // unapproved change is finished from Keys & Recovery instead.
+  const mine = changes?.some(
+    (change) => change.kind === "recovery_key" && change.executableAt !== null
+  );
   // Every waiting change, not only this one: a key change lands after the
   // changes staged before it, so one of those going through is what makes
   // this worth asking about again.
