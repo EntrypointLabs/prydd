@@ -1,3 +1,4 @@
+import { compilePricedPacket } from '../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -13,6 +14,7 @@ import {
   VersionedTransaction,
 } from '@solana/web3.js';
 import {
+  serializePacket,
   decodeSpendingLimit,
   derivePolicyAddress,
   type SpendingLimit,
@@ -130,14 +132,13 @@ export class Web3SpendChain implements SpendChain, OnModuleInit {
 
       // Nobody has signed yet, and nobody needs to: the question is whether the
       // program accepts the Spend, not whether the signatures are real.
-      const simulated = await this.rpc.simulateTransaction(
-        new VersionedTransaction(message),
-        {
-          sigVerify: false,
-          replaceRecentBlockhash: true,
-          commitment: 'confirmed',
-        },
-      );
+      const candidate = new VersionedTransaction(message);
+      serializePacket(candidate);
+      const simulated = await this.rpc.simulateTransaction(candidate, {
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: 'confirmed',
+      });
       return simulated.value.err === null;
     } catch (cause) {
       this.logger.warn(`spend.simulate_failed: ${describe(cause)}`);
@@ -202,17 +203,8 @@ export class Web3SpendChain implements SpendChain, OnModuleInit {
       );
     }
 
-    const message = new TransactionMessage({
-      payerKey,
-      recentBlockhash: blockhash,
-      instructions,
-    }).compileToV0Message();
-
     return {
-      unsignedTxBase64: Buffer.from(
-        new VersionedTransaction(message).serialize(),
-      ).toString('base64'),
-      messageBase64: Buffer.from(message.serialize()).toString('base64'),
+      ...compilePricedPacket('spend', payerKey, blockhash, instructions),
       blockhash,
       lastValidBlockHeight,
     };

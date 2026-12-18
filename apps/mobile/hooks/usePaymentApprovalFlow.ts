@@ -1,9 +1,9 @@
+import { serializePacket, readTransaction } from "@prydd/smart-account";
 import { useEffect, useRef, useState } from "react";
 import { Buffer } from "buffer";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { toByteArray, fromByteArray } from "base64-js";
-import { VersionedTransaction } from "@solana/web3.js";
 import * as Sentry from "@sentry/react-native";
 
 import { ACCOUNT_QUERY_KEY, useAccount } from "@/hooks/useAccount";
@@ -150,7 +150,7 @@ export function usePaymentApprovalFlow() {
     signedTxBase64: string
   ): Promise<string | undefined> => {
     if (SEED_DEMO || !account) return undefined;
-    const tx = VersionedTransaction.deserialize(toByteArray(signedTxBase64));
+    const tx = readTransaction(toByteArray(signedTxBase64));
     const index = tx.message.staticAccountKeys.findIndex(
       (key) => key.toBase58() === account.signers.approval
     );
@@ -324,9 +324,7 @@ export function usePaymentApprovalFlow() {
       return;
     }
 
-    let tx = VersionedTransaction.deserialize(
-      toByteArray(prepared.unsignedTxBase64)
-    );
+    let tx = readTransaction(toByteArray(prepared.unsignedTxBase64));
     // The approval signer goes first. Turnkey's activity is unsigned in,
     // signed out rather than additive, so the primary's signature would be
     // lost if it went first.
@@ -340,7 +338,7 @@ export function usePaymentApprovalFlow() {
         ).toString("hex"),
         prompt: SIGN_PROMPT.payment,
       });
-      tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
+      tx = readTransaction(Buffer.from(signedHex, "hex"));
     }
     const presenceProof = prepared.needsApprovalSignature
       ? undefined
@@ -355,7 +353,7 @@ export function usePaymentApprovalFlow() {
     flow.submitted({ needs_approval: prepared.needsApprovalSignature });
     await submit(
       payment,
-      fromByteArray(signedTransaction.serialize()),
+      fromByteArray(serializePacket(signedTransaction)),
       flow,
       presenceProof
     );

@@ -18,7 +18,11 @@ import { useInitiatedChanges } from "@/hooks/useInitiatedChange";
 import { RECOVERY_KEYS_QUERY_KEY } from "@/hooks/useRecoveryKeys";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { assertSettings } from "@/utils/verifyTransaction";
-import { ROLE_PERMISSIONS } from "@prydd/smart-account";
+import {
+  serializePacket,
+  readTransaction,
+  ROLE_PERMISSIONS,
+} from "@prydd/smart-account";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import {
   apiClient,
@@ -100,9 +104,7 @@ export async function runRecoveryChange(
       transactionIndex: plan.changeIndex,
     });
 
-    let tx = VersionedTransaction.deserialize(
-      toByteArray(plan.unsignedTxBase64)
-    );
+    let tx = readTransaction(toByteArray(plan.unsignedTxBase64));
 
     // S2 before S1: Turnkey's activity is specified as unsigned in, signed
     // out, and its policy engine should evaluate the payload it approves.
@@ -115,7 +117,7 @@ export async function runRecoveryChange(
         ).toString("hex"),
         prompt: SIGN_PROMPT.accountSetup,
       });
-      tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
+      tx = readTransaction(Buffer.from(signedHex, "hex"));
     }
 
     // Only when S1 actually has a slot. Handing Privy a transaction its key
@@ -130,7 +132,7 @@ export async function runRecoveryChange(
       : tx;
 
     await apiClient.submitRecoveryChangeStep({
-      signedTxBase64: fromByteArray(signed.serialize()),
+      signedTxBase64: fromByteArray(serializePacket(signed)),
     });
   }
 }
@@ -186,7 +188,13 @@ export function useFinishRecoveryChange() {
   const { data: changes } = usePendingAccountChanges();
 
   const wallet = embeddedSolana.wallets?.[0];
-  const mine = changes?.some((change) => change.kind === "recovery_key");
+  // Only once both keys have approved it, as the Quick pay runner does. Before
+  // that the next step asks for Face ID, and a prompt that appears on opening
+  // the app, with nothing on screen to say why, reads as an attack. An
+  // unapproved change is finished from Keys & Recovery instead.
+  const mine = changes?.some(
+    (change) => change.kind === "recovery_key" && change.executableAt !== null
+  );
   // Every waiting change, not only this one: a key change lands after the
   // changes staged before it, so one of those going through is what makes
   // this worth asking about again.

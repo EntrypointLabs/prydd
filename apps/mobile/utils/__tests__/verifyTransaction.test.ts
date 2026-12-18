@@ -664,6 +664,28 @@ describe("checkRejection", () => {
     );
   });
 
+  it("accepts cancelling an approved change from both phone keys", () => {
+    const cancel = compile(
+      [approval, primary].map((signer) =>
+        buildCancelSettingsChange({ addresses, transactionIndex: 4n, signer })
+      )
+    );
+    expect(checkRejection(cancel, { vault, transactionIndex: "4" })).toBeNull();
+  });
+
+  it("refuses a cancel of another change", () => {
+    const cancel = compile([
+      buildCancelSettingsChange({
+        addresses,
+        transactionIndex: 5n,
+        signer: primary,
+      }),
+    ]);
+    expect(
+      checkRejection(cancel, { vault, transactionIndex: "4" })
+    ).not.toBeNull();
+  });
+
   it("refuses a rejection of another change", () => {
     expect(checkRejection(reject(5n), { vault, transactionIndex: "4" })).toBe(
       "it approves a different change"
@@ -755,13 +777,17 @@ describe("checkStopsWaiting", () => {
     }
   });
 
-  it("is never taken for a settings change or a rejection", () => {
+  it("is never taken for a settings change, or a rejection of several", () => {
     expect(
-      checkSettings(stop([8n]), { vault, signers: keys, transactionIndex: "8" })
+      checkSettings(stop([8n, 9n]), {
+        vault,
+        signers: keys,
+        transactionIndex: "8",
+      })
     ).toBe("it is not a settings change (stop-changes)");
-    expect(checkRejection(stop([8n]), { vault, transactionIndex: "8" })).toBe(
-      "it is not a rejection (stop-changes)"
-    );
+    expect(
+      checkRejection(stop([8n, 9n]), { vault, transactionIndex: "8" })
+    ).toBe("it is not a rejection (stop-changes)");
   });
 });
 
@@ -863,7 +889,14 @@ describe("checkProvisioning", () => {
   const heap = ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 });
   const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 });
   const write = (checkout?: Parameters<typeof provision>[0]) =>
-    compile([price, provision(checkout).propose[0]!]);
+    compile([provision(checkout).propose[0]!]);
+
+  it("refuses the oversized priced write before signing", () => {
+    const priced = compile([price, provision({}).propose[0]!]);
+    expect(checkProvisioning(priced, expected)).toContain(
+      "1232-byte packet limit"
+    );
+  });
   const rest = (index = 1n) => {
     const { propose, policies } = provision({});
     return compile([

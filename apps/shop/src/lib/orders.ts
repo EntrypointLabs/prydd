@@ -120,6 +120,7 @@ export async function placeOrder(input: {
   email: string;
   name: string;
   siteUrl: string | null;
+  attemptKey: string;
 }): Promise<{ order: Order; reference: string }> {
   const email = input.email.trim().toLowerCase();
   const name = input.name.trim();
@@ -149,50 +150,60 @@ export async function placeOrder(input: {
   }
   if (merged.size === 0) throw new CheckoutError("Your bag is empty.");
 
-  const stock = await stockLevels();
-  const items: OrderItem[] = [];
-  for (const [sku, line] of merged) {
-    const product = productById(line.productId)!;
-    const available = stock[sku] ?? 0;
-    const label = line.size ? `${product.name}, ${line.size}` : product.name;
-    if (available === 0) throw new CheckoutError(`${label} just sold out.`);
-    if (available < line.qty)
-      throw new CheckoutError(`Only ${available} left of ${label}.`);
-    items.push({
-      productId: product.id,
-      size: line.size,
-      qty: line.qty,
-      name: product.name,
-      line: product.line,
-      unitCents: product.priceCents,
-    });
-  }
-  const totalCents = items.reduce((sum, i) => sum + i.unitCents * i.qty, 0);
-
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.attemptKey))
+    throw new CheckoutError("Refresh checkout and try again.");
   const sql = await db();
-  const id = "ord_" + randomBytes(10).toString("hex");
-  const number = orderNumber();
-  const [row] = await sql<Row[]>`
-    INSERT INTO orders (id, number, email, name, items, total_cents)
-    VALUES (${id}, ${number}, ${email}, ${name}, ${sql.json(items as never)}, ${totalCents})
-    RETURNING *`;
+  const id = "ord_" + input.attemptKey.replaceAll("-", "");
+  let [row] = await sql<Row[]>`SELECT * FROM orders WHERE id = ${id}`;
+  if (!row) {
+    const stock = await stockLevels();
+    const items: OrderItem[] = [];
+    for (const [sku, line] of merged) {
+      const product = productById(line.productId)!;
+      const available = stock[sku] ?? 0;
+      const label = line.size ? `${product.name}, ${line.size}` : product.name;
+      if (available < line.qty)
+        throw new CheckoutError(`Only ${available} left of ${label}.`);
+      items.push({
+        ...line,
+        name: product.name,
+        line: product.line,
+        unitCents: product.priceCents,
+      });
+    }
+    const totalCents = items.reduce(
+      (sum, item) => sum + item.unitCents * item.qty,
+      0,
+    );
+    await sql`
+      INSERT INTO orders (id, number, email, name, items, total_cents)
+      VALUES (${id}, ${orderNumber()}, ${email}, ${name}, ${sql.json(items as never)}, ${totalCents})
+      ON CONFLICT (id) DO NOTHING`;
+    [row] = await sql<Row[]>`SELECT * FROM orders WHERE id = ${id}`;
+  }
+  if (
+    row.email !== email ||
+    row.name !== name ||
+    row.items.length !== merged.size ||
+    row.items.some(
+      (item) => merged.get(skuFor(item.productId, item.size))?.qty !== item.qty,
+    )
+  )
+    throw new CheckoutError(
+      "This checkout belongs to a different bag. Refresh and try again.",
+    );
+  if (row.intent_id) return { order: toOrder(row), reference: row.intent_id };
 
   const publicSite = input.siteUrl?.startsWith("https://")
     ? input.siteUrl
     : null;
-  let intent: PaymentIntent;
-  try {
-    intent = await createIntent({
-      amountCents: totalCents,
-      orderId: id,
-      orderNumber: number,
-      returnUrl: publicSite ? `${publicSite}/orders/${id}` : undefined,
-      cancelUrl: publicSite ? `${publicSite}/checkout` : undefined,
-    });
-  } catch (err) {
-    await sql`UPDATE orders SET status = 'failed', note = 'Payment could not be started' WHERE id = ${id}`;
-    throw err;
-  }
+  const intent = await createIntent({
+    amountCents: row.total_cents,
+    orderId: id,
+    orderNumber: row.number,
+    returnUrl: publicSite ? `${publicSite}/orders/${id}` : undefined,
+    cancelUrl: publicSite ? `${publicSite}/checkout` : undefined,
+  });
   const [updated] = await sql<Row[]>`
     UPDATE orders SET intent_id = ${intent.id}, payment_status = ${intent.status}
     WHERE id = ${id} RETURNING *`;

@@ -1,12 +1,7 @@
+import { compilePricedPacket } from '../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  Connection,
-  PublicKey,
-  TransactionMessage,
-  VersionedTransaction,
-  type TransactionError,
-} from '@solana/web3.js';
+import { Connection, PublicKey, type TransactionError } from '@solana/web3.js';
 import {
   buildCreateAccount,
   fetchProgramConfig,
@@ -97,15 +92,12 @@ export class Web3AccountChain implements AccountChain, OnModuleInit {
 
     const { blockhash, lastValidBlockHeight } =
       await rpc.getLatestBlockhash('confirmed');
-    const message = new TransactionMessage({
-      payerKey: creator,
-      recentBlockhash: blockhash,
+    const { unsignedTxBase64: wireTxBase64 } = compilePricedPacket(
+      'enrolment',
+      creator,
+      blockhash,
       instructions,
-    }).compileToV0Message();
-
-    const wireTxBase64 = Buffer.from(
-      new VersionedTransaction(message).serialize(),
-    ).toString('base64');
+    );
 
     const signature = await this.send(wireTxBase64, settingsSeed);
 

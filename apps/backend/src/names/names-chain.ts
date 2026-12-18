@@ -1,3 +1,4 @@
+import { serializePacket, checkedPacket } from '@prydd/smart-account';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { getBase58Encoder } from '@solana/kit';
@@ -159,8 +160,14 @@ export class Web3NamesChain implements NamesChain {
       blockhash,
       lastValidBlockHeight,
     }).add(...instructions);
+    // Legacy Transaction.serialize normally requires every signature.
+    checkedPacket(
+      tx.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    );
     tx.sign(authority);
-    const signature = await this.connection.sendRawTransaction(tx.serialize());
+    const signature = await this.connection.sendRawTransaction(
+      serializePacket(tx),
+    );
     const result = await this.connection.confirmTransaction(
       { signature, blockhash, lastValidBlockHeight },
       CONFIRM_COMMITMENT,

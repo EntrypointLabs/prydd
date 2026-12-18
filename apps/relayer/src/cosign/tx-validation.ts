@@ -1,3 +1,4 @@
+import { checkedWire } from "../packet";
 import {
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
@@ -63,7 +64,7 @@ export function validateSettlementTransaction(
   cfg: RelayerConfig,
   expected: { settlementAccount: string; messageBase64?: string },
 ): ValidatedSettlement {
-  const txBytes = getBase64Encoder().encode(wireTxBase64);
+  const txBytes = getBase64Encoder().encode(checkedWire(wireTxBase64));
   const tx = getTransactionDecoder().decode(txBytes);
   const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
 

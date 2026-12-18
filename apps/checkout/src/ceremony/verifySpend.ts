@@ -1,11 +1,12 @@
 import './bufferPolyfill';
 import { Buffer } from 'buffer';
 import {
+  readTransaction,
   associatedTokenAddress,
   describeTransaction,
   TOKEN_PROGRAM_ID,
 } from '@prydd/smart-account';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { USDC_MINT } from '../lib/usdc';
 
 export interface ExpectedCheckoutSpend {
@@ -47,9 +48,8 @@ export function checkCheckoutSpend(
 
   let keys: PublicKey[];
   try {
-    keys = VersionedTransaction.deserialize(
-      Buffer.from(unsignedTxBase64, 'base64'),
-    ).message.staticAccountKeys;
+    keys = readTransaction(Buffer.from(unsignedTxBase64, 'base64')).message
+      .staticAccountKeys;
   } catch {
     return 'it could not be read';
   }

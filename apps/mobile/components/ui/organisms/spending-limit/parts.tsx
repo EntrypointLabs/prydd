@@ -130,6 +130,14 @@ export interface WaitingChange {
   body: string;
   /** Said in the footer in place of an action. */
   footer: string;
+  /** Started on this phone, so this phone can cancel it. */
+  mine: boolean;
+  transactionIndex: string;
+  /**
+   * A Quick pay change of the Consumer's own that was proposed but never
+   * approved. It waits on them, not on a clock, so it is finished here.
+   */
+  needsApproval: boolean;
 }
 
 const WAITS_BESIDE = new Set(["swap_access", "other_assets"]);
@@ -157,10 +165,16 @@ export function useWaitingChange(): {
     blocking.find((change) => !startedHere(change.transactionIndex)) ??
     blocking[0];
   if (!pending) return { waiting: null, reading };
+  const base = {
+    mine: false,
+    transactionIndex: pending.transactionIndex,
+    needsApproval: false,
+  };
   if (readingStarted) {
     return {
       reading,
       waiting: {
+        ...base,
         title: "A change is on its way",
         body: "You can change your amount again once it starts.",
         footer: "Waiting on a change",
@@ -171,6 +185,7 @@ export function useWaitingChange(): {
     return {
       reading,
       waiting: {
+        ...base,
         title: "Something on your Account is changing",
         body: "Check that first, then come back.",
         footer: "Waiting on another change",
@@ -181,15 +196,28 @@ export function useWaitingChange(): {
     reading,
     waiting: pending.executableAt
       ? {
+          ...base,
+          mine: true,
           title: "A change is on its way",
           body: "You made it on this phone. You can change your amount again once it starts.",
           footer: `Starts ${when(pending.executableAt)}`,
         }
-      : {
-          title: "A change is on its way",
-          body: "You made it on this phone. It starts within 24 hours.",
-          footer: "Starts within 24 hours",
-        },
+      : pending.kind === "spending_limit"
+        ? {
+            ...base,
+            mine: true,
+            needsApproval: true,
+            title: "Your change isn't approved yet",
+            body: "Nothing changes until you finish approving it.",
+            footer: "Needs your approval",
+          }
+        : {
+            ...base,
+            mine: true,
+            title: "A change is on its way",
+            body: "You made it on this phone. It starts within 24 hours.",
+            footer: "Starts within 24 hours",
+          },
   };
 }
 

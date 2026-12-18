@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { sendRefusal } from "@/utils/sendRefusal";
 import {
   addPendingSwap,
@@ -20,6 +20,8 @@ import {
   PublicKey,
 } from "@solana/web3.js";
 import {
+  serializePacket,
+  readTransaction,
   associatedTokenAddress,
   TOKEN_PROGRAM_ID,
   WRAPPED_SOL_MINT,
@@ -87,8 +89,10 @@ export function useExecuteSwap() {
   const queryClient = useQueryClient();
   const { data: account } = useAccount();
   const [isExecuting, setIsExecuting] = useState(false);
+  // State alone lets a second tap in the same frame through; this does not.
+  const running = useRef(false);
 
-  const execute = useCallback(
+  const run = useCallback(
     async (
       quote: SwapQuote,
       pair: SwapPair,
@@ -134,7 +138,7 @@ export function useExecuteSwap() {
           return { status: "failed", message };
         }
 
-        const unsigned = VersionedTransaction.deserialize(
+        const unsigned = readTransaction(
           toByteArray(prepared.unsignedTxBase64)
         );
         const [lookupTables, wrappedSolAccountExists] = await Promise.all([
@@ -186,12 +190,10 @@ export function useExecuteSwap() {
           const { signedTransaction } = await provider.request({
             method: "signTransaction",
             params: {
-              transaction: VersionedTransaction.deserialize(
-                Buffer.from(signedHex, "hex")
-              ),
+              transaction: readTransaction(Buffer.from(signedHex, "hex")),
             },
           });
-          signedBase64 = fromByteArray(signedTransaction.serialize());
+          signedBase64 = fromByteArray(serializePacket(signedTransaction));
         } catch (error) {
           // A dismissed prompt is a decision, not a fault, and nothing has
           // been signed.
@@ -245,6 +247,24 @@ export function useExecuteSwap() {
       }
     },
     [embedded.wallets, account, queryClient]
+  );
+
+  const execute = useCallback(
+    async (
+      quote: SwapQuote,
+      pair: SwapPair,
+      payout?: SwapPayout,
+      track?: FlowProps
+    ): Promise<SwapOutcome> => {
+      if (running.current) return { status: "canceled" };
+      running.current = true;
+      try {
+        return await run(quote, pair, payout, track);
+      } finally {
+        running.current = false;
+      }
+    },
+    [run]
   );
 
   return { execute, isExecuting };

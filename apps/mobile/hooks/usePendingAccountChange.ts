@@ -1,6 +1,6 @@
+import { serializePacket, readTransaction } from "@prydd/smart-account";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { VersionedTransaction } from "@solana/web3.js";
 import { fromByteArray, toByteArray } from "base64-js";
 
 import { useAuth } from "@/contexts/AuthContext";
@@ -104,14 +104,12 @@ export function useRejectAccountChange() {
       const { signedTransaction } = await provider.request({
         method: "signTransaction",
         params: {
-          transaction: VersionedTransaction.deserialize(
-            Buffer.from(approved, "hex")
-          ),
+          transaction: readTransaction(Buffer.from(approved, "hex")),
         },
       });
 
       return apiClient.submitChangeRejection({
-        signedTxBase64: fromByteArray(signedTransaction.serialize()),
+        signedTxBase64: fromByteArray(serializePacket(signedTransaction)),
       });
     },
     // The screen shows one message for every failure, so without this the

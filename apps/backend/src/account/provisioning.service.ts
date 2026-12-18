@@ -6,6 +6,7 @@ import {
   TransactionInstruction,
 } from '@solana/web3.js';
 import {
+  readTransaction,
   buildApproveSettingsChange,
   buildExecuteSettingsChange,
   buildProvisionAccount,
@@ -40,7 +41,6 @@ import {
   checkoutSwapEnabled,
   checkoutSwapProvision,
 } from './checkout-swap.config';
-import { VersionedTransaction } from '@solana/web3.js';
 
 /**
  * Walks a newly created Account through the settings change that makes it
@@ -206,7 +206,7 @@ export class ProvisioningService {
     let submitted: string;
     try {
       submitted = Buffer.from(
-        VersionedTransaction.deserialize(
+        readTransaction(
           Buffer.from(signedTxBase64, 'base64'),
         ).message.serialize(),
       ).toString('base64');

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { userMessage } from "@/utils/userError";
 import { usePrivy } from "@privy-io/expo";
 import { useLinkWithPasskey } from "@privy-io/expo/passkey";
 import { useAuth } from "@/contexts/AuthContext";
@@ -108,7 +109,7 @@ export function usePasskey() {
       return hasLinkedPasskey(updated);
     } catch (err) {
       reportPasskeyFailure("linkWithPasskey", err);
-      setError(err instanceof Error ? err.message : "Passkey setup failed");
+      setError(userMessage(err, "Passkey setup didn't finish. Try again."));
       return false;
     }
   };

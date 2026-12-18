@@ -1,4 +1,8 @@
-import { fetchStagedSettingsChange } from "@prydd/smart-account";
+import {
+  serializePacket,
+  readTransaction,
+  fetchStagedSettingsChange,
+} from "@prydd/smart-account";
 import type { StagedSettingsChange } from "@prydd/smart-account";
 import { VersionedTransaction } from "@solana/web3.js";
 import { fromByteArray, toByteArray } from "base64-js";
@@ -103,9 +107,7 @@ export async function runPolicyUpgrade(
     );
     if (mismatch) throw new TransactionMismatchError(mismatch);
 
-    let tx = VersionedTransaction.deserialize(
-      toByteArray(plan.unsignedTxBase64)
-    );
+    let tx = readTransaction(toByteArray(plan.unsignedTxBase64));
     // The approval signer first: Turnkey takes a transaction unsigned and
     // returns it signed, and the primary then fills its own slot.
     if (plan.needsApprovalSignature) {
@@ -117,13 +119,13 @@ export async function runPolicyUpgrade(
         ).toString("hex"),
         prompt: upgrade.prompt,
       });
-      tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
+      tx = readTransaction(Buffer.from(signedHex, "hex"));
     }
     const { signedTransaction } = await provider.request({
       method: "signTransaction",
       params: { transaction: tx },
     });
-    await upgrade.submit(fromByteArray(signedTransaction.serialize()));
+    await upgrade.submit(fromByteArray(serializePacket(signedTransaction)));
     plan = undefined;
   }
 }

@@ -20,7 +20,11 @@ import {
   type DeviceRotationStep,
 } from "@/utils/apiClient";
 import { assertSettings } from "@/utils/verifyTransaction";
-import { ROLE_PERMISSIONS } from "@prydd/smart-account";
+import {
+  serializePacket,
+  readTransaction,
+  ROLE_PERMISSIONS,
+} from "@prydd/smart-account";
 import { trackFlow } from "@/utils/analytics";
 
 /** Propose, approve, then execute a day later. Slack for a re-signed step. */
@@ -88,9 +92,7 @@ export async function runDeviceRotation(
       transactionIndex: plan.changeIndex,
     });
 
-    const tx = VersionedTransaction.deserialize(
-      toByteArray(plan.unsignedTxBase64)
-    );
+    const tx = readTransaction(toByteArray(plan.unsignedTxBase64));
 
     // Only when S1 actually has a slot: the fee payer is the settlement
     // authority, and handing Privy a transaction its key does not appear in
@@ -105,7 +107,7 @@ export async function runDeviceRotation(
       : tx;
 
     await apiClient.submitDeviceRotationStep({
-      signedTxBase64: fromByteArray(signed.serialize()),
+      signedTxBase64: fromByteArray(serializePacket(signed)),
     });
   }
 }

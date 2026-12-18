@@ -1,6 +1,7 @@
+import { readTransaction } from '@prydd/smart-account';
 import { Injectable, Logger } from '@nestjs/common';
 import { getBase58Decoder } from '@solana/kit';
-import { SendTransactionError, VersionedTransaction } from '@solana/web3.js';
+import { SendTransactionError } from '@solana/web3.js';
 import type { WalletAddress } from '../wallet/wallet-provider.interface';
 import { HeliusAdapter } from './helius.adapter';
 import { PublicMainnetAdapter } from './public-mainnet.adapter';
@@ -251,8 +252,6 @@ export class FailoverSolanaRpc implements SolanaRpc {
 }
 
 function signatureOf(signedTxBase64: string): string {
-  const { signatures } = VersionedTransaction.deserialize(
-    Buffer.from(signedTxBase64, 'base64'),
-  );
+  const { signatures } = readTransaction(Buffer.from(signedTxBase64, 'base64'));
   return getBase58Decoder().decode(signatures[0]);
 }

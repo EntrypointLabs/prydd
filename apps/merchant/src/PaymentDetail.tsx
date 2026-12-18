@@ -52,9 +52,11 @@ function when(iso: string | null): string {
 export function PaymentDetail({
   client,
   paymentId,
+  cluster,
 }: {
   client: PortalClient;
   paymentId: string;
+  cluster: string;
 }) {
   const [payment, setPayment] = useState<PaymentDetailView | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
@@ -110,6 +112,14 @@ export function PaymentDetail({
   const lastUpdate = payment
     ? (payment.settledAt ?? payment.authorizedAt ?? payment.createdAt)
     : null;
+
+  const confirmation = payment?.confirmationReference;
+  const explorerUrl =
+    confirmation &&
+    payment.mode !== "test" &&
+    ["mainnet", "mainnet-beta", "devnet", "testnet"].includes(cluster)
+      ? `https://explorer.solana.com/tx/${encodeURIComponent(confirmation)}${cluster === "devnet" || cluster === "testnet" ? `?cluster=${cluster}` : ""}`
+      : null;
 
   return (
     <section className="payment-detail" aria-busy={status === "loading"}>
@@ -224,8 +234,26 @@ export function PaymentDetail({
                   <div>
                     <dt>Confirmation</dt>
                     <dd>
-                      {payment.confirmationReference ? (
-                        <code>{payment.confirmationReference}</code>
+                      {explorerUrl && confirmation ? (
+                        <span className="copy-field">
+                          <a
+                            className="secondary explorer-link"
+                            href={explorerUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            View on Solana Explorer
+                            <span aria-hidden="true">↗</span>
+                          </a>
+                          <CopyButton
+                            value={confirmation}
+                            label="Copy transaction signature"
+                          />
+                        </span>
+                      ) : confirmation && payment.mode !== "test" ? (
+                        <code>{confirmation}</code>
+                      ) : payment.mode === "test" ? (
+                        "Simulation"
                       ) : (
                         "Not confirmed"
                       )}

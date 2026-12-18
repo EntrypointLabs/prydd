@@ -1,4 +1,5 @@
 import {
+  readTransaction,
   ABOVE_LIMIT_PROGRAM_ALLOWLIST,
   associatedTokenAddress,
   buildSetTimeLock,
@@ -506,7 +507,11 @@ export function checkRejection(
   if (description.vault.toBase58() !== expected.vault) {
     return "it votes on another account";
   }
-  if (!description.votes.every((v: Vote) => v.kind === "reject")) {
+  // A change still open is rejected; one already approved and serving its
+  // time lock can only be cancelled. Either stops it, and nothing else may
+  // ride along.
+  const kinds = new Set(description.votes.map((v: Vote) => v.kind));
+  if (kinds.size !== 1 || !(kinds.has("reject") || kinds.has("cancel"))) {
     return "it does more than reject the change";
   }
   return votesFor(
@@ -531,7 +536,7 @@ export function stoppedProposals(
   const [only] = description.kind === "vote" ? description.votes : [];
   return description.kind === "vote" &&
     description.votes.length === 1 &&
-    only?.kind === "reject"
+    (only?.kind === "reject" || only?.kind === "cancel")
     ? {
         settings: description.settings,
         proposals: [description.proposal],
@@ -1232,7 +1237,7 @@ export function checkProvisioning(
 
   let message: TransactionMessage;
   try {
-    const tx = VersionedTransaction.deserialize(Buffer.from(base64, "base64"));
+    const tx = readTransaction(Buffer.from(base64, "base64"));
     if (tx.message.addressTableLookups.length > 0) {
       return `it is not a settings change (${description.reason})`;
     }
@@ -1397,6 +1402,8 @@ function u64At(data: Uint8Array, offset: number): bigint | null {
   return value;
 }
 
+// Synthetic reconstruction for verification only. Combining two on-chain
+// steps can exceed one packet. Never sign or send this representation.
 function withInstructions(
   message: TransactionMessage,
   instructions: TransactionInstruction[]

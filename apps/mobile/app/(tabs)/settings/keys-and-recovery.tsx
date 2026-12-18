@@ -22,9 +22,15 @@ import {
 import { PasskeySetupModal } from "@/components/ui/organisms/modals/PasskeySetupModal";
 import { useAccount } from "@/hooks/useAccount";
 import { usePasskey } from "@/hooks/usePasskey";
+import { usePendingChangeAcknowledgement } from "@/hooks/usePendingChangeAcknowledgement";
 import { usePhones } from "@/hooks/usePhones";
 import { useRecoveryChange } from "@/hooks/useRecoveryChange";
 import { useRecoveryKeys, useRemoveRecoveryKey } from "@/hooks/useRecoveryKeys";
+import {
+  usePendingAccountChanges,
+  useRejectAccountChange,
+} from "@/hooks/usePendingAccountChange";
+import { userMessage } from "@/utils/userError";
 import { explorerAddressUrl } from "@/utils/explorer";
 import { MAX_RECOVERY_KEYS } from "@/utils/recovery";
 import { truncateAddress } from "@/utils/helper";
@@ -56,13 +62,57 @@ export default function KeysAndRecoveryScreen() {
   const removeKey = useRemoveRecoveryKey();
   const change = useRecoveryChange();
 
-  const busy = removeKey.isPending || change.isPending;
+  const { data: changes } = usePendingAccountChanges();
+  const reject = useRejectAccountChange();
+  // One key change at a time, so this is the change behind every key that is
+  // not active yet.
+  const keyChange = changes?.find((c) => c.kind === "recovery_key");
+  // Opens the review sheet, which shows the wait and offers Cancel.
+  const passkeyChange = changes?.find((c) => c.kind === "passkey");
+  const { requestReview } = usePendingChangeAcknowledgement();
+  const needsApproval = !!keyChange && keyChange.executableAt === null;
+
+  const busy = removeKey.isPending || change.isPending || reject.isPending;
   const count = keys?.length ?? 0;
   const atCapacity = count >= MAX_RECOVERY_KEYS;
 
   const explain = (subject: ExplainedKey) => {
     setExplaining(subject);
     setExplainerOpen(true);
+  };
+
+  // Cancelling is a rejection of the change on the Account, not a removal of
+  // the key: the key was never added, and the server refuses to remove
+  // anything while a change is in flight.
+  const onCancel = async () => {
+    setError(null);
+    if (!keyChange) {
+      setError("This change is still being set up. Try again in a minute.");
+      return;
+    }
+    const flow = trackFlow("recovery_change", { rail: "cancel" });
+    flow.started();
+    try {
+      await reject.mutateAsync(keyChange.transactionIndex);
+      flow.succeeded({ step: "rejected" });
+    } catch (err) {
+      flow.failed(err);
+      setError(userMessage(err));
+    }
+  };
+
+  const onFinish = async () => {
+    if (!account) return;
+    setError(null);
+    const flow = trackFlow("recovery_change", { step: "finish" });
+    flow.started();
+    try {
+      const outcome = await change.mutateAsync(account);
+      flow.succeeded({ step: outcome.finished ? "executed" : "staged" });
+    } catch (err) {
+      flow.failed(err);
+      setError(userMessage(err));
+    }
   };
 
   const onRemove = async (key: RecoveryKey) => {
@@ -79,7 +129,7 @@ export default function KeysAndRecoveryScreen() {
       flow.succeeded({ step: outcome.finished ? "executed" : "staged" });
     } catch (err) {
       flow.failed(err);
-      setError(describe(err));
+      setError(userMessage(err));
     }
   };
 
@@ -116,9 +166,21 @@ export default function KeysAndRecoveryScreen() {
               icon="finger-print-outline"
               tint={KEY_COLORS.passkey}
               name="Passkey"
-              detail={hasPasskey ? "Enabled" : "Not set up"}
+              detail={
+                passkeyChange
+                  ? "Change on its way"
+                  : hasPasskey
+                    ? "Enabled"
+                    : "Not set up"
+              }
               onInfo={() => explain("passkey")}
-              onPress={hasPasskey ? undefined : () => setShowPasskeySetup(true)}
+              onPress={
+                passkeyChange
+                  ? requestReview
+                  : hasPasskey
+                    ? undefined
+                    : () => setShowPasskeySetup(true)
+              }
             />
             <ActiveKeyCard
               icon="phone-portrait-outline"
@@ -185,7 +247,7 @@ export default function KeysAndRecoveryScreen() {
               weight="500"
               className="mt-4 text-base text-destructive"
             >
-              {describe(listError)}
+              {userMessage(listError, "We couldn't load your keys. Try again.")}
             </Typography>
           ) : (
             <View className="mt-2">
@@ -203,6 +265,7 @@ export default function KeysAndRecoveryScreen() {
                         other.status === "pending_add"
                     )
                   }
+                  needsApproval={needsApproval}
                   onMenu={(anchor) => setMenu({ anchor, key: entry })}
                 />
               ))}
@@ -262,15 +325,22 @@ export default function KeysAndRecoveryScreen() {
                 } as never)
             : undefined
         }
-        onDelete={
-          menu && (menu.key.removable || menu.key.status === "pending_add")
-            ? () => onRemove(menu.key)
+        onFinish={
+          menu && menu.key.status !== "active" && needsApproval
+            ? onFinish
             : undefined
         }
+        onDelete={
+          !menu
+            ? undefined
+            : menu.key.status !== "active"
+              ? onCancel
+              : menu.key.removable
+                ? () => onRemove(menu.key)
+                : undefined
+        }
         deleteLabel={
-          menu?.key.status === "pending_add"
-            ? "Cancel this change"
-            : "Delete key"
+          menu?.key.status === "active" ? "Delete key" : "Cancel this change"
         }
       />
 
@@ -344,10 +414,13 @@ function RecoveryKeyRow({
   entry,
   index,
   replaced,
+  needsApproval,
   onMenu,
 }: {
   entry: RecoveryKey;
   index: number;
+  /** Its change was never approved, so it waits on the Consumer, not a clock. */
+  needsApproval: boolean;
   /** On its way out because the contact address is changing, not being deleted. */
   replaced: boolean;
   onMenu: (anchor: PopoverAnchor) => void;
@@ -409,7 +482,11 @@ function RecoveryKeyRow({
           menu, so the wait reads as being about the key and not about the
           address next to it. */}
       {entry.status !== "active" && (
-        <PendingNote status={entry.status} replaced={replaced} />
+        <PendingNote
+          status={entry.status}
+          replaced={replaced}
+          needsApproval={needsApproval}
+        />
       )}
     </View>
   );
@@ -427,26 +504,25 @@ function RecoveryKeyRow({
 function PendingNote({
   status,
   replaced,
+  needsApproval,
 }: {
   status: RecoveryKey["status"];
   replaced: boolean;
+  needsApproval: boolean;
 }) {
   const palette = usePalette();
   return (
     <View className="mt-1.5 flex-row items-center justify-end gap-1 pr-7">
       <Ionicons name="time-outline" size={12} color={palette.fg(0.4)} />
       <Typography weight="500" className="text-xs text-foreground/50">
-        {status === "pending_add"
-          ? "Waiting to become active"
-          : replaced
-            ? "Being replaced"
-            : "Being removed"}
+        {needsApproval
+          ? "Needs your approval"
+          : status === "pending_add"
+            ? "Waiting to become active"
+            : replaced
+              ? "Being replaced"
+              : "Being removed"}
       </Typography>
     </View>
   );
-}
-
-function describe(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return "Something went wrong. Try again.";
 }

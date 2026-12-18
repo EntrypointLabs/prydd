@@ -27,6 +27,7 @@ import { createHash, randomUUID, createPublicKey, verify } from 'node:crypto';
 import { getBase58Decoder } from '@solana/kit';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import {
+  readTransaction,
   associatedTokenAddress,
   buildEarnInstructions,
   decodeAllowedPrograms,
@@ -805,9 +806,7 @@ export class EarnService {
   async submit(userId: string, signedTxBase64: string) {
     let tx: VersionedTransaction;
     try {
-      tx = VersionedTransaction.deserialize(
-        Buffer.from(signedTxBase64, 'base64'),
-      );
+      tx = readTransaction(Buffer.from(signedTxBase64, 'base64'));
     } catch {
       throw new BadRequestException('Invalid Earn transaction');
     }
@@ -876,9 +875,7 @@ export class EarnService {
     if (!pin.wire) {
       if (!this.authority.signTransaction) throw fail();
       pin.wire = await this.authority.signTransaction(signedTxBase64);
-      const sponsored = VersionedTransaction.deserialize(
-        Buffer.from(pin.wire, 'base64'),
-      );
+      const sponsored = readTransaction(Buffer.from(pin.wire, 'base64'));
       pin.signature = getBase58Decoder().decode(sponsored.signatures[0]);
       // Save BEFORE broadcast; concurrent retries sign the same immutable message
       // and therefore have the same network signature, never a second deposit.

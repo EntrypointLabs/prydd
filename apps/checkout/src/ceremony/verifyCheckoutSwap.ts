@@ -1,6 +1,7 @@
 import './bufferPolyfill';
 import { Buffer } from 'buffer';
 import {
+  readTransaction,
   associatedTokenAddress,
   describeTransaction,
   TOKEN_PROGRAM_ID,
@@ -9,7 +10,6 @@ import {
   AddressLookupTableAccount,
   Connection,
   PublicKey,
-  VersionedTransaction,
 } from '@solana/web3.js';
 import { solanaRpcUrl } from '../lib/config';
 import { USDC_MINT } from '../lib/usdc';
@@ -58,9 +58,8 @@ export function checkCheckoutSwap(
 
   let keys: PublicKey[];
   try {
-    keys = VersionedTransaction.deserialize(
-      Buffer.from(unsignedTxBase64, 'base64'),
-    ).message.staticAccountKeys;
+    keys = readTransaction(Buffer.from(unsignedTxBase64, 'base64')).message
+      .staticAccountKeys;
   } catch {
     return 'it could not be read';
   }
@@ -111,9 +110,8 @@ export async function loadLookupTables(
 ): Promise<AddressLookupTableAccount[]> {
   let lookups;
   try {
-    lookups = VersionedTransaction.deserialize(
-      Buffer.from(unsignedTxBase64, 'base64'),
-    ).message.addressTableLookups;
+    lookups = readTransaction(Buffer.from(unsignedTxBase64, 'base64')).message
+      .addressTableLookups;
   } catch {
     return [];
   }

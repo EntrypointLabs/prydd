@@ -71,6 +71,7 @@ import {
   useFonts,
 } from "@expo-google-fonts/inter";
 import LoadingScreen from "@/components/ui/layout/LoadingScreen";
+import { ErrorState } from "@/components/ui/feature/ErrorState";
 import LockScreen from "@/components/ui/layout/LockScreen";
 import { usePendingWatch } from "@/hooks/useTransfers";
 import { watchTransfersForBalance } from "@/utils/balanceFollowsActivity";
@@ -170,7 +171,12 @@ const SLIDE_OVER = {
 
 function AuthLayout() {
   const segments = useSegments();
-  const { isAuthenticated, needsContactEmail } = useAuth();
+  const {
+    isAuthenticated,
+    needsContactEmail,
+    sessionUnreachable,
+    retrySessionRefresh,
+  } = useAuth();
   const colorScheme = useColorScheme();
   // The tab roots sit on a dark photo. Kept to a boolean so the memo below only
   // rebuilds when one of them is entered or left, not on every navigation.
@@ -225,6 +231,15 @@ function AuthLayout() {
     ),
     [colorScheme, onPhoto, background]
   );
+
+  if (isAuthenticated === null && sessionUnreachable) {
+    return (
+      <ErrorState
+        message="You're still signed in. Check your connection and try again."
+        onRetry={retrySessionRefresh}
+      />
+    );
+  }
 
   if (isAuthenticated === null) {
     return <LoadingScreen />;

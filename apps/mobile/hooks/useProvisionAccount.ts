@@ -10,7 +10,11 @@ import {
   assertProvisioning,
   checkoutSwapConfig,
 } from "@/utils/verifyTransaction";
-import { SETTINGS_TIME_LOCK_SECONDS } from "@prydd/smart-account";
+import {
+  serializePacket,
+  readTransaction,
+  SETTINGS_TIME_LOCK_SECONDS,
+} from "@prydd/smart-account";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { apiClient, type AccountResponse } from "@/utils/apiClient";
 
@@ -73,9 +77,7 @@ export function useProvisionAccount() {
           transactionIndex: plan.transactionIndex,
         });
 
-        let tx = VersionedTransaction.deserialize(
-          toByteArray(plan.unsignedTxBase64)
-        );
+        let tx = readTransaction(toByteArray(plan.unsignedTxBase64));
 
         // S2 before S1, for the same reason as a Spend: Turnkey's activity is
         // specified as unsigned in, signed out, and its policy engine should
@@ -89,7 +91,7 @@ export function useProvisionAccount() {
             ).toString("hex"),
             prompt: SIGN_PROMPT.accountSetup,
           });
-          tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
+          tx = readTransaction(Buffer.from(signedHex, "hex"));
         }
 
         // Only when S1 actually has a slot. It proposes and it executes, but
@@ -106,7 +108,7 @@ export function useProvisionAccount() {
           : tx;
 
         await apiClient.submitProvisioningStep({
-          signedTxBase64: fromByteArray(signed.serialize()),
+          signedTxBase64: fromByteArray(serializePacket(signed)),
         });
       }
     },

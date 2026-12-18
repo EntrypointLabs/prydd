@@ -22,6 +22,8 @@ import { Web3AccountChain } from './account-chain.web3';
 import { Web3ProvisioningChain } from './provisioning-chain.web3';
 import { ProvisioningService } from './provisioning.service';
 import { RecoveryChangeService } from './recovery-change.service';
+import { RENT_RECLAIM_CHAIN, Web3RentReclaimChain } from './rent-reclaim.chain';
+import { RentReclaimService } from './rent-reclaim.service';
 import { SpendModule } from './spend.module';
 import { SpendingLimitChangeService } from './spending-limit-change.service';
 import { SpendingLimitService } from './spending-limit.service';
@@ -59,6 +61,8 @@ import { AccountService } from './account.service';
     OtherAssetsService,
     DeviceRotationService,
     PrimaryRotationService,
+    RentReclaimService,
+    { provide: RENT_RECLAIM_CHAIN, useClass: Web3RentReclaimChain },
     { provide: ACCOUNT_CHAIN, useClass: Web3AccountChain },
     { provide: PROVISIONING_CHAIN, useClass: Web3ProvisioningChain },
   ],

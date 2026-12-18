@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Headers,
+  Inject,
   HttpException,
   HttpStatus,
   Param,
@@ -14,8 +15,9 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
+import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import { DbService } from '../db/db.service';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import {
@@ -94,6 +96,7 @@ export class MerchantPortalController {
     private readonly audit: MerchantAuditService,
     private readonly logos: MerchantLogoService,
     @Optional() private readonly analytics?: ServerAnalytics,
+    @Optional() @Inject(SOLANA_RPC) private readonly solana?: SolanaRpc,
   ) {}
 
   /** What shoppers see in the Prydd app next to this Merchant's Payments. */
@@ -383,10 +386,40 @@ export class MerchantPortalController {
       )
       .orderBy(desc(paymentIntents.createdAt))
       .limit(20);
+    // The recent list includes abandoned attempts. It cannot be used to
+    // calculate received volume or a date range over the full history.
+    const confirmedPayments = await this.db.client
+      .select({
+        id: paymentIntents.id,
+        amountRaw: paymentIntents.usdcSettlementRaw,
+        createdAt: paymentIntents.createdAt,
+      })
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, merchant.id),
+          eq(paymentIntents.executionCluster, cluster),
+          eq(paymentIntents.status, 'succeeded'),
+          ne(paymentIntents.mode, 'test'),
+        ),
+      )
+      .orderBy(desc(paymentIntents.createdAt), desc(paymentIntents.id));
     const logo = await this.logos.describe(merchant.id);
+    // Older direct-USDC merchants may only have a settlement token account.
+    // Read its on-chain owner rather than trusting the store's published file.
+    const payoutWallet =
+      merchant.receivingWallet ??
+      (destination?.provider === 'direct_usdc' &&
+      destination.address &&
+      this.solana
+        ? await this.solana
+            .getTokenAccountOwner(destination.address)
+            .catch(() => null)
+        : null);
     return {
       merchant: {
         ...toMerchantView(merchant),
+        payoutWallet,
         category: merchant.category,
         logoUrl: this.logos.logoUrl(merchant.id, logo.updatedAt),
         // Only an upload can be removed; a site icon is the store's own.
@@ -403,6 +436,10 @@ export class MerchantPortalController {
       nairaSettlementAvailable:
         this.config.get<boolean>('PAJ_ENABLED') === true,
       keys: keys.map(toApiKeyView),
+      confirmedPayments: confirmedPayments.map((payment) => ({
+        ...payment,
+        createdAt: payment.createdAt.toISOString(),
+      })),
       payments: payments.map((payment) => ({
         id: payment.id,
         status: payment.status,

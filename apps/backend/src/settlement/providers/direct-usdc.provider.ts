@@ -1,3 +1,4 @@
+import { encodeKitPacket } from '../../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -9,7 +10,6 @@ import {
   createTransactionMessage,
   generateKeyPairSigner,
   getBase64Encoder,
-  getBase64EncodedWireTransaction,
   getSignatureFromTransaction,
   getTransactionDecoder,
   partiallySignTransactionMessageWithSigners,
@@ -124,7 +124,7 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
             ),
         );
         const signature = await this.authority.signAndSend(
-          getBase64EncodedWireTransaction(compileTransaction(message)),
+          encodeKitPacket(compileTransaction(message)),
         );
         await this.confirmCreation(signature);
       }
@@ -185,9 +185,10 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
     );
     // Sign with the embedded ephemeral new-account keypair; the authority
     // (fee payer) signature is added and broadcast by the authority signer.
+    encodeKitPacket(compileTransaction(message));
     const partiallySigned =
       await partiallySignTransactionMessageWithSigners(message);
-    const wire = getBase64EncodedWireTransaction(partiallySigned);
+    const wire = encodeKitPacket(partiallySigned);
     await this.authority.signAndSend(wire);
 
     return {
@@ -285,7 +286,7 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
       (m) => appendTransactionMessageInstructions([transferIx], m),
     );
     const compiled = compileTransaction(message);
-    const wire = getBase64EncodedWireTransaction(compiled);
+    const wire = encodeKitPacket(compiled);
     if (!this.authority.signTransaction) {
       throw new RefundNotSupportedError(
         'the settlement authority cannot sign without broadcasting',

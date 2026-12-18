@@ -8,6 +8,7 @@ import {
 } from '@solana/web3.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  readTransaction,
   ABOVE_LIMIT_PROGRAM_ALLOWLIST,
   associatedTokenAddress,
   buildSwap,
@@ -638,9 +639,7 @@ export class SwapService {
     this.assertAvailable();
     let transaction: VersionedTransaction;
     try {
-      transaction = VersionedTransaction.deserialize(
-        Buffer.from(signedTxBase64, 'base64'),
-      );
+      transaction = readTransaction(Buffer.from(signedTxBase64, 'base64'));
     } catch {
       throw new SwapMismatchError('signedTxBase64 is not a valid transaction');
     }

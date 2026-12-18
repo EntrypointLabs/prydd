@@ -1,3 +1,4 @@
+import { serializePacket, readTransaction } from "@prydd/smart-account";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import {
   useMutation,
@@ -101,9 +102,7 @@ export async function runSpendingLimitChange(
       policyRemovals: plan.removing ? 1 : 0,
     });
 
-    let tx = VersionedTransaction.deserialize(
-      toByteArray(plan.unsignedTxBase64)
-    );
+    let tx = readTransaction(toByteArray(plan.unsignedTxBase64));
 
     // S2 before S1: Turnkey's activity is specified as unsigned in, signed
     // out, and its policy engine should evaluate the payload it approves.
@@ -116,7 +115,7 @@ export async function runSpendingLimitChange(
         ).toString("hex"),
         prompt: SIGN_PROMPT.accountSetup,
       });
-      tx = VersionedTransaction.deserialize(Buffer.from(signedHex, "hex"));
+      tx = readTransaction(Buffer.from(signedHex, "hex"));
     }
 
     // Only when S1 actually has a slot. Handing Privy a transaction its key
@@ -131,7 +130,7 @@ export async function runSpendingLimitChange(
       : tx;
 
     await apiClient.submitSpendingLimitChangeStep({
-      signedTxBase64: fromByteArray(signed.serialize()),
+      signedTxBase64: fromByteArray(serializePacket(signed)),
     });
     plan = undefined;
   }
@@ -176,6 +175,29 @@ export function useSpendingLimitChange() {
     },
     // Settled rather than success: a change that failed part way through has
     // still moved, and the screen has to show where it actually got to.
+    onSettled: () => invalidateAfterChange(queryClient),
+  });
+}
+
+/**
+ * Picks up a change this phone started and never finished approving, for
+ * example because Face ID was cancelled part way. Without it the change sits
+ * proposed forever: the runner only lands approved changes, and Change amount
+ * is closed while one waits.
+ */
+export function useResumeSpendingLimitChange() {
+  const queryClient = useQueryClient();
+  const embeddedSolana = useEmbeddedSolanaWallet();
+
+  return useMutation({
+    mutationFn: async (
+      account: AccountResponse
+    ): Promise<SpendingLimitChangeOutcome> => {
+      const wallet = embeddedSolana.wallets?.[0];
+      if (!wallet) throw new Error("Signing key not ready");
+      const provider = (await wallet.getProvider()) as SolanaProvider;
+      return runSpendingLimitChange(account, provider);
+    },
     onSettled: () => invalidateAfterChange(queryClient),
   });
 }

@@ -1,3 +1,5 @@
+import { checkedPacket } from "@prydd/smart-account";
+import { Buffer } from "buffer";
 import type { SignPrompt } from "./index";
 import { withKeystoreQuiet } from "./keystoreQuiet";
 import { stamp } from "./stamper";
@@ -56,6 +58,7 @@ export async function signWithApprovalSigner({
   unsignedTransaction,
   prompt,
 }: TurnkeySignParams): Promise<string> {
+  checkedPacket(Buffer.from(unsignedTransaction, "hex"));
   const body = JSON.stringify({
     type: "ACTIVITY_TYPE_SIGN_TRANSACTION_V2",
     timestampMs: String(Date.now()),

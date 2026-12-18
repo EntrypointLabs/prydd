@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import {
+  readTransaction,
+  buildCancelSettingsChange,
   buildRejectSettingsChange,
   deriveAccountAddresses,
   SETTINGS_TIME_LOCK_SECONDS,
@@ -263,16 +265,24 @@ export class AccountChangeService {
       account.settingsAddress,
       transactionIndex,
     );
-    const alreadyRejected = proposal?.rejected ?? [];
-    // Whoever has not voted yet. A signer who already rejected cannot reject
+    // Rejecting only works before a change is approved. Once it is serving
+    // its time lock, which is when a change made by someone else is usually
+    // seen, the program refuses a rejection and only cancelling stops it.
+    const approved = proposal?.status === 'Approved';
+    const alreadyVoted =
+      (approved ? proposal?.cancelled : proposal?.rejected) ?? [];
+    const build = approved
+      ? buildCancelSettingsChange
+      : buildRejectSettingsChange;
+    // Whoever has not voted yet. A signer who already voted cannot vote
     // again, and including them fails the whole transaction, which is how a
     // half-finished rejection would otherwise become permanently unfinishable.
     // S2 leads so Turnkey evaluates a payload carrying every slot it will end
     // up with.
     const instructions = [account.approvalSigner, account.primarySigner]
-      .filter((signer) => !alreadyRejected.includes(signer))
+      .filter((signer) => !alreadyVoted.includes(signer))
       .map((signer) =>
-        buildRejectSettingsChange({
+        build({
           addresses,
           transactionIndex,
           signer: new PublicKey(signer),
@@ -281,7 +291,7 @@ export class AccountChangeService {
 
     if (instructions.length === 0) {
       throw new AccountCreationError(
-        'Both on-device signers have already rejected this change',
+        'Both on-device signers have already voted against this change',
       );
     }
 
@@ -322,7 +332,7 @@ export class AccountChangeService {
     let submitted: string;
     try {
       submitted = Buffer.from(
-        VersionedTransaction.deserialize(
+        readTransaction(
           Buffer.from(signedTxBase64, 'base64'),
         ).message.serialize(),
       ).toString('base64');

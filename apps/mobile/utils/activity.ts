@@ -48,6 +48,7 @@ export interface ActivityEntry {
   earn?: EarnMovement;
   /** The token a Payment was paid from, when it was not USDC. */
   paidWithMint?: string;
+  paidWith?: SwapSide;
   /** Set only on `security` entries: what changed on the Account. */
   securityLabel?: string;
   /**
@@ -238,6 +239,7 @@ export function mapTransferRowsToActivityEntries(
   const swaps = new Map<string, TransferRow[]>();
   const earns = new Map<string, TransferRow[]>();
   const paidWith = new Map<string, TransferRow>();
+  const soldAssets = new Map<string, SwapSide>();
 
   for (const row of rows) {
     if (isSwapRentRefund(row)) continue;
@@ -252,6 +254,15 @@ export function mapTransferRowsToActivityEntries(
       // The USDC paid on is the Payment. The token sold stands in only while
       // nothing else of the transaction has been loaded.
       const sold = row.mint === row.paidWithMint;
+      if (sold && row.status === "CONFIRMED") {
+        soldAssets.set(row.signature, {
+          mint: row.mint,
+          amountRaw: row.amountRaw,
+          decimals: row.decimals ?? null,
+          symbol: row.tokenSymbol,
+          name: row.tokenName,
+        });
+      }
       if (!sold || !paidWith.has(row.signature)) {
         paidWith.set(row.signature, row);
       }
@@ -331,8 +342,11 @@ export function mapTransferRowsToActivityEntries(
     entries.push(entry);
   }
 
-  for (const row of paidWith.values()) {
-    entries.push(mapTransferRowToActivityEntry(row, ctx));
+  for (const [signature, row] of paidWith) {
+    const entry = mapTransferRowToActivityEntry(row, ctx);
+    if (row.mint !== row.paidWithMint)
+      entry.paidWith = soldAssets.get(signature);
+    entries.push(entry);
   }
 
   for (const legs of earns.values()) entries.push(earnEntry(legs, ctx));
@@ -515,6 +529,15 @@ export function swapVenueLabel(swap: SwapSummary): string | null {
  * three significant digits below one. USDC reads as dollars, as everywhere
  * else in Activity.
  */
+export function paidAssetLabel(entry: ActivityEntry): string | null {
+  const asset = entry.paidWith;
+  if (!asset || asset.decimals === null) return null;
+  const { symbol } = describeToken(asset.mint, asset.symbol, asset.name);
+  return symbol
+    ? `${formatRawAmount(asset.amountRaw, asset.decimals)} ${symbol}`
+    : null;
+}
+
 export function swapAmountLabel(side: SwapSide): string | null {
   if (side.decimals === null) return null;
   const { symbol } = describeToken(side.mint, side.symbol, side.name);

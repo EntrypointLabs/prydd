@@ -1,0 +1,40 @@
+{
+  "variant": "bright",
+  "tweet": "New on Prydd:\n\nPay with any asset at Shop checkout\nExplorer links on every merchant receipt\nClearly labelled payout wallets\nEvery checkout transaction checked before you sign",
+  "cards": [
+    {
+      "slot": "a",
+      "title": ["Steadier", "checkout"],
+      "body": "Transactions are checked before you sign.",
+      "art": "../../../apps/mobile/assets/illustrations/limit.webp"
+    },
+    {
+      "slot": "b",
+      "title": ["Explorer", "receipts"],
+      "body": "Every merchant payment links to its Solana transaction.",
+      "pill": "View on Explorer"
+    },
+    {
+      "slot": "hero",
+      "title": ["Pay with", "any asset"],
+      "body": "Shop checkout takes any token you hold, and Activity shows what you spent.",
+      "art": "../../../apps/mobile/assets/illustrations/convert.webp"
+    },
+    {
+      "slot": "d",
+      "title": ["Clear payout", "wallets"],
+      "body": "Both receiving addresses are labelled.",
+      "chips": [
+        {
+          "label": "USDC account",
+          "addr": "8xQ2…k9Fd"
+        },
+        {
+          "label": "Solana wallet",
+          "addr": "3mTr…Wp7a"
+        }
+      ],
+      "ghost": "8xQ2…k9Fd"
+    }
+  ]
+}

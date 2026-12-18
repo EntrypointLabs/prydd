@@ -166,6 +166,35 @@ describe("payout file warning", () => {
     );
   }
 
+  it("shows the resolved legacy wallet and its USDC account without a mismatch", async () => {
+    const wallet = "4yrim3y4svgpp3bEZjrDrC2UihXDdQH3fiWdS1i45zkH";
+    const account = "2QqxFqzZAwioKhYjQczxbAJCfEmPySQ1QcvimmSYP1u8";
+    serveFile({ payoutWallets: { mainnet: wallet } });
+    render(
+      <ReceivingAccount
+        client={{ get: vi.fn(), post: vi.fn() } as unknown as PortalClient}
+        destination={{ address: account }}
+        receivingWallet={wallet}
+        allowedOrigins={["https://shop.example"]}
+        cluster="mainnet"
+        nairaAvailable={false}
+        busy={false}
+        run={(action) => action()}
+        onConnected={vi.fn()}
+      />,
+    );
+    expect(
+      (await screen.findByText(wallet)).closest("dd")?.previousElementSibling
+        ?.textContent,
+    ).toBe("Payout wallet");
+    expect(
+      screen.getByText(account).closest("dd")?.previousElementSibling
+        ?.textContent,
+    ).toBe("USDC receiving account");
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("warns when the site lists a different wallet", async () => {
     serveFile({ payoutWallets: { devnet: "SomeoneElse1111111111111111111" } });
     renderConnected();

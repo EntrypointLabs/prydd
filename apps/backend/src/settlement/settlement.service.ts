@@ -1,3 +1,4 @@
+import { checkedPacket, readTransaction } from '@prydd/smart-account';
 import { SendLimitsService } from '../transfer/send-limits';
 import { createHash } from 'node:crypto';
 import {
@@ -8,7 +9,6 @@ import {
   Optional,
 } from '@nestjs/common';
 import { createPublicKey, verify } from 'node:crypto';
-import { VersionedTransaction } from '@solana/web3.js';
 import { ConfigService } from '@nestjs/config';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
@@ -227,9 +227,7 @@ export class SettlementService implements OnModuleInit {
       .orderBy(desc(paymentAttempts.createdAt))
       .limit(1);
     try {
-      const tx = VersionedTransaction.deserialize(
-        Buffer.from(signedTxBase64, 'base64'),
-      );
+      const tx = readTransaction(Buffer.from(signedTxBase64, 'base64'));
       const message = tx.message.serialize();
       const count = tx.message.header.numRequiredSignatures;
       // A checkout-swap message also names Prydd's guard, whose signature is
@@ -329,7 +327,7 @@ export class SettlementService implements OnModuleInit {
     // Byte-equality: the signed tx's compiled message must equal the pinned
     // message, so the broadcast tx cannot diverge from what was recorded.
     const decoded = getTransactionDecoder().decode(
-      getBase64Encoder().encode(consumerSignedTxBase64),
+      checkedPacket(getBase64Encoder().encode(consumerSignedTxBase64)),
     );
     const submittedMessageBase64 = getBase64Decoder().decode(
       decoded.messageBytes,

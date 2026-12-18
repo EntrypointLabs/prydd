@@ -1,3 +1,4 @@
+import { compilePricedPacket } from '../solana/transaction-packet';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -5,8 +6,6 @@ import {
   PublicKey,
   type AccountInfo,
   TransactionInstruction,
-  TransactionMessage,
-  VersionedTransaction,
 } from '@solana/web3.js';
 import {
   decodeAllowedPrograms,
@@ -172,17 +171,8 @@ export class Web3ProvisioningChain implements ProvisioningChain, OnModuleInit {
       );
     }
 
-    const message = new TransactionMessage({
-      payerKey,
-      recentBlockhash: blockhash,
-      instructions,
-    }).compileToV0Message();
-
     return {
-      unsignedTxBase64: Buffer.from(
-        new VersionedTransaction(message).serialize(),
-      ).toString('base64'),
-      messageBase64: Buffer.from(message.serialize()).toString('base64'),
+      ...compilePricedPacket('provisioning', payerKey, blockhash, instructions),
       blockhash,
       lastValidBlockHeight,
     };

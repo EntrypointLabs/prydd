@@ -1,9 +1,9 @@
+import { checkedWire } from "../packet";
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
   address,
   createSolanaRpc,
-  type Base64EncodedWireTransaction,
   type Rpc,
   type SolanaRpcApi,
 } from "@solana/kit";
@@ -48,7 +48,7 @@ export class RelayerRpc implements OnModuleInit {
   /** Simulate WITHOUT signature verification (fee payer has not signed yet). */
   async simulateTransaction(wireTxBase64: string): Promise<SimulationResult> {
     const res = await this.primary
-      .simulateTransaction(wireTxBase64 as Base64EncodedWireTransaction, {
+      .simulateTransaction(checkedWire(wireTxBase64), {
         encoding: "base64",
         sigVerify: false,
         replaceRecentBlockhash: false,
@@ -60,7 +60,7 @@ export class RelayerRpc implements OnModuleInit {
   /** Broadcast the fully-signed transaction; returns the signature. */
   async sendRawTransaction(wireTxBase64: string): Promise<string> {
     const signature = await this.primary
-      .sendTransaction(wireTxBase64 as Base64EncodedWireTransaction, {
+      .sendTransaction(checkedWire(wireTxBase64), {
         encoding: "base64",
       })
       .send();

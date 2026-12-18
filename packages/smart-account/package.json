@@ -35,12 +35,13 @@
   },
   "dependencies": {
     "@solana/web3.js": "^1.98.2",
-    "@sqds/smart-account": "file:vendor/sqds-smart-account-2.1.2-80bf1f7.tgz"
+    "@sqds/smart-account": "file:vendor/sqds-smart-account-2.1.2-80bf1f7.tgz",
+    "buffer": "^6.0.3"
   },
   "devDependencies": {
-    "@types/node": "^22.15.3",
     "@prydd/eslint-config": "*",
     "@prydd/typescript-config": "*",
+    "@types/node": "^22.15.3",
     "eslint": "^9.39.1",
     "litesvm": "^1.6.3",
     "tsdown": "^0.22.5",

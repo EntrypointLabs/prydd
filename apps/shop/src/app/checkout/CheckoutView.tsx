@@ -32,6 +32,9 @@ export function CheckoutView({ apiBase }: { apiBase: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const orderRef = useRef<string | null>(null);
+  const checkoutAttempt = useRef<{ fingerprint: string; key: string } | null>(
+    null,
+  );
   const [watching, setWatching] = useState<string | null>(null);
 
   useEffect(() => {
@@ -100,6 +103,7 @@ export function CheckoutView({ apiBase }: { apiBase: string }) {
     );
   }
 
+  const checkoutKey = "prydd-shop-checkout";
   const createIntent = async () => {
     setError(null);
     setNotice(null);
@@ -111,12 +115,36 @@ export function CheckoutView({ apiBase }: { apiBase: string }) {
       items: items.reduce((n, i) => n + i.qty, 0),
       amount_bucket: bucketAmount(total / 100, "USD"),
     });
+    const lines = items.map(({ productId, size, qty }) => ({
+      productId,
+      size,
+      qty,
+    }));
+    const fingerprint = JSON.stringify([
+      email.trim().toLowerCase(),
+      name.trim(),
+      lines,
+    ]);
+    let attempt = checkoutAttempt.current;
+    try {
+      attempt ??= JSON.parse(
+        sessionStorage.getItem(checkoutKey) ?? "null",
+      ) as typeof attempt;
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+    if (attempt?.fingerprint !== fingerprint) {
+      attempt = { fingerprint, key: crypto.randomUUID() };
+    }
+    checkoutAttempt.current = attempt;
+    try {
+      sessionStorage.setItem(checkoutKey, JSON.stringify(attempt));
+    } catch {
+      // The in-memory key still covers retries while this page is open.
+    }
     const res = await startCheckout({
-      lines: items.map(({ productId, size, qty }) => ({
-        productId,
-        size,
-        qty,
-      })),
+      lines,
+      attemptKey: attempt.key,
       email,
       name,
     });
@@ -303,8 +331,20 @@ export function CheckoutView({ apiBase }: { apiBase: string }) {
               <PryddPayButton
                 apiBase={apiBase}
                 theme="dark"
+                presentation="popup"
                 createIntent={createIntent}
                 onResult={(result) => {
+                  if (
+                    result.status === "succeeded" ||
+                    result.status === "expired"
+                  ) {
+                    checkoutAttempt.current = null;
+                    try {
+                      sessionStorage.removeItem(checkoutKey);
+                    } catch {
+                      /* Storage is optional. */
+                    }
+                  }
                   if (result.status === "succeeded") {
                     clear();
                     goToOrder("paid");

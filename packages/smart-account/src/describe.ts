@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import {
   AddressLookupTableAccount,
   MessageAccountKeys,
@@ -1958,7 +1959,14 @@ function assembleVotes(
   if (votes.some((v) => !v.consensus.equals(settings))) {
     return unknown("votes in this message are for different Settings");
   }
-  if (votes.some((v) => v.vote.kind === "cancel") || stopsSeveral(votes)) {
+  // Cancelling one change is a vote on it, like rejecting it, whoever casts
+  // it: both phone keys cancel together to stop a change already serving its
+  // time lock. Only votes across several changes are a stop-changes batch.
+  const oneProposal = votes.every((v) => v.proposal.equals(first!.proposal));
+  if (
+    (votes.some((v) => v.vote.kind === "cancel") && !oneProposal) ||
+    stopsSeveral(votes)
+  ) {
     return stopChanges(votes, settings, context);
   }
   if (votes.some((v) => !v.proposal.equals(first!.proposal))) {

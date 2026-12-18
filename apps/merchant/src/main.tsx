@@ -11,7 +11,7 @@ import { KeyReveal } from "./KeyReveal";
 import { MerchantSessionBoundary } from "./MerchantSessionBoundary";
 import { MerchantEntryStory } from "./MerchantEntry";
 import { RevokeKey } from "./RevokeKey";
-import { OverviewDashboard } from "./OverviewDashboard";
+import { OverviewDashboard, type ConfirmedPayment } from "./OverviewDashboard";
 import { PortalRequestError } from "./PortalRequestError";
 import {
   BusinessProfileForm,
@@ -73,12 +73,14 @@ type Dashboard = {
       kybStatus: string;
       kybSubmittedAt: string | null;
       kybReviewNote: string | null;
-      receivingWallet: string;
+      receivingWallet: string | null;
+      payoutWallet?: string | null;
       allowedOrigins?: string[] | null;
     };
   destination: Destination | null;
   nairaSettlementAvailable?: boolean;
   keys: ApiKey[];
+  confirmedPayments?: ConfirmedPayment[];
   payments: {
     id: string;
     status: string;
@@ -488,6 +490,7 @@ function MerchantWorkspace() {
             {page === "overview" ? (
               <OverviewDashboard
                 payments={data.payments}
+                confirmedPayments={data.confirmedPayments}
                 activeKeys={data.keys.filter((key) => !key.revokedAt).length}
                 cluster={data.cluster}
                 name={data.merchant.displayName}
@@ -505,7 +508,11 @@ function MerchantWorkspace() {
                 onDevelopers={() => navigate(pagePath("developers"))}
               />
             ) : page === "payment" && route.paymentId ? (
-              <PaymentDetail client={client} paymentId={route.paymentId} />
+              <PaymentDetail
+                client={client}
+                paymentId={route.paymentId}
+                cluster={data.cluster}
+              />
             ) : page === "webhooks" ? (
               <WebhooksPanel
                 client={client}
@@ -523,7 +530,9 @@ function MerchantWorkspace() {
                 <ReceivingAccount
                   client={client}
                   destination={data.destination}
-                  receivingWallet={data.merchant.receivingWallet}
+                  receivingWallet={
+                    data.merchant.payoutWallet ?? data.merchant.receivingWallet
+                  }
                   allowedOrigins={data.merchant.allowedOrigins}
                   cluster={data.cluster}
                   nairaAvailable={data.nairaSettlementAvailable === true}

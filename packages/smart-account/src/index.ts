@@ -45,6 +45,7 @@ export {
   buildAddRecoverySigner,
   buildApproveSettingsChange,
   buildCancelSettingsChange,
+  buildCloseSettingsChange,
   buildCreateAboveLimitPolicy,
   buildCreateSpendingLimitPolicy,
   buildExecuteSettingsChange,
@@ -122,6 +123,10 @@ export {
   decodeProposal,
   decodeSpendingLimit,
   deriveProposalAddress,
+  decodeFinishedProposal,
+  settingsTransactionRentCollector,
+  PROPOSAL_RENT_COLLECTOR_OFFSET,
+  type FinishedProposal,
   fetchSettings,
   fetchSpendingLimit,
   nextPolicySeed,
@@ -195,3 +200,10 @@ export {
   type BuildCheckoutSwapParams,
   type CheckoutSwapTerms,
 } from "./checkout-swap.js";
+
+export {
+  checkedPacket,
+  readTransaction,
+  serializePacket,
+  TransactionSizeError,
+} from "./packet.js";

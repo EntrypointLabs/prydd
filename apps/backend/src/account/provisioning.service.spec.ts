@@ -1,7 +1,11 @@
 import { ConfigService } from '@nestjs/config';
 import { getBase58Decoder } from '@solana/kit';
 import {
+  AddressLookupTableAccount,
   ComputeBudgetProgram,
+  SystemProgram,
+  Connection,
+  PACKET_DATA_SIZE,
   Keypair,
   PublicKey,
   TransactionInstruction,
@@ -27,6 +31,7 @@ import type {
   SquadsAccountStore,
 } from './account.interface';
 import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
+import { Web3ProvisioningChain } from './provisioning-chain.web3';
 import { ProvisioningService } from './provisioning.service';
 
 const USER = 'user-1';
@@ -550,5 +555,115 @@ describe('ProvisioningService.prepareNext with pay with any token on', () => {
     await expect(
       service(chain, checkoutConfig).prepareNext(USER),
     ).resolves.toEqual({ done: true, needsApprovalSignature: false });
+  });
+});
+
+describe('checkout signup packet size with production priority fees', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function compiler() {
+    jest.spyOn(Connection.prototype, 'getLatestBlockhash').mockResolvedValue({
+      blockhash: SETTINGS,
+      lastValidBlockHeight: 100,
+    });
+    jest
+      .spyOn(Connection.prototype, 'getRecentPrioritizationFees')
+      .mockResolvedValue([{ slot: 1, prioritizationFee: 1000 }]);
+    const chain = new Web3ProvisioningChain(
+      new ConfigService({
+        HELIUS_RPC_URL: 'http://localhost:8899',
+        SOLANA_MIN_COMPUTE_UNIT_PRICE: 1000,
+        SOLANA_MAX_COMPUTE_UNIT_PRICE: 1000,
+      }),
+      { address: AUTHORITY, signAndSend: jest.fn() },
+    );
+    chain.onModuleInit();
+    return chain;
+  }
+
+  it.each([0n, 1n])(
+    'fits the signed wire packet at index %s',
+    async (transactionIndex) => {
+      const { chain, compiled } = fakeChain({ transactionIndex });
+      await service(chain, checkoutConfig).prepareNext(USER);
+      const instructions = compiled[0].instructions as TransactionInstruction[];
+      const price = ComputeBudgetProgram.setComputeUnitPrice({
+        microLamports: 1000,
+      });
+      const serialize = (ixs: TransactionInstruction[]) =>
+        new VersionedTransaction(
+          new TransactionMessage({
+            payerKey: new PublicKey(AUTHORITY),
+            recentBlockhash: SETTINGS,
+            instructions: ixs,
+          }).compileToV0Message(),
+        ).serialize();
+      const priced = serialize([price, ...instructions]);
+      const result = await compiler().compile({ instructions });
+      const wire = Buffer.from(result.unsignedTxBase64, 'base64');
+      expect(wire.length).toBeLessThanOrEqual(PACKET_DATA_SIZE);
+      expect(
+        Buffer.from(
+          VersionedTransaction.deserialize(wire).message.serialize(),
+        ).toString('base64'),
+      ).toBe(result.messageBase64);
+      if (transactionIndex === 0n) {
+        expect(priced.length).toBe(1260);
+        expect(wire).toEqual(Buffer.from(serialize(instructions)));
+      } else {
+        expect(wire).toEqual(Buffer.from(priced));
+      }
+    },
+  );
+
+  it('measures the priced write with shared and account-specific lookup tables', async () => {
+    const { chain, compiled } = fakeChain();
+    await service(chain, checkoutConfig).prepareNext(USER);
+    const [write] = compiled[0].instructions as TransactionInstruction[];
+    const draft = new TransactionMessage({
+      payerKey: new PublicKey(AUTHORITY),
+      recentBlockhash: SETTINGS,
+      instructions: [
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1000 }),
+        write,
+      ],
+    });
+    const size = (addresses: PublicKey[]) => {
+      const table = new AddressLookupTableAccount({
+        key: Keypair.generate().publicKey,
+        state: {
+          addresses,
+          deactivationSlot: (1n << 64n) - 1n,
+          lastExtendedSlot: 0,
+          lastExtendedSlotStartIndex: 0,
+        },
+      });
+      return new VersionedTransaction(
+        draft.compileToV0Message([table]),
+      ).serialize().length;
+    };
+    // Signers and invoked programs stay static. Only the System Program is
+    // shared. The phone currently rejects lookups for settings changes.
+    expect(size([SystemProgram.programId, write.programId])).toBe(1263);
+    expect(size([SystemProgram.programId, ADDRESSES.settings])).toBe(
+      PACKET_DATA_SIZE,
+    );
+    expect(size(write.keys.map((k) => k.pubkey))).toBe(1201);
+  });
+
+  it('refuses a packet that is still oversized without the optional fee', async () => {
+    const { chain, compiled } = fakeChain();
+    await service(chain, checkoutConfig).prepareNext(USER);
+    const instructions = compiled[0].instructions as TransactionInstruction[];
+    await expect(
+      compiler().compile({
+        instructions: [
+          ComputeBudgetProgram.requestHeapFrame({ bytes: 262144 }),
+          ...instructions,
+        ],
+      }),
+    ).rejects.toThrow(/packet/i);
   });
 });
