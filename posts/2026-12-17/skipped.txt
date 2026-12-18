@@ -1,0 +1,4 @@
+Skipped 2026-12-17 (Africa/Lagos): fewer than 4 cards' worth of shipped features.
+
+Merged that day: 1 PR.
+- #283 fix(backend): stop uptime status checks from keeping the database awake. Cut: bug fix / internal backend change, not user-facing news.
