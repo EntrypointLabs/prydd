@@ -1,10 +1,11 @@
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { IconSymbol } from "@/components/ui/atoms/IconSymbol";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
 
 import { ScreenLayout } from "@/components/ui/layout";
 import { SendModal } from "@/components/ui/organisms/modals/SendModal";
@@ -56,6 +57,7 @@ import { resolveSendName } from "@/utils/pryddNames";
 import { NameLookupError } from "@/utils/solana";
 import type { SendMode } from "@/components/ui/organisms/send/bankAccount";
 import BalanceView from "@/components/BalanceView";
+import { BALANCE_MASK, BalanceMask } from "@/components/BalanceMask";
 import { cn } from "@/utils/cn";
 import {
   OnPhotoProvider,
@@ -74,10 +76,6 @@ import { analytics } from "@/utils/analytics";
 import { apiClient } from "@/utils/apiClient";
 import { MY_NAME_KEY } from "@/utils/names";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
-
-// Lifts the 15pt eye to a 39pt target. Short on the left, where the Total
-// Balance link ends, so a tap on its chevron still opens the breakdown.
-const EYE_HIT_SLOP = { top: 12, bottom: 12, left: 4, right: 12 };
 
 // The currencies someone can hold a bank account in, one flag each in the
 // header's account pill.
@@ -316,6 +314,22 @@ function HomeScreenContent() {
     delta && hasBalance && !hidden && Math.abs(delta.amount) >= 0.005
       ? delta.amount
       : null;
+  const toggleHidden = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setHidden((value) => !value);
+  };
+  // A long press hides the balance. VoiceOver reads the balance as one
+  // element, so the same toggle is offered there as an action.
+  const hideOnLongPress = {
+    onLongPress: toggleHidden,
+    accessibilityActions: [
+      {
+        name: "toggleHidden",
+        label: hidden ? "Show balances" : "Hide balances",
+      },
+    ],
+    onAccessibilityAction: toggleHidden,
+  };
 
   return (
     <OnPhotoProvider value={colorful}>
@@ -375,20 +389,11 @@ function HomeScreenContent() {
             <View>
               {isBalanceError || isEarnError ? (
                 <>
-                  <View className="flex-row items-center gap-1">
-                    <Typography
-                      weight="500"
-                      className={cn("text-sm", S.caption)}
-                    >
-                      Total Balance
-                    </Typography>
-                    <BalanceEye
-                      hidden={hidden}
-                      onToggle={() => setHidden((value) => !value)}
-                      color={S.colors.caption}
-                    />
-                  </View>
+                  <Typography weight="500" className={cn("text-sm", S.caption)}>
+                    Total Balance
+                  </Typography>
                   <HapticPressable
+                    {...hideOnLongPress}
                     className="flex-row items-center gap-1.5 self-start py-2"
                     onPress={() => {
                       void refetchBalances();
@@ -445,15 +450,7 @@ function HomeScreenContent() {
                           : `Total balance, $${totalDisplay}`
                     }
                     accessibilityHint="Shows what it is made of"
-                    // The eye inside this link is out of VoiceOver's reach,
-                    // since the link reads as one element; this is its way in.
-                    accessibilityActions={[
-                      {
-                        name: "toggleHidden",
-                        label: hidden ? "Show balances" : "Hide balances",
-                      },
-                    ]}
-                    onAccessibilityAction={() => setHidden((value) => !value)}
+                    {...hideOnLongPress}
                     onPress={() => {
                       trackHomeAction("balance");
                       router.push("/balance");
@@ -470,11 +467,6 @@ function HomeScreenContent() {
                       <Ionicons
                         name="chevron-forward"
                         size={13}
-                        color={S.colors.caption}
-                      />
-                      <BalanceEye
-                        hidden={hidden}
-                        onToggle={() => setHidden((value) => !value)}
                         color={S.colors.caption}
                       />
                     </View>
@@ -585,6 +577,7 @@ function HomeScreenContent() {
               >
                 <CountryAccountWidget
                   card={countryCard}
+                  hidden={hidden}
                   onAction={(action) => {
                     trackHomeAction(CARD_ACTION_FEATURES[action]);
                     router.push(CARD_ACTION_ROUTES[action]);
@@ -661,14 +654,22 @@ function Amount({
   hidden,
   ...props
 }: React.ComponentProps<typeof BalanceView> & { hidden: boolean }) {
-  if (hidden || props.amount === "—") {
-    const { amount: _amount, rolling: _rolling, ...text } = props;
+  const { amount: _amount, rolling: _rolling, ...text } = props;
+  if (hidden) {
     return (
-      <Typography
-        {...text}
-        accessibilityLabel={hidden ? "Hidden" : "Balance unavailable"}
-      >
-        {hidden ? "••••" : "—"}
+      <View accessible accessibilityLabel="Hidden">
+        <BalanceMask
+          {...text}
+          rolling
+          fontSize={StyleSheet.flatten(text.style)?.fontSize ?? 40}
+        />
+      </View>
+    );
+  }
+  if (props.amount === "—") {
+    return (
+      <Typography {...text} accessibilityLabel="Balance unavailable">
+        —
       </Typography>
     );
   }
@@ -749,7 +750,7 @@ function localLabels(
   if (inDollars) {
     return {
       balanceLabel: hidden
-        ? "••••"
+        ? BALANCE_MASK
         : cashUsd !== null
           ? `$${formatMoney(cashUsd)}`
           : "$…",
@@ -758,7 +759,7 @@ function localLabels(
   }
   return {
     balanceLabel: hidden
-      ? "••••"
+      ? BALANCE_MASK
       : perUsd && cashUsd !== null
         ? formatLocalAmount(symbol, cashUsd, perUsd, currency)
         : `${symbol}…`,
@@ -771,27 +772,4 @@ function localLabels(
 export default function HomeScreen() {
   usePendingInvite();
   return <HomeScreenContent />;
-}
-
-function BalanceEye({
-  hidden,
-  onToggle,
-  color,
-}: {
-  hidden: boolean;
-  onToggle: () => void;
-  color: string;
-}) {
-  return (
-    <HapticPressable
-      accessibilityRole="button"
-      accessibilityLabel={hidden ? "Show balances" : "Hide balances"}
-      feedback="selection"
-      hitSlop={EYE_HIT_SLOP}
-      onPress={onToggle}
-      className="ml-1.5"
-    >
-      <Ionicons name={hidden ? "eye-off" : "eye"} size={15} color={color} />
-    </HapticPressable>
-  );
 }
