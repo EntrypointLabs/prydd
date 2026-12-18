@@ -39,6 +39,7 @@ const ARRIVAL_KIND = "arrival";
 const PAYMENT_APPROVAL_KIND = "payment_approval";
 const PENDING_CHANGE_KIND = "pending_change";
 const DEVICE_LINK_KIND = "device_link";
+const SCHEDULED_KIND = "scheduled";
 const HOME = "/(tabs)";
 
 function noticeKind(
@@ -123,6 +124,10 @@ export function useNotificationRouting() {
     const reference = noticeReference(response.notification);
     if (kind === DEVICE_LINK_KIND && reference) {
       router.push(`/devices/approve/${encodeURIComponent(reference)}` as never);
+      return;
+    }
+    if (kind === SCHEDULED_KIND && reference) {
+      router.push(`/scheduled/${encodeURIComponent(reference)}` as never);
       return;
     }
 

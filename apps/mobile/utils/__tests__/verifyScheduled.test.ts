@@ -1,0 +1,161 @@
+import {
+  Keypair,
+  PublicKey,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from "@solana/web3.js";
+import {
+  buildCloseNonce,
+  buildSpend,
+  deriveAccountAddresses,
+  derivePolicyAddress,
+  TOKEN_PROGRAM_ID,
+  wrapWithNonce,
+} from "@prydd/smart-account";
+
+import {
+  checkNonceClose,
+  checkScheduledRun,
+  checkSpend,
+} from "@/utils/verifyTransaction";
+
+const USDC = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const addresses = deriveAccountAddresses(11n);
+const vault = addresses.vault.toBase58();
+const feePayer = Keypair.generate().publicKey;
+const primary = Keypair.generate().publicKey;
+const approval = Keypair.generate().publicKey;
+const stranger = Keypair.generate().publicKey;
+const destination = Keypair.generate().publicKey;
+const nonce = Keypair.generate().publicKey;
+const NONCE_VALUE = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
+
+function compile(instructions: TransactionInstruction[]): string {
+  const message = new TransactionMessage({
+    payerKey: feePayer,
+    recentBlockhash: NONCE_VALUE,
+    instructions,
+  }).compileToV0Message();
+  return Buffer.from(new VersionedTransaction(message).serialize()).toString(
+    "base64"
+  );
+}
+
+function spend(amount: bigint, fee: bigint) {
+  return buildSpend({
+    addresses,
+    request: { mint: USDC, amount, destination },
+    route: {
+      kind: "two-signature",
+      reason: "in-app",
+      policy: derivePolicyAddress(addresses.settings, 2n),
+    },
+    signers: [primary, approval],
+    decimals: 6,
+    tokenProgram: TOKEN_PROGRAM_ID,
+    fee: { destination: feePayer, amount: fee },
+  });
+}
+
+function scheduledRun(
+  amount = 100_000_000n,
+  fee = 500_000n,
+  authority = primary
+): string {
+  return compile(
+    wrapWithNonce({
+      nonce,
+      authority,
+      reclaimer: feePayer,
+      inner: [spend(amount, fee)],
+    })
+  );
+}
+
+const expected = {
+  vault,
+  destination: destination.toBase58(),
+  mint: USDC.toBase58(),
+  amountRaw: "100000000",
+  feeRaw: "500000",
+  primarySigner: primary.toBase58(),
+};
+
+describe("checkScheduledRun", () => {
+  it("accepts the payment that was reviewed, on a nonce the primary holds", () => {
+    expect(checkScheduledRun(scheduledRun(), expected)).toBeNull();
+  });
+
+  it("refuses a different amount", () => {
+    expect(checkScheduledRun(scheduledRun(200_000_000n), expected)).toBe(
+      "it sends a different amount"
+    );
+  });
+
+  it("refuses a fee other than the one shown", () => {
+    expect(
+      checkScheduledRun(scheduledRun(100_000_000n, 400_000n), expected)
+    ).toBe("it charges a different fee");
+  });
+
+  it("refuses a fee above 0.5% of the payment", () => {
+    expect(
+      checkScheduledRun(scheduledRun(100_000_000n, 600_000n), {
+        ...expected,
+        feeRaw: "600000",
+      })
+    ).not.toBeNull();
+  });
+
+  it("refuses a nonce only someone else could cancel", () => {
+    expect(
+      checkScheduledRun(
+        scheduledRun(100_000_000n, 500_000n, stranger),
+        expected
+      )
+    ).not.toBeNull();
+  });
+
+  it("refuses a payment that is not held on a nonce", () => {
+    expect(
+      checkScheduledRun(compile([spend(100_000_000n, 500_000n)]), expected)
+    ).toBe("it is not a scheduled payment");
+  });
+});
+
+describe("checkSpend", () => {
+  it("refuses a send that could be broadcast at any later time", () => {
+    expect(
+      checkSpend(scheduledRun(100_000_000n, 0n), {
+        vault,
+        destination: destination.toBase58(),
+        mint: USDC.toBase58(),
+        amountRaw: "100000000",
+      })
+    ).not.toBeNull();
+  });
+});
+
+describe("checkNonceClose", () => {
+  const close = (to: PublicKey, authority = primary) =>
+    compile([buildCloseNonce({ nonce, authority, to, lamports: 1_447_680 })]);
+
+  it("accepts the primary closing a nonce into Prydd's fee payer", () => {
+    expect(checkNonceClose(close(feePayer), vault, primary.toBase58())).toBe(
+      null
+    );
+  });
+
+  it("refuses a close that pays anyone else", () => {
+    expect(
+      checkNonceClose(close(stranger), vault, primary.toBase58())
+    ).not.toBeNull();
+  });
+
+  it("refuses a close signed for another key", () => {
+    expect(
+      checkNonceClose(close(feePayer, stranger), vault, primary.toBase58())
+    ).toBe("it is signed for someone else");
+  });
+});

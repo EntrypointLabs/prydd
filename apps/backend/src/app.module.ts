@@ -16,6 +16,7 @@ import { WalletModule } from './wallet/wallet.module';
 import { SolanaModule } from './solana/solana.module';
 import { KycModule } from './kyc/kyc.module';
 import { TransferModule } from './transfer/transfer.module';
+import { ScheduledTransfersModule } from './scheduled/scheduled.module';
 import { ActivityModule } from './activity/activity.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { RedisModule } from './redis/redis.module';
@@ -74,6 +75,7 @@ const testDashboardEnabled = process.env.NODE_ENV !== 'production';
     SolanaModule,
     KycModule,
     TransferModule,
+    ScheduledTransfersModule,
     SwapModule,
     EarnModule,
     TokenOverviewModule,

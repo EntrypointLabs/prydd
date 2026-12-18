@@ -22,6 +22,8 @@ export const NOTICE_KIND = {
   paymentApproval: 'payment_approval',
   /** Another phone wants to approve for the Account. Lands on its request. */
   deviceLink: 'device_link',
+  /** A scheduled payment needs the Consumer. Lands on that schedule. */
+  scheduled: 'scheduled',
 } as const;
 
 export type NoticeKind = (typeof NOTICE_KIND)[keyof typeof NOTICE_KIND];

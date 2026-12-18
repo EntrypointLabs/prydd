@@ -80,6 +80,13 @@ import { SWAP_TOKEN_CATEGORIES, type SwapTokenCategory } from "@/utils/swap";
 import { demoFiat } from "@/utils/devSeedFiat";
 import { demoApproval } from "@/utils/devSeedApproval";
 import { demoPhones } from "@/utils/devSeedPhones";
+import { seedSchedules } from "@/utils/devSeedScheduled";
+import {
+  ClosesSchema,
+  ScheduleSchema,
+  UnsignedRunsSchema,
+  type Repeat,
+} from "@/utils/scheduled";
 import {
   FeedbackResponseSchema,
   SupportRequestResponseSchema,
@@ -2380,6 +2387,135 @@ class BackendClient {
       auth: true,
     });
     return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+  }
+
+  async scheduledTransfers() {
+    if (SEED_DEMO) return seedSchedules();
+    const raw = await this.request<unknown>("/scheduled-transfers", {
+      auth: true,
+    });
+    return z.object({ schedules: z.array(ScheduleSchema) }).parse(raw)
+      .schedules;
+  }
+
+  async scheduledTransfer(id: string) {
+    if (SEED_DEMO) {
+      const found = seedSchedules().find((s) => s.id === id);
+      if (found) return found;
+    }
+    return ScheduleSchema.parse(
+      await this.request<unknown>(
+        `/scheduled-transfers/${encodeURIComponent(id)}`,
+        { auth: true }
+      )
+    );
+  }
+
+  /** What each payment of a schedule costs on top of it, in the same token. */
+  async scheduledTransferFee(mint: string, amountRaw: string) {
+    if (SEED_DEMO) {
+      const fee = (BigInt(amountRaw) * 50n) / 10_000n;
+      return fee > 5_000_000n ? 5_000_000n : fee;
+    }
+    const query = new URLSearchParams({ mint, amountRaw });
+    const raw = await this.request<unknown>(
+      `/scheduled-transfers/fee?${query}`,
+      { auth: true }
+    );
+    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+  }
+
+  async createWalletSchedule(input: {
+    toAddress: string;
+    recipientLabel: string;
+    mint: string;
+    amountRaw: string;
+    repeat: Repeat;
+    startsAt: string;
+    timeZone: string;
+  }) {
+    return UnsignedRunsSchema.parse(
+      await this.request<unknown>("/scheduled-transfers", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify(input),
+      })
+    );
+  }
+
+  async createBankSchedule(input: {
+    recipientLabel: string;
+    routeId: string;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    bankName: string;
+    logoKey: string | null;
+    amountMinor: string;
+    currency: string;
+    repeat: Repeat;
+    startsAt: string;
+    timeZone: string;
+  }) {
+    return z.object({ scheduleId: z.string() }).parse(
+      await this.request<unknown>("/scheduled-transfers/bank", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify(input),
+      })
+    );
+  }
+
+  async approveScheduledRuns(
+    id: string,
+    runs: { runId: string; signedTxBase64: string }[]
+  ) {
+    await this.request<unknown>(
+      `/scheduled-transfers/${encodeURIComponent(id)}/approve`,
+      { auth: true, method: "POST", body: JSON.stringify({ runs }) }
+    );
+  }
+
+  async extendSchedule(id: string) {
+    return UnsignedRunsSchema.parse(
+      await this.request<unknown>(
+        `/scheduled-transfers/${encodeURIComponent(id)}/extend`,
+        { auth: true, method: "POST" }
+      )
+    );
+  }
+
+  async cancelSchedule(id: string) {
+    return ClosesSchema.parse(
+      await this.request<unknown>(
+        `/scheduled-transfers/${encodeURIComponent(id)}/cancel`,
+        { auth: true, method: "POST" }
+      )
+    ).closes;
+  }
+
+  async confirmScheduleCancel(
+    id: string,
+    closes: { runId: string; signedTxBase64: string }[]
+  ) {
+    await this.request<unknown>(
+      `/scheduled-transfers/${encodeURIComponent(id)}/cancel/confirm`,
+      { auth: true, method: "POST", body: JSON.stringify({ closes }) }
+    );
+  }
+
+  async retryScheduledRun(runId: string) {
+    await this.request<unknown>(
+      `/scheduled-transfers/runs/${encodeURIComponent(runId)}/retry`,
+      { auth: true, method: "POST" }
+    );
+  }
+
+  async scheduledBankSent(runId: string, fiatOrderId: string) {
+    await this.request<unknown>(
+      `/scheduled-transfers/runs/${encodeURIComponent(runId)}/bank-sent`,
+      { auth: true, method: "POST", body: JSON.stringify({ fiatOrderId }) }
+    );
   }
 
   /** POST /transfers/submit — backend forwards the signed transaction to

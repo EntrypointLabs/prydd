@@ -34,6 +34,7 @@ import { getUsdcMint } from "@/utils/cluster";
 import { trackFlow } from "@/utils/analytics";
 import { useBankSendRoute } from "@/hooks/useFiat";
 import type { BankRecipient, SendMode } from "./bankAccount";
+import type { ScheduleDraft } from "@/utils/scheduled";
 
 export interface SendFlowModalRef {
   present: () => void;
@@ -47,6 +48,8 @@ interface SendFlowModalProps {
   initialMint?: string;
   /** Opens straight on the amount step for this recipient, as a send link does. */
   linkRecipient?: { address: string; label: string } | null;
+  /** Set when the flow picks a payment to schedule rather than to send now. */
+  onSchedule?: (draft: ScheduleDraft) => void;
 }
 
 type Step = "Recipient" | "Amount";
@@ -56,7 +59,10 @@ const SCREEN_WIDTH = Dimensions.get("window").width;
 const springConfig = {};
 
 export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
-  ({ mode = "crypto", onClose, initialMint, linkRecipient }, ref) => {
+  (
+    { mode = "crypto", onClose, initialMint, linkRecipient, onSchedule },
+    ref
+  ) => {
     const snapPoints = useMemo(() => ["94%"], []);
     const palette = usePalette();
     const background =
@@ -233,6 +239,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
                       recipient={bankRecipient}
                       onBack={handleBack}
                       onClose={handleClose}
+                      onSchedule={onSchedule}
                     />
                   ) : (
                     <AmountStep
@@ -246,6 +253,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
                       }}
                       onBack={handleBack}
                       onClose={handleClose}
+                      onSchedule={onSchedule}
                     />
                   )}
                 </View>
