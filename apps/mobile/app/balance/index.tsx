@@ -24,7 +24,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
-import { GlassButton } from "@/components/ui/atoms/Glass";
+import { GlassButton, LIQUID_GLASS } from "@/components/ui/atoms/Glass";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -53,6 +53,9 @@ const ORIGIN = { x: 20, y: 120 };
 const CLOSED_SCALE = 0.72;
 const OPEN_SPRING = { damping: 19, stiffness: 210, mass: 0.9 };
 const CLOSE_MS = 180;
+// Shorter than the close: the glass starts dissolving a frame or two late,
+// once React has re-rendered, and the cards are all but gone by 130ms.
+const GLASS_DISSOLVE_MS = 130;
 const SLIDE_MS = 340;
 const CLOSE_BUTTON = 44;
 const HOLDINGS_SHOWN = 3;
@@ -94,6 +97,8 @@ export default function BalanceScreen() {
   // 1 with a card's pane, 2 with a token over that pane.
   const slide = useSharedValue(0);
   const [stack, setStack] = useState<Layer[]>([]);
+  const [leaving, setLeaving] = useState(false);
+  const closing = useSharedValue(0);
 
   useEffect(() => {
     progress.value = reduceMotion
@@ -106,6 +111,8 @@ export default function BalanceScreen() {
   const closeThen = useCallback(
     (leave: () => void) => {
       const timing = { duration: CLOSE_MS, easing: Easing.out(Easing.quad) };
+      setLeaving(true);
+      closing.value = 1;
       // An open pane is not on the fading layer, so it leaves the way it
       // came while the rest fades.
       slide.value = withTiming(0, timing);
@@ -113,7 +120,7 @@ export default function BalanceScreen() {
         if (finished) runOnJS(leave)();
       });
     },
-    [progress, slide]
+    [progress, slide, closing]
   );
   const close = useCallback(() => closeThen(goBack), [closeThen, goBack]);
   // Earn is a place to do things, not a balance to glance at, so it gets its
@@ -170,6 +177,13 @@ export default function BalanceScreen() {
 
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.6], [0, 1], "clamp"),
+  }));
+  // The close button arrives at full strength but leaves with the content,
+  // on the same curve.
+  const closeButtonStyle = useAnimatedStyle(() => ({
+    opacity: closing.value
+      ? interpolate(progress.value, [0, 0.5], [0, 1], "clamp")
+      : 1,
   }));
   const contentStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.5], [0, 1], "clamp"),
@@ -412,23 +426,31 @@ export default function BalanceScreen() {
             );
           })}
 
-          {/* On no animated layer at all: it holds still while the others
-          move, and its glass is never faded. */}
+          {/* On no animated layer: it holds still while the others move.
+          Liquid glass turns grey when faded, so on the way out its glass
+          dissolves and only the icon fades; the solid fallback just fades. */}
           <View className="absolute left-5" style={{ top: insets.top + 8 }}>
-            <GlassButton
-              radius={999}
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              onPress={close}
-              className="size-11 items-center justify-center rounded-full"
-              fallbackClassName="border border-foreground/[0.08] bg-card"
-            >
-              <Ionicons
-                name="close"
-                size={22}
-                color={palette.dark ? palette.foreground : "#0A0A0A"}
-              />
-            </GlassButton>
+            <Animated.View style={LIQUID_GLASS ? undefined : closeButtonStyle}>
+              <GlassButton
+                radius={999}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                onPress={close}
+                dissolveMs={leaving ? GLASS_DISSOLVE_MS : undefined}
+                className="size-11 items-center justify-center rounded-full"
+                fallbackClassName="border border-foreground/[0.08] bg-card"
+              >
+                <Animated.View
+                  style={LIQUID_GLASS ? closeButtonStyle : undefined}
+                >
+                  <Ionicons
+                    name="close"
+                    size={22}
+                    color={palette.dark ? palette.foreground : "#0A0A0A"}
+                  />
+                </Animated.View>
+              </GlassButton>
+            </Animated.View>
           </View>
         </View>
       </BottomSheetModalProvider>

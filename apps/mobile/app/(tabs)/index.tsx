@@ -1,9 +1,11 @@
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
+import { IconSymbol } from "@/components/ui/atoms/IconSymbol";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
 
 import { ScreenLayout } from "@/components/ui/layout";
 import { SendModal } from "@/components/ui/organisms/modals/SendModal";
@@ -32,6 +34,7 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useWalletName } from "@/hooks/useWalletName";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton, LIQUID_GLASS } from "@/components/ui/atoms/Glass";
+import { FlagWheel } from "@/components/ui/molecules/FlagWheel";
 import {
   StatusCarousel,
   type StatusItem,
@@ -54,6 +57,7 @@ import { resolveSendName } from "@/utils/pryddNames";
 import { NameLookupError } from "@/utils/solana";
 import type { SendMode } from "@/components/ui/organisms/send/bankAccount";
 import BalanceView from "@/components/BalanceView";
+import { BALANCE_MASK, BalanceMask } from "@/components/BalanceMask";
 import { cn } from "@/utils/cn";
 import {
   OnPhotoProvider,
@@ -73,8 +77,9 @@ import { apiClient } from "@/utils/apiClient";
 import { MY_NAME_KEY } from "@/utils/names";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
 
-// Lifts the 31pt header controls to a 47pt target without growing them.
-const HEADER_HIT_SLOP = 8;
+// The currencies someone can hold a bank account in, one flag each in the
+// header's account pill.
+const ACCOUNT_CURRENCIES = ["NGN"] as const;
 
 // The tab bar and the send button float over the content, anchored at
 // `insets.bottom + 8` from the screen edge and 50pt tall. ScreenLayout's
@@ -309,6 +314,22 @@ function HomeScreenContent() {
     delta && hasBalance && !hidden && Math.abs(delta.amount) >= 0.005
       ? delta.amount
       : null;
+  const toggleHidden = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setHidden((value) => !value);
+  };
+  // A long press hides the balance. VoiceOver reads the balance as one
+  // element, so the same toggle is offered there as an action.
+  const hideOnLongPress = {
+    onLongPress: toggleHidden,
+    accessibilityActions: [
+      {
+        name: "toggleHidden",
+        label: hidden ? "Show balances" : "Hide balances",
+      },
+    ],
+    onAccessibilityAction: toggleHidden,
+  };
 
   return (
     <OnPhotoProvider value={colorful}>
@@ -321,7 +342,7 @@ function HomeScreenContent() {
             ref={scrollRef}
             {...collapseOnScroll}
             // The scroll view clips what it draws, so it starts higher and
-            // pads back down: the hide-balance glass and its shadow get room
+            // pads back down: the account pill's glass and its shadow get room
             // above the first row instead of being cut flat at the edge.
             className="-mx-5 -mt-4 flex-1"
             contentContainerClassName="px-5 pt-4"
@@ -336,20 +357,32 @@ function HomeScreenContent() {
                   {walletName}
                 </TabHeaderText>
               </View>
+              {/* The fractional sizes are measured: a 72 by 46.7pt reference
+                  pill on a 440pt-wide screen, taken to the same share of a
+                  402pt one. The inner layer clips the flag wheel to the
+                  pill's outline; clipping the button would cut its shadow. */}
               <GlassButton
                 radius={999}
                 accessibilityRole="button"
-                accessibilityLabel={hidden ? "Show balances" : "Hide balances"}
-                hitSlop={HEADER_HIT_SLOP}
-                onPress={() => setHidden((value) => !value)}
-                className="h-9 w-9 items-center justify-center rounded-full"
-                fallbackClassName=""
+                accessibilityLabel="Account details"
+                onPress={() => {
+                  trackHomeAction("account_details");
+                  accountDetailsRef.current?.present();
+                }}
+                className="h-[42.6px] w-[65.8px] rounded-full"
               >
-                <Ionicons
-                  name={hidden ? "eye-off-outline" : "eye-outline"}
-                  size={20}
-                  color={S.colors.caption}
-                />
+                <View className="flex-1 flex-row items-center gap-[4.75px] overflow-hidden rounded-full pl-[11.65px]">
+                  <IconSymbol
+                    name="building.columns.fill"
+                    size={20.65}
+                    weight="medium"
+                    color={S.colors.ink}
+                  />
+                  <FlagWheel
+                    codes={ACCOUNT_CURRENCIES}
+                    className="size-[17.5px]"
+                  />
+                </View>
               </GlassButton>
             </View>
 
@@ -360,6 +393,7 @@ function HomeScreenContent() {
                     Total Balance
                   </Typography>
                   <HapticPressable
+                    {...hideOnLongPress}
                     className="flex-row items-center gap-1.5 self-start py-2"
                     onPress={() => {
                       void refetchBalances();
@@ -416,6 +450,7 @@ function HomeScreenContent() {
                           : `Total balance, $${totalDisplay}`
                     }
                     accessibilityHint="Shows what it is made of"
+                    {...hideOnLongPress}
                     onPress={() => {
                       trackHomeAction("balance");
                       router.push("/balance");
@@ -542,6 +577,7 @@ function HomeScreenContent() {
               >
                 <CountryAccountWidget
                   card={countryCard}
+                  hidden={hidden}
                   onAction={(action) => {
                     trackHomeAction(CARD_ACTION_FEATURES[action]);
                     router.push(CARD_ACTION_ROUTES[action]);
@@ -560,24 +596,6 @@ function HomeScreenContent() {
                 />
               </View>
             ) : null}
-
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel="Account details"
-              onPress={() => {
-                trackHomeAction("account_details");
-                accountDetailsRef.current?.present();
-              }}
-              className={cn(
-                "mb-6 flex-row items-center gap-1.5 self-center rounded-full px-5 py-3",
-                S.quietPill
-              )}
-            >
-              <Ionicons name="wallet-outline" size={17} color={S.colors.ink} />
-              <Typography weight="600" className={cn("text-sm", S.ink)}>
-                Account details
-              </Typography>
-            </HapticPressable>
           </ScrollView>
           <BankDetailsSheet ref={accountDetailsRef} variant="account" />
           <SendModal
@@ -636,14 +654,22 @@ function Amount({
   hidden,
   ...props
 }: React.ComponentProps<typeof BalanceView> & { hidden: boolean }) {
-  if (hidden || props.amount === "—") {
-    const { amount: _amount, rolling: _rolling, ...text } = props;
+  const { amount: _amount, rolling: _rolling, ...text } = props;
+  if (hidden) {
     return (
-      <Typography
-        {...text}
-        accessibilityLabel={hidden ? "Hidden" : "Balance unavailable"}
-      >
-        {hidden ? "••••" : "—"}
+      <View accessible accessibilityLabel="Hidden">
+        <BalanceMask
+          {...text}
+          rolling
+          fontSize={StyleSheet.flatten(text.style)?.fontSize ?? 40}
+        />
+      </View>
+    );
+  }
+  if (props.amount === "—") {
+    return (
+      <Typography {...text} accessibilityLabel="Balance unavailable">
+        —
       </Typography>
     );
   }
@@ -724,7 +750,7 @@ function localLabels(
   if (inDollars) {
     return {
       balanceLabel: hidden
-        ? "••••"
+        ? BALANCE_MASK
         : cashUsd !== null
           ? `$${formatMoney(cashUsd)}`
           : "$…",
@@ -733,7 +759,7 @@ function localLabels(
   }
   return {
     balanceLabel: hidden
-      ? "••••"
+      ? BALANCE_MASK
       : perUsd && cashUsd !== null
         ? formatLocalAmount(symbol, cashUsd, perUsd, currency)
         : `${symbol}…`,
