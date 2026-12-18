@@ -86,8 +86,11 @@ function bodyFor(
   const subject = LEAVES_KEYS_ALONE.has(kind ?? "")
     ? null
     : "who can access your Prydd account";
+  if (startedHere && !approved) {
+    return `${subject ? `This changes ${subject}. ` : ""}It hasn't been approved yet, so nothing happens until you finish it from its page in Settings. You can cancel it here.`;
+  }
   if (startedHere) {
-    return `${subject ? `This changes ${subject}. ` : ""}It takes effect after the delay below, and you can call it off at any point until then.`;
+    return `${subject ? `This changes ${subject}. ` : ""}It takes effect after the delay below, and you can cancel it at any point until then.`;
   }
   if (!approved) {
     return `${subject ? `A change to ${subject} has been started. ` : ""}It needs one more approval, and then waits 24 hours before it takes effect. You can reject it at any point until then.`;
@@ -108,6 +111,10 @@ export function PendingChangeModal({
   const palette = usePalette();
   const backgroundColor = palette.card;
   const remaining = useCountdown(executableAt);
+  // Their own change is cancelled and kept; somebody else's is rejected or
+  // recognised. The actions are the same either way.
+  const stopLabel = startedHere ? "Cancel this change" : "Reject this change";
+  const keepLabel = startedHere ? "Keep it" : "I recognise this";
 
   return (
     <Modal
@@ -152,7 +159,11 @@ export function PendingChangeModal({
               {remaining === null ? "STATUS" : "GOES THROUGH IN"}
             </Typography>
             <Typography weight="600" className="text-base text-foreground">
-              {remaining === null ? "Waiting for a second approval" : remaining}
+              {remaining !== null
+                ? remaining
+                : startedHere
+                  ? "Needs your approval"
+                  : "Waiting for a second approval"}
             </Typography>
           </View>
 
@@ -169,7 +180,7 @@ export function PendingChangeModal({
             onPress={onReject}
             disabled={rejecting}
             accessibilityRole="button"
-            accessibilityLabel="Reject this change"
+            accessibilityLabel={stopLabel}
             className={cn(
               "w-full items-center justify-center rounded-full bg-primary py-4",
               rejecting && "opacity-50"
@@ -182,7 +193,7 @@ export function PendingChangeModal({
                 weight="600"
                 className="text-base text-primary-foreground"
               >
-                Reject this change
+                {stopLabel}
               </Typography>
             )}
           </HapticPressable>
@@ -200,14 +211,14 @@ export function PendingChangeModal({
             onPress={onDismiss}
             disabled={rejecting}
             accessibilityRole="button"
-            accessibilityLabel="I recognise this"
+            accessibilityLabel={keepLabel}
             className="mt-3 items-center justify-center py-3"
           >
             <Typography
               weight="500"
               className="text-sm text-foreground opacity-60"
             >
-              I recognise this
+              {keepLabel}
             </Typography>
           </HapticPressable>
         </View>
