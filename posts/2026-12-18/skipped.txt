@@ -1,0 +1,18 @@
+Skipped 2026-12-18: fewer than 4 cards' worth of new features.
+
+Merged in the window (Africa/Lagos): #280, #279, #281.
+
+Candidates kept as real features (2):
+- #280 Account details pill in Home's header (bank glyph + currency flags, opens Account details)
+- #279 Home banners crossfade inside one card, with swipe and page dots
+
+Borderline (not counted, 1 at most):
+- #281 "Cancel this change" for your own pending change (new ability inside a PR titled as a fix)
+
+Cut:
+- #280 long press on Total Balance to hide/show balances: replaces the old eye toggle, not new
+- #280 X on Total Balance page staying on screen: bug fix
+- #281 Needs your approval wording, Finish approving, Passkey "Change on its way": fixes/clarity of existing flow
+- #281 double-tap guards on Send/Swap/payout: fix
+- #281 naira deposit tracker reopening, Show bank details, Start a new deposit: recovery behavior that was meant to work
+- #281 plain-language backend errors, retry screen instead of sign-out on network loss: fixes
