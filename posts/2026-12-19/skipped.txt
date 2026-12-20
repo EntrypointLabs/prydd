@@ -1,0 +1,4 @@
+Skipped 2026-12-19 (Africa/Lagos window 2026-12-18T23:00Z to 2026-12-19T23:00Z).
+Fewer than 4 cards' worth of shipped work. Candidates:
+- PR #284 "read a single cancel as the stop it is in the rotation spec": backend test change only. Cut: tests are not news.
+No other merges landed on main in the window.
