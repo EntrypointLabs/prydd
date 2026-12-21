@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import {
   LayoutChangeEvent,
+  Platform,
   Pressable,
   type StyleProp,
   StyleSheet,
@@ -84,6 +85,13 @@ const PRESS_DELAY_MS = 150;
  */
 const STILL = 0.02;
 const PRESS_EASING = Easing.out(Easing.quad);
+/**
+ * TalkBack's double tap arrives as "activate" once it is listed, instead of as
+ * a click on the pressable. iOS would list it as an extra rotor item, so there
+ * VoiceOver goes through onAccessibilityTap.
+ */
+const OPEN_ACTIONS =
+  Platform.OS === "android" ? [{ name: "activate" as const }] : undefined;
 
 interface StatusCarouselProps {
   /** The page for an Account known to hold nothing, or null. */
@@ -416,9 +424,13 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
             <Pressable
               accessibilityRole={showing.onPress ? "button" : undefined}
               accessibilityLabel={`${showing.title}. ${showing.subtitle}`}
-              // VoiceOver's double tap opens the banner directly, so it never
-              // depends on whether the last finger on the card was a swipe.
+              // A screen reader's double tap opens the banner directly, so it
+              // never depends on whether the last finger on the card swiped.
               onAccessibilityTap={showing.onPress}
+              accessibilityActions={OPEN_ACTIONS}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (nativeEvent.actionName === "activate") showing.onPress?.();
+              }}
               unstable_pressDelay={PRESS_DELAY_MS}
               onPressIn={pressIn}
               onPressOut={pressOut}
