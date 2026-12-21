@@ -1,0 +1,3 @@
+Skipped 2026-12-20 (Africa/Lagos window 2026-12-19T23:00Z to 2026-12-20T23:00Z).
+No PRs were merged to main in this window. Latest merge on main was #284 at 2026-12-18T23:56Z.
+Candidates: none, so fewer than 4 cards' worth.
