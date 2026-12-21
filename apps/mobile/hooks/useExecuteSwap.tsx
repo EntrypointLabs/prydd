@@ -34,6 +34,7 @@ import { apiClient } from "@/utils/apiClient";
 import { getSolanaConnection } from "@/utils/chainReads";
 import { isUserCanceledSign } from "@/utils/signing";
 import { isSwapQuoteExpired, type SwapQuote } from "@/utils/swap";
+import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { showToast } from "@/utils/toast";
 import { trackFlow } from "@/utils/analytics";
 import type { FlowProps } from "@prydd/analytics";
@@ -162,7 +163,15 @@ export function useExecuteSwap() {
                     amountRaw: payout.amountRaw,
                   },
                 }
-              : {}),
+              : quote.feeRaw !== "0"
+                ? {
+                    payment: {
+                      to: PRYDD_FEE_WALLET,
+                      mint: quote.outputMint,
+                      amountRaw: quote.feeRaw,
+                    },
+                  }
+                : {}),
           },
           lookupTables
         );

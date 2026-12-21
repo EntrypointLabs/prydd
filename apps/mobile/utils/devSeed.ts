@@ -12,6 +12,8 @@ import type {
   TransferListResponse,
   WalletResponse,
 } from "@/utils/apiClient";
+import { swapFee } from "@prydd/smart-account";
+import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
 
@@ -887,6 +889,7 @@ export function seedSwapQuote(body: {
   inputMint: string;
   outputMint: string;
   amountRaw: string;
+  fee?: boolean;
 }) {
   const pay = seedToken(body.inputMint);
   const receive = seedToken(body.outputMint);
@@ -896,7 +899,12 @@ export function seedSwapQuote(body: {
     Math.floor((usd / receive.usdPrice) * 10 ** receive.decimals)
   );
   const slippageBps = 50;
+  const floor = (out * BigInt(10_000 - slippageBps)) / 10_000n;
+  const charged = body.fee === true && receive.symbol !== "SOL";
   return {
+    ...(charged
+      ? { feeRaw: swapFee(floor).toString(), feeTo: PRYDD_FEE_WALLET }
+      : {}),
     quoteId: `demo-quote-${Date.now()}`,
     inputMint: body.inputMint,
     outputMint: body.outputMint,

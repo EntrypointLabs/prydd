@@ -43,6 +43,7 @@ import {
   type SwapToken,
 } from "@/utils/swap";
 import { flipSwapPair, useSwapPair, type SwapSide } from "@/utils/swapPair";
+import { SWAP_FEE_LABEL } from "@/utils/swapTerms";
 import { cn } from "@/utils/cn";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 
@@ -196,7 +197,10 @@ function SwapScreen() {
             // is worth knowing before topping up to make it.
             enabled: amountRaw !== "0",
           };
-  const { quote, isLoading, error } = useSwapQuote(priced);
+  const { quote, isLoading, error } = useSwapQuote({
+    ...priced,
+    fee: mode !== "sell",
+  });
 
   const { execute, isExecuting } = useExecuteSwap();
 
@@ -237,7 +241,7 @@ function SwapScreen() {
     const out =
       receiveToken.mint === usdcMint
         ? buyUsdcRaw
-        : (quote?.outAmountRaw ?? "0");
+        : (quote?.receiveAmountRaw ?? "0");
     if (out !== "0") {
       receiveDisplay = formatRawAmountShort(out, receiveToken.decimals);
       estimated = true;
@@ -248,7 +252,10 @@ function SwapScreen() {
       estimated = true;
     }
   } else if (quote) {
-    receiveDisplay = formatRawAmount(quote.outAmountRaw, receiveToken.decimals);
+    receiveDisplay = formatRawAmount(
+      quote.receiveAmountRaw,
+      receiveToken.decimals
+    );
   }
 
   const overBalance = mode !== "buy" && amountRaw !== "0" && !withinBalance;
@@ -431,9 +438,16 @@ function SwapScreen() {
           ) : quote && !mode ? (
             <Typography variant="body" className="text-foreground/30">
               At least{" "}
-              {formatRawAmount(quote.minOutAmountRaw, receiveToken.decimals)}{" "}
+              {formatRawAmount(
+                quote.minReceiveAmountRaw,
+                receiveToken.decimals
+              )}{" "}
               {receiveToken.symbol}
-              {quote.venue ? ` · via ${quote.venue}` : ""}
+              {quote.feeRaw !== "0"
+                ? ` · includes ${SWAP_FEE_LABEL} fee`
+                : quote.venue
+                  ? ` · via ${quote.venue}`
+                  : ""}
             </Typography>
           ) : null}
         </View>

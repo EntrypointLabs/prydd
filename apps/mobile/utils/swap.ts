@@ -58,6 +58,11 @@ export interface SwapQuote {
   outAmountRaw: string;
   /** The least the swap can settle at; below it, it fails and nothing moves. */
   minOutAmountRaw: string;
+  /** Prydd's fee, paid on in the same transaction. "0" when none is charged. */
+  feeRaw: string;
+  /** What lands with the Consumer: the amounts above less the fee. */
+  receiveAmountRaw: string;
+  minReceiveAmountRaw: string;
   slippageBps: number;
   /** Where the trade is routed, for display. */
   venue: string | null;

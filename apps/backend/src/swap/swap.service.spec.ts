@@ -516,6 +516,71 @@ describe('SwapService', () => {
     ).rejects.toBeInstanceOf(SwapQuoteExpiredError);
   });
 
+  describe('the swap fee', () => {
+    const feeWallet = feePayer.publicKey.toBase58();
+
+    it('takes half a percent of the least the swap settles at', async () => {
+      const { service } = setUp({});
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 50n) / 10_000n).toString(),
+      );
+      expect(quote.feeTo).toBe(feeWallet);
+      const prepared = await service.prepare('consumer', quote.quoteId);
+      const described = describeTransaction(prepared.unsignedTxBase64, {
+        addresses,
+      });
+      if (described.kind !== 'swap') throw new Error('not a swap');
+      expect(described.payment?.to.toBase58()).toBe(feeWallet);
+      expect(described.payment?.mint.toBase58()).toBe(USDC.toBase58());
+      expect(described.payment?.amount.toString()).toBe(quote.feeRaw);
+    });
+
+    it('charges nothing to a build that did not ask', async () => {
+      const { service } = setUp({});
+      const quote = await service.quote('consumer', solToUsdc);
+
+      expect(quote.feeRaw).toBeUndefined();
+      const prepared = await service.prepare('consumer', quote.quoteId);
+      const described = describeTransaction(prepared.unsignedTxBase64, {
+        addresses,
+      });
+      if (described.kind !== 'swap') throw new Error('not a swap');
+      expect(described.payment).toBeNull();
+    });
+
+    it('charges nothing when the swap ends in SOL', async () => {
+      const { service } = setUp({});
+      const quote = await service.quote('consumer', {
+        ...usdcToSol,
+        fee: true,
+      });
+
+      expect(quote.feeRaw).toBeUndefined();
+    });
+
+    it('leaves a payout to the partner alone', async () => {
+      const payee: SwapPayee = {
+        to: Keypair.generate().publicKey.toBase58(),
+        mint: USDC.toBase58(),
+        decimals: 6,
+        amountRaw: '1400000000',
+      };
+      const { service } = setUp({ payee });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        payout: true,
+        fee: true,
+      });
+
+      expect(quote.feeRaw).toBeUndefined();
+    });
+  });
+
   describe('an Account provisioned before Swap', () => {
     const BEFORE_SWAP = ABOVE_LIMIT_PROGRAM_ALLOWLIST.filter(
       (program) => !program.equals(JUPITER_PROGRAM_ID),
