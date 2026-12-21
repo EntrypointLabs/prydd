@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import {
   LayoutChangeEvent,
+  Pressable,
   type StyleProp,
   StyleSheet,
   View,
@@ -9,6 +10,7 @@ import {
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
+  Easing,
   Extrapolation,
   interpolate,
   ReduceMotion,
@@ -18,11 +20,17 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from "react-native-reanimated";
 import { runOnJS } from "react-native-worklets";
+import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 
-import HapticPressable from "@/components/ui/atoms/HapticPressable";
+import {
+  PRESS_IN_MS,
+  PRESS_OUT_MS,
+  PRESSED_SCALE,
+} from "@/components/ui/atoms/HapticPressable";
 import { useOnPhoto } from "@/components/ui/glass";
 import {
   STATUS_CARD_HEIGHT,
@@ -63,6 +71,19 @@ const SETTLE = {
 /** Seconds a release carries on for at UIScrollView's normal deceleration (0.998). */
 const PROJECTION = 0.998 / (1 - 0.998) / 1000;
 const RUBBER_BAND = 0.55;
+/**
+ * How long a finger rests on the card before it shows as pressed: the wait
+ * UIScrollView makes before handing a touch to what is under it, so the start
+ * of a swipe never looks like a press.
+ */
+const PRESS_DELAY_MS = 150;
+/**
+ * How far off its page a card can be and still read as settled: at 0.02 its
+ * words are at 96% and about a point from rest. A touch on a card further out
+ * than this catches it instead of opening it.
+ */
+const STILL = 0.02;
+const PRESS_EASING = Easing.out(Easing.quad);
 
 interface StatusCarouselProps {
   /** The page for an Account known to hold nothing, or null. */
@@ -115,6 +136,11 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   const position = useSharedValue(0);
   const dragFrom = useSharedValue(0);
   const grabX = useSharedValue(0);
+  // Whether the touch now on the card became a swipe, or caught a card still
+  // moving. Either way, lifting the finger opens nothing.
+  const swiped = useSharedValue(false);
+  const caught = useSharedValue(false);
+  const pressed = useSharedValue(0);
   const reduceMotion = useReducedMotion();
   const remaining = useCountdown(change?.executableAt ?? null);
 
@@ -274,15 +300,27 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     [last]
   );
 
+  const swipeable = banners.length > 1 && width > 0;
   const swipe = Gesture.Pan()
-    .enabled(banners.length > 1 && width > 0)
+    .enabled(swipeable)
     .activeOffsetX([-10, 10])
     .failOffsetY([-10, 10])
     // A banner still settling stops under the finger, so it can be caught.
     .onBegin(() => {
+      swiped.value = false;
+      caught.value =
+        Math.abs(position.value - Math.round(position.value)) > STILL;
       cancelAnimation(position);
     })
     .onStart((event) => {
+      // The press it might have been lets go as soon as it is a swipe, without
+      // waiting on React Native to cancel the pressable: on a device that
+      // cancel does not always arrive, and the release would open the banner.
+      swiped.value = true;
+      pressed.value = withTiming(0, {
+        duration: PRESS_OUT_MS,
+        easing: PRESS_EASING,
+      });
       const at = position.value;
       dragFrom.value =
         at < 0 ? unband(at) : at > last ? last + unband(at - last) : at;
@@ -327,11 +365,41 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     position.value = withSpring(next, SETTLE);
   };
 
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        scale: reduceMotion ? 1 : 1 - (1 - PRESSED_SCALE) * pressed.value,
+      },
+    ],
+  }));
+
   if (banners.length === 0) return null;
   // A page can disappear while it is showing, such as a payment just finished.
   const current = Math.min(page, last);
   const showing = banners[current];
   const drift = reduceMotion ? 0 : DRIFT * width;
+  const notAPress = () => swipeable && (swiped.value || caught.value);
+
+  const pressIn = () => {
+    if (notAPress() || !showing.onPress) return;
+    pressed.value = withTiming(1, {
+      duration: PRESS_IN_MS,
+      easing: PRESS_EASING,
+    });
+  };
+  const pressOut = () => {
+    pressed.value = withTiming(0, {
+      duration: PRESS_OUT_MS,
+      easing: PRESS_EASING,
+    });
+  };
+  // The tick waits for the press itself, not the touch: a touch here may be
+  // the start of a swipe, and a swipe should not feel like a tap.
+  const press = () => {
+    if (notAPress() || !showing.onPress) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    showing.onPress();
+  };
 
   return (
     <View style={style}>
@@ -344,37 +412,43 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
             setWidth(event.nativeEvent.layout.width)
           }
         >
-          <HapticPressable
-            accessibilityRole={showing.onPress ? "button" : undefined}
-            accessibilityLabel={`${showing.title}. ${showing.subtitle}`}
-            onPress={showing.onPress}
-            feedback={showing.onPress ? "impact" : "none"}
-            scaleOnPress={!!showing.onPress}
-            className="overflow-hidden rounded-[24px]"
-            style={{ height: STATUS_CARD_HEIGHT }}
-          >
-            {banners.map(({ key, art }, index) => (
-              <WashLayer
-                key={key}
-                index={index}
-                last={last}
-                position={position}
-              >
-                <Wash scene={art} />
-              </WashLayer>
-            ))}
-            {banners.map(({ key, title, subtitle, art }, index) => (
-              <FaceLayer
-                key={key}
-                index={index}
-                last={last}
-                position={position}
-                drift={drift}
-              >
-                <StatusCardFace title={title} subtitle={subtitle} art={art} />
-              </FaceLayer>
-            ))}
-          </HapticPressable>
+          <Animated.View style={pressStyle}>
+            <Pressable
+              accessibilityRole={showing.onPress ? "button" : undefined}
+              accessibilityLabel={`${showing.title}. ${showing.subtitle}`}
+              // VoiceOver's double tap opens the banner directly, so it never
+              // depends on whether the last finger on the card was a swipe.
+              onAccessibilityTap={showing.onPress}
+              unstable_pressDelay={PRESS_DELAY_MS}
+              onPressIn={pressIn}
+              onPressOut={pressOut}
+              onPress={press}
+              className="overflow-hidden rounded-[24px]"
+              style={{ height: STATUS_CARD_HEIGHT }}
+            >
+              {banners.map(({ key, art }, index) => (
+                <WashLayer
+                  key={key}
+                  index={index}
+                  last={last}
+                  position={position}
+                >
+                  <Wash scene={art} />
+                </WashLayer>
+              ))}
+              {banners.map(({ key, title, subtitle, art }, index) => (
+                <FaceLayer
+                  key={key}
+                  index={index}
+                  last={last}
+                  position={position}
+                  drift={drift}
+                >
+                  <StatusCardFace title={title} subtitle={subtitle} art={art} />
+                </FaceLayer>
+              ))}
+            </Pressable>
+          </Animated.View>
         </View>
       </GestureDetector>
 
