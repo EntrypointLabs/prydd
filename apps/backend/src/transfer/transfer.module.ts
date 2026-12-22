@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TransferController } from './transfer.controller';
 import { TransferService } from './transfer.service';
+import { JarSharesModule } from '../earn/jar-shares';
 import { SendLimitsModule } from './send-limits';
 import { AccountModule } from '../account/account.module';
 import { SolanaModule } from '../solana/solana.module';
@@ -36,6 +37,7 @@ import { PricesModule } from '../prices/prices.module';
     // Values a send in dollars at the moment it is submitted.
     PricesModule,
     SendLimitsModule,
+    JarSharesModule,
   ],
   controllers: [TransferController],
   providers: [TransferService],

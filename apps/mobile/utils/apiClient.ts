@@ -2470,6 +2470,7 @@ class BackendClient {
   }
 
   async createBankSchedule(input: {
+    id: string;
     recipientLabel: string;
     routeId: string;
     bankCode: string;

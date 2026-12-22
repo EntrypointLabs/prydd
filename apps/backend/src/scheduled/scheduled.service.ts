@@ -37,6 +37,7 @@ import {
 } from '../account/account.interface';
 import { type BuiltSpend, SpendService } from '../account/spend.service';
 import { ReconcilerService } from '../activity/reconciler.service';
+import { isJarReceipt } from '../earn/jar-shares';
 import { DbService } from '../db/db.service';
 import type { JobPass } from '../db/idle-job-gate';
 import {
@@ -125,6 +126,7 @@ export interface CreateWalletSchedule {
 }
 
 export interface CreateBankSchedule {
+  id?: string;
   recipientLabel: string;
   routeId: string;
   bankCode: string;
@@ -210,6 +212,13 @@ export class ScheduledTransfersService {
         message: 'toAddress is not a valid Solana address',
       });
     }
+    // A signed run goes out weeks later, when these shares may be a Jar's.
+    if (isJarReceipt(req.mint)) {
+      throw new BadRequestException({
+        code: 'UNSUPPORTED_MINT',
+        message: 'This token cannot be scheduled',
+      });
+    }
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
     if (account.vaultAddress === req.toAddress) {
@@ -279,30 +288,36 @@ export class ScheduledTransfersService {
   ): Promise<{ scheduleId: string }> {
     const startsAt = this.validStart(req.startsAt, req.timeZone);
     const smartAccountId = await this.smartAccountId(userId);
-    const [schedule] = await this.db.client
-      .insert(scheduledTransfers)
-      .values({
-        userId,
-        smartAccountId,
-        rail: 'bank',
-        recipientLabel: req.recipientLabel,
-        bank: {
-          routeId: req.routeId,
-          bankCode: req.bankCode,
-          accountNumber: req.accountNumber,
-          accountName: req.accountName,
-          bankName: req.bankName,
-          logoKey: req.logoKey ?? undefined,
-          amountMinor: parseAmount(req.amountMinor).toString(),
-          currency: req.currency,
-        },
-        repeat: req.repeat,
-        startsAt,
-        timeZone: req.timeZone,
-      })
-      .returning();
-    await this.queueBankRuns(schedule);
-    return { scheduleId: schedule.id };
+    const scheduleId = req.id ?? createId();
+    await this.db.client.transaction(async (tx) => {
+      const [schedule] = await tx
+        .insert(scheduledTransfers)
+        .values({
+          id: scheduleId,
+          userId,
+          smartAccountId,
+          rail: 'bank',
+          recipientLabel: req.recipientLabel,
+          bank: {
+            routeId: req.routeId,
+            bankCode: req.bankCode,
+            accountNumber: req.accountNumber,
+            accountName: req.accountName,
+            bankName: req.bankName,
+            logoKey: req.logoKey ?? undefined,
+            amountMinor: parseAmount(req.amountMinor).toString(),
+            currency: req.currency,
+          },
+          repeat: req.repeat,
+          startsAt,
+          timeZone: req.timeZone,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (schedule) await this.queueBankRuns(schedule, tx);
+    });
+    await this.owned(userId, scheduleId);
+    return { scheduleId };
   }
 
   /**
@@ -1698,9 +1713,12 @@ export class ScheduledTransfersService {
     `);
   }
 
-  private async queueBankRuns(schedule: ScheduleRow): Promise<void> {
+  private async queueBankRuns(
+    schedule: ScheduleRow,
+    db: Tx | DbService['client'] = this.db.client,
+  ): Promise<void> {
     if (schedule.status !== 'active') return;
-    const runs = await this.runsOf(schedule.id);
+    const runs = await this.runsOf(schedule.id, db);
     if (schedule.repeat === 'once' && runs.length > 0) return;
     const waiting = runs.filter((r) =>
       ['approved', 'due'].includes(r.status),
@@ -1709,7 +1727,7 @@ export class ScheduledTransfersService {
     let next = Math.max(-1, ...runs.map((r) => r.sequence)) + 1;
     const now = new Date();
     for (let i = waiting; i < target; i++, next++) {
-      await this.db.client
+      await db
         .insert(scheduledTransferRuns)
         .values({
           scheduleId: schedule.id,

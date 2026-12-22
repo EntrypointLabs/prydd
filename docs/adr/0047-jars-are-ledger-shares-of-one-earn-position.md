@@ -32,6 +32,9 @@ Chosen option: **"Ledger shares of the existing Earn position"**, because it reu
 - Plain Earn leaves Jar shares out of its balance, its withdrawals and its earnings. A withdrawal from plain Earn or from a Jar reserves the other side's shares, and the phone checks that the shares left behind match what the server says it reserved.
 - Breaking a kept Jar early adds one USDC TransferChecked from the vault to the fee payer's USDC account, inside the redemption's revoke policy call. It is part of the two-key approval and the transaction fails as a whole if the transfer cannot land, so the redemption cannot happen without the charge. The phone agrees only to a charge at or under the estimate it showed.
 
+- Every withdrawal is checked again when it is submitted, one at a time per Consumer, against the shares the vault holds less what Jars own and what unconfirmed moves have spoken for. Two approved together can never both take the same shares. An unconfirmed move lets go of its shares only once its transaction can no longer land.
+- While a Jar owns any of the receipt, Prydd will not send, swap or schedule that token. It leaves only through its Jar, where the charge is taken.
+
 ### Consequences
 
 - ✅ **Good:** Existing Accounts get Jars with no settings change and no new signer.

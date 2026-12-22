@@ -1092,19 +1092,40 @@ export class EarnService {
       await this.prepared.set(key, pin, 60 * 60 * 24 * 30);
     }
     const account = await this.account(userId);
-    await this.records.pending({
-      userId,
-      signature: pin.signature!,
-      wire: pin.wire,
-      vault: account.addresses.vault.toBase58(),
-      provider: pin.quote.provider,
-      mint: pin.quote.mint ?? USDC,
-      action: pin.quote.action,
-      messageHash: key,
-      quote: { ...pin.quote },
-      blockHeight: pin.blockHeight,
-      jarId: pin.quote.jarId ?? null,
-    });
+    let sharesHeld: bigint | undefined;
+    if (
+      pin.quote.action === 'redeem' &&
+      EarnService.isJarPosition({
+        provider: pin.quote.provider,
+        mint: pin.quote.mint ?? USDC,
+      })
+    ) {
+      const { receipt, tokenProgram } = earnAsset(pin.quote.provider, 'USDC');
+      // The balance first: a deposit that lands in between is then counted
+      // among the Jars' shares without being counted in the balance.
+      sharesHeld = await this.tokenBalance(
+        account.addresses.vault,
+        receipt,
+        tokenProgram,
+      );
+      await this.records.reconcile(userId, this.rpc);
+    }
+    await this.records.pending(
+      {
+        userId,
+        signature: pin.signature!,
+        wire: pin.wire,
+        vault: account.addresses.vault.toBase58(),
+        provider: pin.quote.provider,
+        mint: pin.quote.mint ?? USDC,
+        action: pin.quote.action,
+        messageHash: key,
+        quote: { ...pin.quote },
+        blockHeight: pin.blockHeight,
+        jarId: pin.quote.jarId ?? null,
+      },
+      sharesHeld,
+    );
     try {
       await this.solana.sendRawTransaction(pin.wire);
     } catch {
