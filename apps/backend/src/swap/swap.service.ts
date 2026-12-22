@@ -6,6 +6,7 @@ import {
   TransactionInstruction,
   VersionedTransaction,
 } from '@solana/web3.js';
+import { getBase58Decoder } from '@solana/kit';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   readTransaction,
@@ -18,7 +19,9 @@ import {
   describeTransaction,
   JUPITER_PROGRAM_ID,
   minimumAmountOut,
+  PLUS_SWAP_FEE_BPS,
   ROUTE_TERMS_UNREADABLE,
+  SWAP_FEE_BPS,
   TOKEN_PROGRAM_ID,
   VENUE_TAKES_VAULT_SIGNATURE,
   swapFee,
@@ -31,6 +34,7 @@ import {
 import { AccountCreationError } from '../account/account.errors';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
+import { PlusService } from '../plus/plus.service';
 import {
   ABOVE_LIMIT_POLICY_SEED,
   SQUADS_ACCOUNT_STORE,
@@ -160,6 +164,7 @@ export class SwapService {
     @Inject(PREPARED_TX_STORE) private readonly prepared: PreparedTxStore,
     @Inject(SWAP_RECORDS) private readonly records: SwapRecords,
     @Inject(SWAP_PAYEES) private readonly payees: SwapPayees,
+    private readonly plus: PlusService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {}
 
@@ -198,6 +203,10 @@ export class SwapService {
       request.fee === true &&
       !request.payout &&
       !new PublicKey(request.outputMint).equals(WRAPPED_SOL_MINT);
+    const feeBps =
+      charged && request.plusFee === true && (await this.plus.isMember(userId))
+        ? PLUS_SWAP_FEE_BPS
+        : SWAP_FEE_BPS;
 
     let refusal = 'No route for this pair';
     const avoid = new Set<string>();
@@ -223,7 +232,7 @@ export class SwapService {
       }
       // An exact-in quote for another amount is another trade.
       if (price.amountInRaw !== request.amountRaw) break;
-      const feeRaw = charged ? feeOn(price) : 0n;
+      const feeRaw = charged ? feeOn(price, feeBps) : 0n;
       const feePayment =
         feeRaw > 0n ? await this.feePayment(price, feeRaw) : undefined;
       try {
@@ -708,9 +717,22 @@ export class SwapService {
       throw new SwapMismatchError('the swap is missing a signature');
     }
 
+    // Labelled before it can land. Unlabelled, a swap's outgoing leg reads as
+    // a payment out, which Activity shows and Prydd Plus counts as spending.
+    // Signing twice is safe: the fee payer's signature over the same message
+    // is the same signature, so the label matches whatever lands.
+    const sponsored = await this.authority.signTransaction?.(signedTxBase64);
+    if (sponsored) {
+      const signed = readTransaction(Buffer.from(sponsored, 'base64'));
+      await this.records.record({
+        ...prepared,
+        signature: getBase58Decoder().decode(signed.signatures[0]),
+      });
+    }
+
     let signature: string;
     try {
-      signature = await this.authority.signAndSend(signedTxBase64);
+      signature = await this.authority.signAndSend(sponsored ?? signedTxBase64);
     } catch (err) {
       this.analytics?.capture(
         'server_swap_failed',
@@ -731,13 +753,16 @@ export class SwapService {
       { consumerId: userId },
       this.analyticsProps(prepared),
     );
-    // The swap is already on its way, so a label that fails to save costs
-    // Activity a word and must not turn a broadcast swap into an error.
-    await this.records.record({ ...prepared, signature }).catch((cause) => {
-      this.logger.warn(
-        `swap.record_failed signature=${signature}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
-    });
+    if (!sponsored) {
+      // A signer that cannot sign apart from sending leaves only this: the
+      // swap is already on its way, so a label that fails to save must not
+      // turn a broadcast swap into an error.
+      await this.records.record({ ...prepared, signature }).catch((cause) => {
+        this.logger.warn(
+          `swap.record_failed signature=${signature}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      });
+    }
     return { signature };
   }
 
@@ -798,9 +823,10 @@ interface SwapPair {
   unwrapOutput: boolean;
 }
 
-function feeOn(price: SwapPrice): bigint {
+function feeOn(price: SwapPrice, bps: bigint): bigint {
   return swapFee(
     minimumAmountOut(BigInt(price.amountOutRaw), price.slippageBps),
+    bps,
   );
 }
 

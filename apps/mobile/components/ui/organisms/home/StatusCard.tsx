@@ -15,13 +15,18 @@ import {
   type StatusScene,
 } from "@/components/ui/atoms/StatusIllustration";
 import { Typography } from "@/components/ui/atoms/Typography";
+import { PlusCard } from "@/components/plus/PlusCard";
+import { cn } from "@/utils/cn";
 
 /** The illustration's own proportions, 240 by 160. */
 const ART_WIDTH = 88;
 export const STATUS_CARD_HEIGHT = 80;
 
 /** Each scene's wash, light to deep, so pages read apart as they swipe past. */
-type StatusArt = StatusScene | "name" | "invite" | "convert";
+type StatusArt = StatusScene | "name" | "invite" | "convert" | "plus";
+
+/** Plus is the one dark banner, in the black it wears everywhere else. */
+const DARK: ReadonlySet<StatusArt> = new Set(["plus"]);
 
 const WASH: Record<StatusArt, [string, string, string]> = {
   "empty-account": ["#E3E9ED", "#D3DDE3", "#C3D1D9"],
@@ -34,6 +39,7 @@ const WASH: Record<StatusArt, [string, string, string]> = {
   name: ["#F5E7DA", "#EEDAC6", "#E5C9AD"],
   invite: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   convert: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
+  plus: ["#3A3A3F", "#1F1F23", "#111114"],
 };
 
 export interface StatusCardProps {
@@ -54,25 +60,41 @@ export function StatusCardFace({
   subtitle,
   art,
 }: Omit<StatusCardProps, "onPress">) {
+  const dark = DARK.has(art);
   return (
     <View className="flex-1 flex-row items-center pl-5 pr-4">
       <View className="flex-1 pr-2">
         <Typography
           weight="500"
-          className="text-[18px] leading-[23px] tracking-[-0.2px] text-[#0E0F0C]"
+          className={cn(
+            "text-[18px] leading-[23px] tracking-[-0.2px]",
+            dark ? "text-white" : "text-[#0E0F0C]"
+          )}
           numberOfLines={1}
         >
           {title}
         </Typography>
         <Typography
           weight="500"
-          className="mt-0.5 text-[13px] leading-[17px] text-[#0E0F0C]/65"
+          className={cn(
+            "mt-0.5 text-[13px] leading-[17px]",
+            dark ? "text-white/65" : "text-[#0E0F0C]/65"
+          )}
           numberOfLines={1}
         >
           {subtitle}
         </Typography>
       </View>
-      {art === "name" || art === "invite" || art === "convert" ? (
+      {art === "plus" ? (
+        <View
+          className="items-center justify-center"
+          style={{ width: ART_WIDTH, height: STATUS_CARD_HEIGHT }}
+        >
+          <View className="-rotate-12">
+            <PlusCard width={64} />
+          </View>
+        </View>
+      ) : art === "name" || art === "invite" || art === "convert" ? (
         <Illustration name={art} size={ART_WIDTH} />
       ) : (
         <StatusIllustration scene={art} width={ART_WIDTH} />
@@ -100,7 +122,11 @@ export function Wash({ scene }: { scene: StatusArt }) {
             <Stop offset="1" stopColor={deep} />
           </LinearGradient>
           <RadialGradient id={`${id}-bloom`} cx="0.5" cy="0.5" r="0.5">
-            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.75} />
+            <Stop
+              offset="0"
+              stopColor="#FFFFFF"
+              stopOpacity={DARK.has(scene) ? 0.16 : 0.75}
+            />
             <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
           </RadialGradient>
         </Defs>

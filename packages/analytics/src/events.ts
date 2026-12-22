@@ -63,6 +63,8 @@ type NamedEvents = {
   // Mobile: engagement
   feature_opened: { feature: string; source?: string };
   coming_soon_tapped: { feature: string };
+  plus_unlocked_shown: Record<string, never>;
+  plus_spend_tapped: { spent_bucket: AmountBucket };
   nudge_tapped: { nudge: string };
   nudge_dismissed: { nudge: string };
   receive_details_copied: { kind: "address" | "account_number" | "link" };

@@ -22,6 +22,7 @@ import { useBalanceDelta, useBalanceHistory } from "@/hooks/useBalanceHistory";
 import { useEarnHeadlineApy, useEarnPosition } from "@/hooks/useEarn";
 import { useInvestments } from "@/hooks/useInvestments";
 import { useSendGate } from "@/hooks/useSendGate";
+import { usePlus, usePlusWelcome } from "@/hooks/usePlus";
 import { formatMoney, selectPortfolioTotal } from "@/utils/balances";
 import { useBalances } from "@/hooks/useBalances";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
@@ -98,6 +99,7 @@ const CARD_DROP = 12;
 
 const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
   tour: { art: "phone" },
+  plus: { art: "plus" },
   "prydd-name": { art: "name" },
   "invite-friends": { art: "invite" },
   "pay-with-any-token": { art: "convert" },
@@ -257,9 +259,12 @@ function HomeScreenContent() {
   });
   const otherAssets = useOtherAssets();
   const earnHeadlineApy = useEarnHeadlineApy();
+  const plus = usePlus();
+  usePlusWelcome(!isSendModalVisible && !isReceiveModalVisible);
   const nudges: StatusItem[] = homeNudges({
     tourPending:
       guideNudgesEnabled && tourSeen === false && sessionTier === "full",
+    plus: hasFullAccount && plus.isSuccess ? plus.data : null,
     canCreatePryddName:
       hasFullAccount &&
       myName.isSuccess &&
@@ -289,6 +294,9 @@ function HomeScreenContent() {
       switch (nudge.key) {
         case "tour":
           requestHomeTour();
+          return;
+        case "plus":
+          router.push("/plus" as never);
           return;
         case "prydd-name":
           router.push("/name");

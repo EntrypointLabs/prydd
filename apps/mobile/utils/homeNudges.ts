@@ -1,8 +1,10 @@
 import type { OtherAssetsStatus } from "@/utils/apiClient";
 import { formatRateLabel } from "@/utils/displayRates";
+import { formatUsd, plusRemainingUsd, type PlusStatus } from "@/utils/plus";
 
 export type NudgeKey =
   | "tour"
+  | "plus"
   | "prydd-name"
   | "invite-friends"
   | "pay-with-any-token"
@@ -18,6 +20,8 @@ export interface Nudge {
 export interface NudgeInputs {
   /** The Home tour is on offer and has not been taken on this install. */
   tourPending: boolean;
+  /** Plus standing, once known. Members are not offered it. */
+  plus: PlusStatus | null;
   canCreatePryddName: boolean;
   canInviteFriends: boolean;
   otherAssetsState: OtherAssetsStatus["state"] | undefined;
@@ -42,6 +46,16 @@ export function homeNudges(input: NudgeInputs): Nudge[] {
       key: "tour",
       title: "New here? Take the tour",
       subtitle: "Four quick stops around Home",
+    });
+  }
+  if (input.plus && !input.plus.member) {
+    nudges.push({
+      key: "plus",
+      title: "Get Prydd Plus",
+      subtitle:
+        input.plus.spentUsd > 0
+          ? `${formatUsd(plusRemainingUsd(input.plus))} to go for free transfers`
+          : `Spend ${formatUsd(input.plus.thresholdUsd)}, get free transfers`,
     });
   }
   if (input.canCreatePryddName) {

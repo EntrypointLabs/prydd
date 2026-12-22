@@ -11,6 +11,8 @@ export const SwapQuoteRequestSchema = z.object({
   payout: z.boolean().optional(),
   /** Ask for the swap fee. Builds that cannot check it leave this out. */
   fee: z.boolean().optional(),
+  /** This build checks a Prydd Plus member's lower fee too. */
+  plusFee: z.boolean().optional(),
 });
 export type SwapQuoteRequest = z.infer<typeof SwapQuoteRequestSchema>;
 

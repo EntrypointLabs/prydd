@@ -1,3 +1,4 @@
+import { getBase58Decoder } from '@solana/kit';
 import type { ConfigService } from '@nestjs/config';
 import {
   Keypair,
@@ -28,6 +29,7 @@ import {
   SwapQuoteExpiredError,
   SwapUnavailableError,
 } from './swap.errors';
+import type { PlusService } from '../plus/plus.service';
 import type { SwapPayee } from './swap-payees';
 import type {
   SwapChain,
@@ -103,6 +105,9 @@ function setUp({
   unsignable = 'none' as 'none' | 'multi-hop' | 'every' | 'whirlpool',
   runs = [] as ('price-moved' | 'fails')[],
   payee = null as SwapPayee | null,
+  plusMember = false,
+  signsApart = false,
+  recordFails = false,
 }: {
   env?: Record<string, unknown>;
   allowed?: PublicKey[];
@@ -113,6 +118,12 @@ function setUp({
   runs?: ('price-moved' | 'fails')[];
   /** The payout order `payout-order` resolves to, for the Consumer only. */
   payee?: SwapPayee | null;
+  /** Whether the Consumer is on Prydd Plus. */
+  plusMember?: boolean;
+  /** Whether the fee payer can sign without sending, as the real one can. */
+  signsApart?: boolean;
+  /** Whether saving the swap's label fails. */
+  recordFails?: boolean;
 } = {}) {
   const values: Record<string, unknown> = {
     SOLANA_CLUSTER: 'mainnet',
@@ -226,12 +237,20 @@ function setUp({
   };
 
   const sent: string[] = [];
+  const steps: string[] = [];
   const authority: SettlementAuthoritySigner = {
     address: feePayer.publicKey.toBase58(),
     signAndSend: (wire) => {
+      steps.push('send');
       sent.push(wire);
       return Promise.resolve('signature');
     },
+    ...(signsApart
+      ? {
+          signTransaction: (wire: string) =>
+            Promise.resolve(sign(wire, [feePayer])),
+        }
+      : {}),
   };
 
   const recorded: SwapRecord[] = [];
@@ -245,6 +264,8 @@ function setUp({
       prepared,
       {
         record: (swap) => {
+          steps.push('record');
+          if (recordFails) return Promise.reject(new Error('database down'));
           recorded.push(swap);
           return Promise.resolve();
         },
@@ -255,10 +276,14 @@ function setUp({
             userId === 'consumer' && orderId === 'payout-order' ? payee : null,
           ),
       },
+      {
+        isMember: () => Promise.resolve(plusMember),
+      } as unknown as PlusService,
     ),
     kept,
     sent,
     recorded,
+    steps,
   };
 }
 
@@ -563,6 +588,50 @@ describe('SwapService', () => {
       ).toBe(quote.amountOutRaw);
     });
 
+    it('takes a quarter of a percent from a Prydd Plus member', async () => {
+      const { service } = setUp({ plusMember: true });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+        plusFee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 25n) / 10_000n).toString(),
+      );
+      const prepared = await service.prepare('consumer', quote.quoteId);
+      const described = describeTransaction(prepared.unsignedTxBase64, {
+        addresses,
+      });
+      if (described.kind !== 'swap') throw new Error('not a swap');
+      expect(described.payment?.amount.toString()).toBe(quote.feeRaw);
+    });
+
+    it('keeps the full fee for a member on a build that cannot check the lower one', async () => {
+      const { service } = setUp({ plusMember: true });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 50n) / 10_000n).toString(),
+      );
+    });
+
+    it('keeps the full fee for someone not on Plus', async () => {
+      const { service } = setUp({ plusMember: false });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+        plusFee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 50n) / 10_000n).toString(),
+      );
+    });
+
     it('charges nothing to a build that did not ask', async () => {
       const { service } = setUp({});
       const quote = await service.quote('consumer', solToUsdc);
@@ -707,8 +776,8 @@ describe('SwapService', () => {
   });
 
   describe('submit', () => {
-    async function prepared() {
-      const context = setUp();
+    async function prepared(options: Parameters<typeof setUp>[0] = {}) {
+      const context = setUp(options);
       const quote = await context.service.quote('consumer', usdcToSol);
       const { unsignedTxBase64 } = await context.service.prepare(
         'consumer',
@@ -741,6 +810,38 @@ describe('SwapService', () => {
       await expect(service.submit('consumer', signed)).rejects.toBeInstanceOf(
         SwapMismatchError,
       );
+    });
+
+    it('labels the swap before it can land', async () => {
+      const { service, sent, recorded, steps, unsignedTxBase64 } =
+        await prepared({ signsApart: true });
+      const signed = sign(unsignedTxBase64, [primary, approval]);
+      const sponsored = sign(signed, [feePayer]);
+      await service.submit('consumer', signed);
+
+      expect(steps).toEqual(['record', 'send']);
+      expect(sent).toEqual([sponsored]);
+      const tx = VersionedTransaction.deserialize(
+        Buffer.from(sponsored, 'base64'),
+      );
+      expect(recorded).toEqual([
+        expect.objectContaining({
+          signature: getBase58Decoder().decode(tx.signatures[0]),
+        }),
+      ]);
+    });
+
+    it('sends nothing when the label cannot be saved', async () => {
+      const { service, sent, unsignedTxBase64 } = await prepared({
+        signsApart: true,
+        recordFails: true,
+      });
+      const signed = sign(unsignedTxBase64, [primary, approval]);
+
+      await expect(service.submit('consumer', signed)).rejects.toThrow(
+        'database down',
+      );
+      expect(sent).toEqual([]);
     });
 
     it('refuses a swap one signature short', async () => {

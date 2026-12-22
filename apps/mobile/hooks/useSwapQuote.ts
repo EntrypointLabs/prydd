@@ -50,7 +50,9 @@ export function useSwapQuote({
         inputMint,
         outputMint,
         amountRaw: debouncedAmount,
-        ...(fee ? { fee } : {}),
+        // Asked alongside the fee by every build that can check a member's
+        // rate; the server charges it only to members.
+        ...(fee ? { fee, plusFee: true } : {}),
       };
       const quote = bindSwapQuote(
         request,

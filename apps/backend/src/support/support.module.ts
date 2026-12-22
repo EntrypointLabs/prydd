@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MailModule } from '../mail/mail.module';
+import { PlusModule } from '../plus/plus.module';
 import {
   DrizzleSupportRequestStore,
   SUPPORT_REQUEST_STORE,
@@ -10,7 +11,7 @@ import { SupportService } from './support.service';
 @Module({
   // MailModule provides the mailer a request is copied to the team with. The
   // service is exported for the ops console, which closes requests.
-  imports: [MailModule],
+  imports: [MailModule, PlusModule],
   controllers: [SupportController],
   providers: [
     { provide: SUPPORT_REQUEST_STORE, useClass: DrizzleSupportRequestStore },

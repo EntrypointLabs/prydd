@@ -14,6 +14,10 @@ _Avoid_: wallet, app
 An everyday person using Prydd. Not crypto-native.
 _Avoid_: user, trader, holder, wallet user
 
+**Plus**:
+The membership a **Consumer** earns once their confirmed **Spends** add up to $100 (moving money into their own vault or wallet, Earn deposits and plain swaps do not count, since the money stays theirs; a sale to a bank counts what reached the bank). It is never bought and never lapses. It raises the free new-recipient **Sends** from 3 to 10 a day, halves the swap fee to 0.25%, and marks their support emails for priority. Prydd works it out from their **Activity**; nothing is stored to switch it on.
+_Avoid_: premium, subscription, tier, VIP
+
 ### Identity
 
 **Account**:
