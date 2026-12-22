@@ -52,7 +52,13 @@ import { Footnote, PillButton } from "@/components/ui/kit";
 import { useSendExecutor, type SendStart } from "@/hooks/useSendExecutor";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 import { useContacts } from "@/hooks/useContacts";
-import { pressAmountKey, sendCheck, withContacts } from "@/utils/sendCheck";
+import {
+  checkedHistory,
+  pressAmountKey,
+  sendCheck,
+  withContacts,
+  type RecipientHistory,
+} from "@/utils/sendCheck";
 import { SendReview, type SendReviewDetails } from "./SendReview";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
@@ -96,6 +102,12 @@ export default function AmountStep(props: AmountStepProps) {
   ) : (
     <View className="flex-1" />
   );
+}
+
+/** What a send was agreed on. */
+interface SendTerms {
+  feeRaw: bigint;
+  history: RecipientHistory;
 }
 
 /** Shown before the balance loads, and when no dollars are held. */
@@ -177,40 +189,75 @@ function CryptoAmountStep({
       }
     );
 
-  const checkThenSend = async (typed: string): Promise<SendStart> => {
-    const amount = typed.replace(/\.$/, "");
-    const known = about.data ?? (await about.refetch()).data;
-    const history = withContacts(
-      recipient,
-      known ?? { paidBefore: null, resembles: null },
-      contacts.map((contact) => contact.address)
-    );
-    const agreedFeeRaw = known?.feeRaw ?? 0n;
-    const check = sendCheck(
-      history,
-      price === null ? null : Number(amount) * price
-    );
-    if (check === "none") return send(amount, agreedFeeRaw);
-    setReview({
+  const lookUp = async (): Promise<SendTerms> => {
+    const latest = about.data && !about.isError ? about : await about.refetch();
+    return {
+      feeRaw: latest.data?.feeRaw ?? 0n,
+      history: withContacts(
+        recipient,
+        checkedHistory(latest),
+        contacts.map((contact) => contact.address)
+      ),
+    };
+  };
+
+  const reviewOf = (amount: string, terms: SendTerms): SendReviewDetails => {
+    const usd = price === null ? null : Number(amount) * price;
+    return {
       amount,
       token,
       worth: isDollars ? undefined : worthOf?.(amount),
       recipient,
       name,
-      history,
-      retype: check === "retype",
-      fee:
-        agreedFeeRaw > 0n
-          ? {
-              charged: dollars(agreedFeeRaw, token.decimals),
-              theyGet: dollars(
-                BigInt(toRawAmount(amount, token.decimals)) - agreedFeeRaw,
-                token.decimals
-              ),
-            }
-          : undefined,
-      send: () => send(amount, agreedFeeRaw),
-    });
+      history: terms.history,
+      retype: sendCheck(terms.history, usd) === "retype",
+      fee: feeOn(amount, terms.feeRaw),
+      send: () => sendReviewed(amount, terms),
+    };
+  };
+
+  const feeOn = (amount: string, charged: bigint) =>
+    charged > 0n
+      ? {
+          charged: dollars(charged, token.decimals),
+          theyGet: dollars(
+            BigInt(toRawAmount(amount, token.decimals)) - charged,
+            token.decimals
+          ),
+        }
+      : undefined;
+
+  const sendReviewed = async (
+    amount: string,
+    terms: SendTerms
+  ): Promise<SendStart> => {
+    const start = await send(amount, terms.feeRaw);
+    if (start.status !== "failed") return start;
+    const latest = await about.refetch();
+    if (!latest.isSuccess || latest.data.feeRaw === terms.feeRaw) return start;
+    const { feeRaw: newFeeRaw } = latest.data;
+    // The pad says what the smallest send is now.
+    if (BigInt(toRawAmount(amount, token.decimals)) <= newFeeRaw) {
+      setReview(null);
+      return start;
+    }
+    setReview(reviewOf(amount, { ...terms, feeRaw: newFeeRaw }));
+    const fee = feeOn(amount, newFeeRaw);
+    return {
+      status: "failed",
+      reason: fee
+        ? `The new recipient fee is now ${fee.charged}. They get ${fee.theyGet}.`
+        : "There is no fee on this send any more. They get the full amount.",
+    };
+  };
+
+  const checkThenSend = async (typed: string): Promise<SendStart> => {
+    const amount = typed.replace(/\.$/, "");
+    const terms = await lookUp();
+    const usd = price === null ? null : Number(amount) * price;
+    if (sendCheck(terms.history, usd) === "none")
+      return send(amount, terms.feeRaw);
+    setReview(reviewOf(amount, terms));
     return { status: "cancelled" };
   };
 
