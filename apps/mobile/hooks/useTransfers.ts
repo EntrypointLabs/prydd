@@ -10,6 +10,7 @@ import { showToast } from "@/utils/toast";
 import { arrivalLabel } from "@/utils/activity";
 import { fetchTransferRowsFromChain } from "@/utils/chainReads";
 import { useAuth } from "@/contexts/AuthContext";
+import { PLUS_QUERY_KEY } from "@/utils/plus";
 import { useUserId } from "@/hooks/useUserId";
 import { useWalletAddress } from "@/hooks/useWalletAddress";
 
@@ -124,6 +125,9 @@ export function usePendingWatch(hasPending = false) {
         (lastHeadRef.current !== headKey || feedBehindHead)
       ) {
         queryClient.invalidateQueries({ queryKey: ["transfers", userId] });
+        // Plus is worked out from confirmed spends, and a Payment or a sale
+        // to a bank can confirm long after the screen that made it refreshed.
+        queryClient.invalidateQueries({ queryKey: PLUS_QUERY_KEY });
 
         // A gap far longer than the poll means the app was backgrounded, so
         // this arrival is news from while they were away rather than

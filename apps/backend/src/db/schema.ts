@@ -2524,14 +2524,17 @@ export const scheduledTransferRuns = pgTable(
       enum: [
         // Prepared, waiting for the Consumer's signatures.
         'awaiting_approval',
+        // Signed, its nonce on the way to the primary signer.
+        'approving',
         // Signed and held until its date.
         'approved',
-        // Claimed by the job that is broadcasting it.
+        // Claimed for sending; with a signature, broadcast and not yet confirmed.
         'sending',
+        // Confirmed on chain.
         'sent',
         'failed',
         'cancelled',
-        // Signed by a key the Account has since replaced.
+        // What was signed can never land: a key was replaced, or it failed on chain.
         'needs_reapproval',
         // A bank run on its date, waiting for the Consumer to approve it.
         'due',

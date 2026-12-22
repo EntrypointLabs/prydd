@@ -5,6 +5,8 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { userMessage } from "@/utils/userError";
+import { fiatErrorMessage } from "@/utils/fiat";
 import { ActivityIndicator, Share, View } from "react-native";
 import {
   BottomSheetModal,
@@ -73,9 +75,7 @@ function groupAccountNumber(digits: string) {
 }
 
 function errorMessage(error: unknown) {
-  return error instanceof Error && error.message
-    ? error.message
-    : "Something went wrong. Please try again.";
+  return fiatErrorMessage(error) ?? userMessage(error);
 }
 
 interface BankDetailsSheetProps {

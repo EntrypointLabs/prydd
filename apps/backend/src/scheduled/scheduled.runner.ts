@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
+import { IdleJobGate } from '../db/idle-job-gate';
 import { ScheduledTransfersService } from './scheduled.service';
 
 /**
@@ -11,14 +12,17 @@ import { ScheduledTransfersService } from './scheduled.service';
 export class ScheduledTransfersRunner {
   private running = false;
 
-  constructor(private readonly scheduled: ScheduledTransfersService) {}
+  constructor(
+    private readonly scheduled: ScheduledTransfersService,
+    private readonly idle: IdleJobGate,
+  ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
   async tick(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
-      await this.scheduled.tick();
+      await this.idle.run('scheduled-transfers', () => this.scheduled.tick());
     } finally {
       this.running = false;
     }

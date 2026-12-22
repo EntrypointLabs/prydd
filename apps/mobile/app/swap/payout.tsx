@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { ActivityIndicator, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
@@ -69,7 +70,9 @@ export default function ReviewPayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const send = async () => {
+  const singleFlight = useSingleFlight();
+  const send = () => singleFlight(sendOnce);
+  const sendOnce = async () => {
     if (state.kind !== "review" || sending) return;
     setSending(true);
     try {

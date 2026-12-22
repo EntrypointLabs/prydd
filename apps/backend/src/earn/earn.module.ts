@@ -35,5 +35,6 @@ import { JarsService } from './jars.service';
     { provide: EARN_RECORDS, useClass: DrizzleEarnRecords },
     { provide: JAR_RECORDS, useClass: DrizzleJarRecords },
   ],
+  exports: [EarnService],
 })
 export class EarnModule {}

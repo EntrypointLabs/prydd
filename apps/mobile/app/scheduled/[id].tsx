@@ -15,7 +15,6 @@ import {
   RecipientMark,
   ScheduleHero,
   scheduleAmount,
-  scheduleStatus,
   StackedLine,
   tokenAmount,
   useSymbolOf,
@@ -30,8 +29,11 @@ import { usePalette } from "@/hooks/usePalette";
 import { useBalances } from "@/hooks/useBalances";
 import { apiClient } from "@/utils/apiClient";
 import type { FiatOrder } from "@/utils/fiat";
+import { sendUntilAnswered } from "@/utils/scheduledRequests";
 import {
+  nextAction,
   repeatPhrase,
+  scheduleStatus,
   whenLabel,
   type Schedule,
   type ScheduledRun,
@@ -97,8 +99,6 @@ function ScheduleDetail({
   const amount = scheduleAmount(schedule, symbolOf);
   const status = scheduleStatus(schedule);
   const active = schedule.status === "active";
-  const due = schedule.runs.find((r) => r.status === "due");
-  const failed = schedule.runs.find((r) => r.status === "failed");
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
 
@@ -128,7 +128,7 @@ function ScheduleDetail({
         amountRaw: schedule.amountRaw ?? "0",
         feeRaw: schedule.feeRaw ?? "0",
       });
-      return outcome.status === "failed" ? outcome.reason : null;
+      return "reason" in outcome ? outcome.reason : null;
     });
 
   const retry = (runId: string) =>
@@ -167,7 +167,9 @@ function ScheduleDetail({
           style: "destructive",
           onPress: () =>
             void run("cancel", async () => {
-              await cancel(schedule.id);
+              if (!(await cancel(schedule.id))) {
+                return "No more payments go out, but one signed earlier is not voided yet. Try again to finish.";
+              }
               onLeave();
             }),
         },
@@ -194,9 +196,10 @@ function ScheduleDetail({
           onConfirm={async () => {
             const start = await fundBank(review.order);
             if (start.status === "sending") {
-              await apiClient
-                .scheduledBankSent(review.runId, review.order.id)
-                .catch(() => undefined);
+              // Unheard, the payment stays due and could be sent twice.
+              await sendUntilAnswered(() =>
+                apiClient.scheduledBankSent(review.runId, review.order.id)
+              );
             }
             return start;
           }}
@@ -209,38 +212,36 @@ function ScheduleDetail({
     );
   }
 
-  const primary = !active
-    ? null
-    : due && schedule.bank
-      ? {
-          title: "Review today's send",
-          onPress: () => sendDue(due.id),
-          kind: "bank" as const,
-        }
-      : schedule.needsReapproval
-        ? {
-            title: "Approve again",
-            onPress: approveMore,
-            kind: "approve" as const,
-          }
-        : failed
-          ? {
-              title: "Try again",
-              onPress: () => retry(failed.id),
-              kind: "retry" as const,
-            }
-          : schedule.rail === "wallet" &&
-              schedule.repeat !== "once" &&
-              schedule.approvedLeft <= 1
-            ? {
-                title: "Approve more payments",
-                onPress: approveMore,
-                kind: "approve" as const,
-              }
-            : null;
+  const action = nextAction(schedule);
+  const primary =
+    action &&
+    {
+      send_due: {
+        title: "Review today's send",
+        onPress: () => "runId" in action && sendDue(action.runId),
+        busy: "bank",
+      },
+      approve_again: {
+        title: "Approve again",
+        onPress: approveMore,
+        busy: "approve",
+      },
+      approve_more: {
+        title: "Approve more payments",
+        onPress: approveMore,
+        busy: "approve",
+      },
+      retry: {
+        title: "Try again",
+        onPress: () => "runId" in action && retry(action.runId),
+        busy: "retry",
+      },
+    }[action.kind];
 
   const upcoming = schedule.runs.filter((r) =>
-    ["approved", "due", "needs_reapproval", "failed"].includes(r.status)
+    ["approved", "sending", "due", "needs_reapproval", "failed"].includes(
+      r.status
+    )
   );
   const past = schedule.runs
     .filter((r) => ["sent", "missed", "cancelled"].includes(r.status))
@@ -265,7 +266,7 @@ function ScheduleDetail({
   return (
     <FeatureScreen
       footer={
-        active ? (
+        active || failure ? (
           <View className="gap-3">
             {failure ? (
               <Typography
@@ -279,7 +280,7 @@ function ScheduleDetail({
               <PillButton
                 title={primary.title}
                 onPress={primary.onPress}
-                loading={busy === primary.kind}
+                loading={busy === primary.busy}
                 disabled={busy !== null}
               />
             ) : null}
@@ -311,7 +312,7 @@ function ScheduleDetail({
               : "mt-1 text-[15px] text-foreground/60"
           }
         >
-          {active ? status.text : "Cancelled"}
+          {status.text}
         </Typography>
       ) : null}
 
@@ -355,7 +356,7 @@ function ScheduleDetail({
           </>
         ) : schedule.toAddress ? (
           <StackedLine
-            label="Wallet"
+            label="Address"
             value={`${schedule.toAddress.slice(0, 4)}…${schedule.toAddress.slice(-4)}`}
           />
         ) : null}
@@ -380,7 +381,7 @@ function ScheduleDetail({
           <StackedLine
             label="Approved payments left"
             value={String(schedule.approvedLeft)}
-            tone={schedule.approvedLeft <= 1 ? "destructive" : "ink"}
+            tone={schedule.canApproveMore ? "destructive" : "ink"}
           />
         ) : null}
       </DetailSection>

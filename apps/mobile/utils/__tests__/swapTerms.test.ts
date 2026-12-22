@@ -1,5 +1,5 @@
 import type { SwapQuoteResponse } from "@/utils/apiClient";
-import { bindSwapQuote } from "@/utils/swapTerms";
+import { bindSwapQuote, PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 
 const request = { inputMint: "sol", outputMint: "usdc", amountRaw: "1000" };
 const quoted: SwapQuoteResponse = {
@@ -59,5 +59,73 @@ describe("bindSwapQuote", () => {
 
   it("refuses a quote that pays out nothing", () => {
     expect(bindSwapQuote(request, { ...quoted, amountOutRaw: "0" })).toBeNull();
+  });
+});
+
+describe("bindSwapQuote with the swap fee", () => {
+  const asked = { ...request, fee: true };
+  const priced = { ...quoted, feeRaw: "34", feeTo: PRYDD_FEE_WALLET };
+
+  it("takes the fee out of what is received and keeps the quoted amount for checking", () => {
+    expect(bindSwapQuote(asked, priced)).toMatchObject({
+      outAmountRaw: "7000",
+      minOutAmountRaw: "6965",
+      feeRaw: "34",
+      receiveAmountRaw: "6966",
+      minReceiveAmountRaw: "6931",
+    });
+  });
+
+  it("charges nothing when the quote names no fee", () => {
+    expect(bindSwapQuote(asked, quoted)).toMatchObject({
+      feeRaw: "0",
+      receiveAmountRaw: "7000",
+      minReceiveAmountRaw: "6965",
+    });
+  });
+
+  it("refuses a fee that is not the one this app works out", () => {
+    expect(bindSwapQuote(asked, { ...priced, feeRaw: "35" })).toBeNull();
+    expect(bindSwapQuote(asked, { ...priced, feeRaw: "0" })).toBeNull();
+  });
+
+  it("refuses a fee paid to anyone but Prydd", () => {
+    expect(
+      bindSwapQuote(asked, { ...priced, feeTo: "SomeoneElse1111" })
+    ).toBeNull();
+    expect(bindSwapQuote(asked, { ...priced, feeTo: undefined })).toBeNull();
+  });
+
+  it("refuses a fee that was not asked for", () => {
+    expect(bindSwapQuote(request, priced)).toBeNull();
+  });
+});
+
+describe("bindSwapQuote with a Plus member's fee", () => {
+  const asked = { ...request, fee: true, plusFee: true };
+  const standard = { ...quoted, feeRaw: "34", feeTo: PRYDD_FEE_WALLET };
+  const member = { ...standard, feeRaw: "17" };
+
+  it("takes the member's rate and says which rate it is", () => {
+    expect(bindSwapQuote(asked, member)).toMatchObject({
+      feeRaw: "17",
+      feeLabel: "0.25%",
+      receiveAmountRaw: "6983",
+    });
+  });
+
+  it("still takes the standard rate for someone who is not a member", () => {
+    expect(bindSwapQuote(asked, standard)).toMatchObject({
+      feeRaw: "34",
+      feeLabel: "0.5%",
+    });
+  });
+
+  it("refuses the member's rate when only the standard one was asked for", () => {
+    expect(bindSwapQuote({ ...request, fee: true }, member)).toBeNull();
+  });
+
+  it("refuses any rate that is neither", () => {
+    expect(bindSwapQuote(asked, { ...standard, feeRaw: "20" })).toBeNull();
   });
 });

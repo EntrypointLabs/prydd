@@ -13,6 +13,7 @@ import { displayMoney } from "@/utils/display-money";
 import { NAIRA_TOKEN, usdcForNaira } from "@/utils/nairaSwap";
 import { formatRawAmountShort, type SwapToken } from "@/utils/swap";
 import { useSwapPair } from "@/utils/swapPair";
+import { Typography } from "@/components/ui/atoms/Typography";
 
 import { ReviewRows, type ReviewRow } from "@/components/swap/ReviewRows";
 import { SwapReviewHeader } from "@/components/swap/SwapReviewHeader";
@@ -42,6 +43,7 @@ export default function ReviewUsdcPurchase() {
     outputMint: receive.mint,
     amountRaw: usdcRaw,
     enabled: usdcRaw !== "0",
+    fee: true,
   });
   const { execute, isExecuting } = useExecuteSwap();
 
@@ -66,7 +68,7 @@ export default function ReviewUsdcPurchase() {
     {
       label: "At least",
       value: quote
-        ? `${formatRawAmountShort(quote.minOutAmountRaw, receive.decimals)} ${receive.symbol}`
+        ? `${formatRawAmountShort(quote.minReceiveAmountRaw, receive.decimals)} ${receive.symbol}`
         : "…",
     },
     { label: "Arrives", value: "In a few seconds" },
@@ -90,7 +92,7 @@ export default function ReviewUsdcPurchase() {
         to={receive}
         amount={
           quote
-            ? `${formatRawAmountShort(quote.outAmountRaw, receive.decimals)} ${receive.symbol}`
+            ? `${formatRawAmountShort(quote.receiveAmountRaw, receive.decimals)} ${receive.symbol}`
             : `… ${receive.symbol}`
         }
         pending={!quote}
@@ -105,6 +107,14 @@ export default function ReviewUsdcPurchase() {
 
       <View className="mt-8">
         <ReviewRows rows={rows} />
+        {quote && quote.feeRaw !== "0" ? (
+          <Typography
+            weight="500"
+            className="mt-4 px-2 text-center text-[13px] text-foreground/45"
+          >
+            Includes our {quote.feeLabel} fee
+          </Typography>
+        ) : null}
       </View>
     </FeatureScreen>
   );

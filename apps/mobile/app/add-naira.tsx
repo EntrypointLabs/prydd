@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import * as Crypto from "expo-crypto";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -40,8 +41,27 @@ type Stage =
 
 const naira = (whole: number) => displayMoney("NGN", String(whole * 100));
 
-/** The deposit to pick back up when the screen opens again, if any. */
-function resumable(orders: FiatOrder[]): Stage | null {
+const SENT_STORE = "naira:sent-orders";
+
+async function readSent(): Promise<string[]> {
+  try {
+    const parsed: unknown = JSON.parse(
+      (await AsyncStorage.getItem(SENT_STORE)) ?? "[]"
+    );
+    return Array.isArray(parsed) ? (parsed as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The deposit to pick back up when the screen opens again, if any.
+ *
+ * One the Consumer said they paid, or whose window ran out unpaid, reopens on
+ * its tracker for the three days its account stays open: their transfer may
+ * still be on its way, and a blank form would suggest it was lost.
+ */
+function resumable(orders: FiatOrder[], sent: string[]): Stage | null {
   const live = orders.find(
     (o) =>
       o.route.id === ROUTE_ID &&
@@ -51,12 +71,11 @@ function resumable(orders: FiatOrder[]): Stage | null {
   if (!live) return null;
   const showing =
     live.status === "awaiting_payment" &&
+    !sent.includes(live.id) &&
     Date.parse(live.instructions.expiresAt ?? "") > Date.now();
   return showing
     ? { kind: "pay", orderId: live.id }
-    : live.status === "awaiting_payment"
-      ? null
-      : { kind: "watch", orderId: live.id };
+    : { kind: "watch", orderId: live.id };
 }
 
 /**
@@ -66,18 +85,38 @@ function resumable(orders: FiatOrder[]): Stage | null {
  */
 export default function AddNairaScreen() {
   const { isAuthenticated } = useAuth();
+  const queryClient = useQueryClient();
   const ordersQuery = useQuery({
     queryKey: ["fiat", "orders"],
     queryFn: () => apiClient.fiatOrders(),
     enabled: isAuthenticated === true,
   });
+  const sentQuery = useQuery({
+    queryKey: ["fiat", "sent-orders"],
+    queryFn: readSent,
+    staleTime: Infinity,
+  });
   const [stage, setStage] = useState<Stage | null>(null);
 
   // A cached list can still show a deposit as in flight after it finished,
   // which would reopen its tracker instead of a fresh form.
-  if (!stage && ordersQuery.isFetchedAfterMount) {
-    setStage(resumable(ordersQuery.data?.orders ?? []) ?? { kind: "amount" });
+  if (!stage && ordersQuery.isFetchedAfterMount && sentQuery.data) {
+    setStage(
+      resumable(ordersQuery.data?.orders ?? [], sentQuery.data) ?? {
+        kind: "amount",
+      }
+    );
   }
+
+  const markSent = (orderId: string) => {
+    setStage({ kind: "watch", orderId });
+    const next = [
+      orderId,
+      ...(sentQuery.data ?? []).filter((id) => id !== orderId),
+    ].slice(0, 20);
+    queryClient.setQueryData(["fiat", "sent-orders"], next);
+    void AsyncStorage.setItem(SENT_STORE, JSON.stringify(next));
+  };
 
   if (!stage) return <FeatureScreen leave="close">{null}</FeatureScreen>;
   if (stage.kind === "amount")
@@ -88,7 +127,8 @@ export default function AddNairaScreen() {
     <NairaOrderStage
       orderId={stage.orderId}
       watching={stage.kind === "watch"}
-      onSent={() => setStage({ kind: "watch", orderId: stage.orderId })}
+      onSent={() => markSent(stage.orderId)}
+      onShowDetails={() => setStage({ kind: "pay", orderId: stage.orderId })}
       onRestart={() => setStage({ kind: "amount" })}
     />
   );

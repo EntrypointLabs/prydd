@@ -28,6 +28,7 @@ export function seedSchedules(): Schedule[] {
       timeZone: "Africa/Lagos",
       status: "active",
       approvedLeft: 11,
+      canApproveMore: false,
       needsReapproval: false,
       nextRunAt: at(3, 9),
       runs: [
@@ -84,6 +85,7 @@ export function seedSchedules(): Schedule[] {
       timeZone: "Africa/Lagos",
       status: "active",
       approvedLeft: 0,
+      canApproveMore: false,
       needsReapproval: false,
       nextRunAt: at(1, 8),
       runs: [

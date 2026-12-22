@@ -13,6 +13,13 @@ import * as schema from './schema';
 const PING_TIMEOUT_MS = 5000;
 
 /**
+ * Neon suspends a database after five minutes without a query. A background
+ * check that runs only within four minutes of the app's own use never wakes
+ * it, and keeps it up at most four minutes longer than the app alone would.
+ */
+export const DB_IN_USE_MS = 4 * 60_000;
+
+/**
  * The query surface shared by the pooled client and a transaction handle, so a
  * service method can run either standalone or inside a caller's transaction by
  * taking one of these. A transaction handle satisfies it structurally.
@@ -32,6 +39,16 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     active: boolean;
     afterCommit?: Array<() => void>;
   }>();
+  private readonly uncountedScope = new AsyncLocalStorage<true>();
+  private lastRequestAt?: number;
+
+  /**
+   * When anything outside `withoutCountingUse` last asked the pool for a
+   * connection, whether or not it got one. Undefined until the first request.
+   */
+  get lastUsedAt(): number | undefined {
+    return this.lastRequestAt;
+  }
 
   get client(): NodePgDatabase<typeof schema> {
     const scope = this.connectionScope.getStore();
@@ -57,6 +74,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     this.pool.on('error', (err: Error) => {
       this.logger.error(`db.pool.error message=${err.message}`);
     });
+    this.countConnectionRequests(this.pool);
 
     this.client = drizzle(this.pool, { schema });
 
@@ -82,6 +100,26 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Runs `work` without its queries moving `lastUsedAt`, so a monitor that
+   * checks only while the database is in use cannot keep it awake by itself.
+   */
+  withoutCountingUse<T>(work: () => Promise<T>): Promise<T> {
+    return this.uncountedScope.run(true, work);
+  }
+
+  /**
+   * `pool.query` and drizzle's transactions both reach the pool through
+   * `connect`, and so does a request that then fails to connect.
+   */
+  private countConnectionRequests(pool: Pool): void {
+    const connect = pool.connect.bind(pool) as (...args: unknown[]) => unknown;
+    pool.connect = ((...args: unknown[]) => {
+      if (!this.uncountedScope.getStore()) this.lastRequestAt = Date.now();
+      return connect(...args);
+    }) as Pool['connect'];
   }
 
   /** Share one transaction across services using this DbService. */

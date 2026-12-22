@@ -13,6 +13,7 @@ import Svg, {
 } from "react-native-svg";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
+import { BalanceMask } from "@/components/BalanceMask";
 import { usePalette } from "@/hooks/usePalette";
 import type { CountryCard } from "@/utils/countryCards";
 
@@ -98,6 +99,7 @@ interface CountryAccountWidgetProps {
   card: CountryCard;
   balanceLabel: string;
   rateLabel: string;
+  hidden?: boolean;
   onAction?: (action: CountryWidgetAction) => void;
   /** Tapping the card above its dock, where the spendable balance is shown. */
   onPress?: () => void;
@@ -107,6 +109,7 @@ export function CountryAccountWidget({
   card,
   balanceLabel,
   rateLabel,
+  hidden = false,
   onAction,
   onPress,
 }: CountryAccountWidgetProps) {
@@ -125,6 +128,14 @@ export function CountryAccountWidget({
   };
   const titleBlock = (titleLines.length - 1) * TITLE.pitch + TITLE.capHeight;
   const firstCapTop = TITLE.capMid - titleBlock / 2;
+  const balanceTop =
+    (BALANCE.top - (ASCENDER - ASCENDER_GLYPH) * BALANCE.size) * s;
+  const balanceText = {
+    color: PAPER,
+    textShadowColor: "rgba(0,0,0,0.25)",
+    textShadowRadius: 6,
+    includeFontPadding: false,
+  };
 
   return (
     <View
@@ -151,7 +162,7 @@ export function CountryAccountWidget({
           <HapticPressable
             accessible
             accessibilityRole={onPress ? "link" : undefined}
-            accessibilityLabel={`${card.name}, ${balanceLabel} available to spend, ${rateLabel}`}
+            accessibilityLabel={`${card.name}, ${hidden ? "balance hidden" : `${balanceLabel} available to spend`}, ${rateLabel}`}
             disabled={!onPress}
             onPress={onPress}
             // The photo behind stays put, so shrinking only the text over it
@@ -240,27 +251,51 @@ export function CountryAccountWidget({
               </Text>
             ))}
 
-            <Text
-              className="absolute text-center font-inter-regular"
-              style={{
-                left: TITLE.inset * s,
-                right: TITLE.inset * s,
-                textShadowColor: "rgba(0,0,0,0.25)",
-                textShadowRadius: 6,
-                top:
-                  (BALANCE.top - (ASCENDER - ASCENDER_GLYPH) * BALANCE.size) *
-                  s,
-                color: PAPER,
-                fontSize: BALANCE.size * s,
-                includeFontPadding: false,
-              }}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              {...NO_SCALE}
-            >
-              <Text className="font-inter-semibold">{balanceLabel}</Text>
-              {" available to spend"}
-            </Text>
+            {hidden ? (
+              // A text run cannot move a glyph, so the mask sits beside the
+              // words rather than inside them.
+              <View
+                className="absolute flex-row items-baseline justify-center"
+                style={{
+                  left: TITLE.inset * s,
+                  right: TITLE.inset * s,
+                  top: balanceTop,
+                }}
+              >
+                <BalanceMask
+                  fontSize={BALANCE.size * s}
+                  weight="600"
+                  style={balanceText}
+                  {...NO_SCALE}
+                />
+                <Text
+                  className="font-inter-regular"
+                  style={[balanceText, { fontSize: BALANCE.size * s }]}
+                  {...NO_SCALE}
+                >
+                  {" available to spend"}
+                </Text>
+              </View>
+            ) : (
+              <Text
+                className="absolute text-center font-inter-regular"
+                style={[
+                  balanceText,
+                  {
+                    left: TITLE.inset * s,
+                    right: TITLE.inset * s,
+                    top: balanceTop,
+                    fontSize: BALANCE.size * s,
+                  },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                {...NO_SCALE}
+              >
+                <Text className="font-inter-semibold">{balanceLabel}</Text>
+                {" available to spend"}
+              </Text>
+            )}
           </HapticPressable>
 
           <View

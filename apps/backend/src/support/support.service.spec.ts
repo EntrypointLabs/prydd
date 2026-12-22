@@ -8,6 +8,7 @@ import type {
   SupportRequestStore,
 } from './support-request.store';
 import { SupportRateLimitedError } from './support.errors';
+import type { PlusService } from '../plus/plus.service';
 import { SupportService } from './support.service';
 
 const INBOX = 'support@prydd.test';
@@ -70,7 +71,10 @@ class MemoryStore implements SupportRequestStore {
   }
 }
 
-function makeService(settings: Record<string, string> = {}) {
+function makeService(
+  settings: Record<string, string> = {},
+  members: string[] = [],
+) {
   const store = new MemoryStore();
   const send = jest
     .fn<Promise<void>, [OutgoingMail]>()
@@ -79,6 +83,9 @@ function makeService(settings: Record<string, string> = {}) {
     { get: (key: string) => settings[key] } as unknown as ConfigService,
     store,
     { send } as Mailer,
+    {
+      isMember: (userId: string) => Promise.resolve(members.includes(userId)),
+    } as unknown as PlusService,
   );
   return { service, store, send };
 }
@@ -230,6 +237,18 @@ describe('SupportService', () => {
       await service.create('alice', { topic, message: 'hello' }, T0);
 
       expect(send.mock.calls[0][0].subject).toBe(subject);
+    });
+
+    it('marks a Prydd Plus member in the subject, so they are answered first', async () => {
+      const { service, send } = makeService({ SUPPORT_INBOX_EMAIL: INBOX }, [
+        'alice',
+      ]);
+
+      await service.create('alice', REQUEST, T0);
+
+      expect(send.mock.calls[0][0].subject).toBe(
+        '[Plus] Support request: Account access',
+      );
     });
 
     it('sets no reply-to for a Consumer with no address, and says what is missing', async () => {

@@ -233,6 +233,14 @@ export const USDC_MINT_BY_CLUSTER = {
           .falsy('0', '')
           .default(false),
 
+        // Scheduled campaign pushes (src/campaigns). Unset means on in
+        // production and off everywhere else; `false` stops them in production.
+        PUSH_CAMPAIGNS_ENABLED: Joi.boolean()
+          .truthy('1')
+          .falsy('0')
+          .empty('')
+          .optional(),
+
         // Kafka: payment lifecycle events (see ADR 0012 for the topic catalog).
         // KAFKA_BROKERS is a comma-separated host:port list. SASL vars stay
         // blank for local docker-compose; managed brokers require them.
@@ -492,6 +500,10 @@ export const USDC_MINT_BY_CLUSTER = {
         // App kill switches, served by GET /features. True hides the feature
         // in the app on its next launch or return to the foreground, with no
         // new build. Nothing set means nothing is switched off.
+        // Where the swap fee is paid. Unset, it is the settlement authority's
+        // own address. Installed apps pin the address they accept, so a
+        // rotated signer must set this to the pinned one.
+        SWAP_FEE_WALLET: Joi.string().optional(),
         SWAP_KILLSWITCH: Joi.boolean()
           .truthy('1')
           .falsy('0', '')

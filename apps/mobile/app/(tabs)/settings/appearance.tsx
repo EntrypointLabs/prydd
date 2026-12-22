@@ -1,6 +1,6 @@
 import { GlassButton } from "@/components/ui/atoms/Glass";
-import React, { useState } from "react";
-import { Image, View } from "react-native";
+import React, { useRef, useState } from "react";
+import { Image, Platform, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -12,30 +12,18 @@ import {
   MODE_LABELS,
   // THEME_LABELS,
   useAppearance,
-  type AppIconChoice,
   type AppMode,
 } from "@/contexts/AppearanceContext";
+import {
+  appIconLabel,
+  iconsOnOffer,
+  type AppIconOption,
+} from "@/constants/AppIcons";
+import { usePlus } from "@/hooks/usePlus";
 import { useToast } from "@/contexts/ToastContext";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
 import { analytics } from "@/utils/analytics";
-
-const ICONS: {
-  value: AppIconChoice;
-  label: string;
-  preview: number;
-}[] = [
-  {
-    value: "black",
-    label: "Black",
-    preview: require("@/assets/images/icon.png"),
-  },
-  {
-    value: "white",
-    label: "White",
-    preview: require("@/assets/images/app-icons/icon-white.png"),
-  },
-];
 
 const MODES: { value: AppMode; glyph: keyof typeof Ionicons.glyphMap }[] = [
   { value: "system", glyph: "phone-portrait-outline" },
@@ -49,15 +37,29 @@ export default function AppearanceScreen() {
   const palette = usePalette();
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [modePickerOpen, setModePickerOpen] = useState(false);
+  const member = usePlus().data?.member === true;
+  const openPlusOnDismiss = useRef(false);
 
-  const iconLabel = ICONS.find((i) => i.value === icon)!.label;
+  const icons = iconsOnOffer(new Date(), icon);
 
-  const chooseIcon = async (value: AppIconChoice) => {
+  const openPlus = () =>
+    router.push("/plus?from=/(tabs)/settings/appearance&enter=rise" as never);
+
+  const chooseIcon = async (choice: AppIconOption) => {
     setIconPickerOpen(false);
-    if (value === icon) return;
+    if (choice.plus && !member) {
+      // A route pushed while the native sheet is still up is dropped on iOS.
+      if (Platform.OS === "ios") openPlusOnDismiss.current = true;
+      else openPlus();
+      return;
+    }
+    if (choice.value === icon) return;
     try {
-      await setIcon(value);
-      analytics.track("appearance_changed", { setting: "icon", value });
+      await setIcon(choice.value);
+      analytics.track("appearance_changed", {
+        setting: "icon",
+        value: choice.value,
+      });
     } catch {
       showToast("Couldn't change the app icon. Try again.");
     }
@@ -91,7 +93,7 @@ export default function AppearanceScreen() {
             />
           }
           label="App icon"
-          value={iconLabel}
+          value={appIconLabel(icon)}
           onPress={() => setIconPickerOpen(true)}
         />
         <Row
@@ -125,20 +127,34 @@ export default function AppearanceScreen() {
       <ActionModal
         visible={iconPickerOpen}
         onClose={() => setIconPickerOpen(false)}
+        onDismissed={() => {
+          if (!openPlusOnDismiss.current) return;
+          openPlusOnDismiss.current = false;
+          openPlus();
+        }}
       >
         <Typography weight="700" className="mb-4 mt-1 text-xl text-foreground">
           Change your icon
         </Typography>
-        <View className="-mx-3 gap-1">
-          {ICONS.map((choice) => {
+        <ScrollView
+          className="-mx-3 max-h-[70vh]"
+          contentContainerClassName="gap-1"
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+          {icons.map((choice) => {
             const on = choice.value === icon;
+            const locked = choice.plus && !member && !on;
             return (
               <HapticPressable
                 key={choice.value}
                 accessibilityRole="radio"
                 accessibilityState={{ selected: on }}
-                accessibilityLabel={choice.label}
-                onPress={() => chooseIcon(choice.value)}
+                accessibilityLabel={
+                  locked ? `${choice.label}, needs Prydd Plus` : choice.label
+                }
+                accessibilityHint={locked ? "Opens Prydd Plus" : undefined}
+                onPress={() => chooseIcon(choice)}
                 className={cn(
                   "flex-row items-center gap-4 rounded-2xl px-3 py-3",
                   on && "bg-foreground/[0.05]"
@@ -159,6 +175,15 @@ export default function AppearanceScreen() {
                       />
                     </View>
                   )}
+                  {locked && (
+                    <View className="absolute -bottom-0.5 -right-0.5 size-5 items-center justify-center rounded-full border-2 border-card bg-foreground">
+                      <Ionicons
+                        name="lock-closed"
+                        size={9}
+                        color={palette.background}
+                      />
+                    </View>
+                  )}
                 </View>
                 <Typography weight="500" className="text-base text-foreground">
                   {choice.label}
@@ -166,7 +191,7 @@ export default function AppearanceScreen() {
               </HapticPressable>
             );
           })}
-        </View>
+        </ScrollView>
       </ActionModal>
 
       <ActionModal

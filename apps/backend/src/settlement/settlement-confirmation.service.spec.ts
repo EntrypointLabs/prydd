@@ -2,6 +2,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DbService } from '../db/db.service';
+import { IdleJobGate } from '../db/idle-job-gate';
 import { paymentAttempts, payments } from '../db/schema';
 import type { SolanaRpc } from '../solana/solana-rpc.interface';
 import type { PaymentIntentService } from '../payment/payment-intent.service';
@@ -103,10 +104,16 @@ function makeExecDb(cfg: {
   orphanHit?: boolean;
   reapRowCount?: number;
   captured?: string[];
+  dueInSeconds?: string | null;
 }): DbService {
   const execute = jest.fn((stmt: unknown) => {
     const str = JSON.stringify(stmt);
     cfg.captured?.push(str);
+    if (str.includes('dueInSeconds')) {
+      return Promise.resolve({
+        rows: [{ dueInSeconds: cfg.dueInSeconds ?? null }],
+      });
+    }
     if (str.includes('UPDATE payment_attempts')) {
       return Promise.resolve({ rowCount: cfg.reapRowCount ?? 1 });
     }
@@ -213,6 +220,7 @@ function makeService(deps: {
       ({
         notifyPaymentMade: jest.fn().mockResolvedValue(undefined),
       } as unknown as NotificationsService),
+    new IdleJobGate(deps.db),
     deps.checkoutSwap,
   );
   service.onModuleInit();
@@ -540,6 +548,69 @@ describe('SettlementConfirmationService', () => {
   });
 
   describe('reconcileSettling (the sweep)', () => {
+    it('is next due when the earliest outstanding attempt falls due', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 17, 22, 0));
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents } = makeIntents();
+      const { publisher } = makePublisher();
+      const service = makeService({
+        db: makeExecDb({ dueInSeconds: '45.5' }),
+        intents,
+        provider,
+        publisher,
+      });
+
+      await expect(service.reconcileSettling()).resolves.toEqual({
+        acted: false,
+        nextDueAt: new Date(Date.UTC(2026, 11, 17, 22, 0, 45, 500)),
+      });
+      jest.mocked(Date.now).mockRestore();
+    });
+
+    it('has nothing due when no attempt is outstanding', async () => {
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents } = makeIntents();
+      const { publisher } = makePublisher();
+      const service = makeService({
+        db: makeExecDb({ dueInSeconds: null }),
+        intents,
+        provider,
+        publisher,
+      });
+
+      await expect(service.reconcileSettling()).resolves.toEqual({
+        acted: false,
+        nextDueAt: null,
+      });
+    });
+
+    it('counts a finalized attempt as acting', async () => {
+      const { provider } = makeProvider({ status: 'complete' });
+      const { intents } = makeIntents();
+      const { publisher } = makePublisher();
+      const service = makeService({
+        db: makeExecDb({
+          settling: [{ txSignature: 'sig-x', intentId: 'pi_1', expired: true }],
+        }),
+        solana: makeSolana([
+          {
+            signature: 'sig-x',
+            slot: null,
+            confirmationStatus: null,
+            err: null,
+          },
+        ]),
+        intents,
+        provider,
+        publisher,
+      });
+      jest.spyOn(service, 'finalizeFailed').mockResolvedValue(undefined);
+
+      await expect(service.reconcileSettling()).resolves.toMatchObject({
+        acted: true,
+      });
+    });
+
     it('scopes every background sweep query to the deployment cluster', async () => {
       const { provider } = makeProvider({ status: 'complete' });
       const { intents } = makeIntents();
@@ -554,7 +625,7 @@ describe('SettlementConfirmationService', () => {
 
       await service.reconcileSettling();
 
-      expect(captured).toHaveLength(3);
+      expect(captured).toHaveLength(4);
       for (const query of captured) {
         expect(query).toContain('execution_cluster');
         expect(query).toContain('devnet');
