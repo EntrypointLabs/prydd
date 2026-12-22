@@ -39,6 +39,7 @@ import {
   whenLabel,
   type Repeat,
   type ScheduleDraft,
+  type UnsignedRuns,
 } from "@/utils/scheduled";
 
 type Step = "when" | "review" | "done";
@@ -65,7 +66,7 @@ export default function NewScheduleScreen() {
 function NewSchedule({ draft }: { draft: ScheduleDraft }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { approve } = useScheduleSigning();
+  const { approve, cancel } = useScheduleSigning();
   const bank = draft.rail === "bank";
 
   const [now] = useState(() => new Date());
@@ -80,6 +81,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
   const [step, setStep] = useState<Step>("when");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const prepared = useRef<{ key: string; runs: UnsignedRuns } | null>(null);
   const dateSheet = useRef<BottomSheetModal>(null);
   const repeatSheet = useRef<BottomSheetModal>(null);
   const timeSheet = useRef<BottomSheetModal>(null);
@@ -161,23 +163,38 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
         });
       } else {
         if (fee.data === undefined) return;
-        const prepared = await apiClient.createWalletSchedule({
-          toAddress: draft.toAddress,
-          recipientLabel: draft.recipientLabel,
-          mint: draft.mint,
-          amountRaw: draft.amountRaw,
-          repeat,
-          startsAt: start.toISOString(),
-          timeZone: deviceTimeZone(),
-        });
-        const outcome = await approve(prepared, {
+        const startsAt = start.toISOString();
+        const key = `${repeat} ${startsAt}`;
+        // The last try may have been approved without the phone hearing so.
+        // Approving the same one again is safe; setting up a second is not.
+        if (prepared.current && prepared.current.key !== key) {
+          await cancel(prepared.current.runs.scheduleId);
+          prepared.current = null;
+        }
+        prepared.current ??= {
+          key,
+          runs: await apiClient.createWalletSchedule({
+            toAddress: draft.toAddress,
+            recipientLabel: draft.recipientLabel,
+            mint: draft.mint,
+            amountRaw: draft.amountRaw,
+            repeat,
+            startsAt,
+            timeZone: deviceTimeZone(),
+          }),
+        };
+        const outcome = await approve(prepared.current.runs, {
           toAddress: draft.toAddress,
           mint: draft.mint,
           amountRaw: draft.amountRaw,
           feeRaw: fee.data.toString(),
         });
         if (outcome.status === "cancelled") return;
-        if (outcome.status === "failed") {
+        if (outcome.status !== "approved") {
+          if (outcome.status === "failed") {
+            prepared.current = null;
+            void fee.refetch();
+          }
           setFailure(outcome.reason);
           return;
         }
@@ -185,7 +202,11 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
       void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
       setStep("done");
     } catch {
-      setFailure("Something went wrong. Nothing has been scheduled.");
+      setFailure(
+        prepared.current
+          ? "Something went wrong. Try again."
+          : "Something went wrong. Nothing has been scheduled."
+      );
     } finally {
       setBusy(false);
     }
@@ -281,7 +302,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
           <DetailLine label="Name" value={name} />
           {draft.rail === "wallet" ? (
             <DetailLine
-              label="Wallet"
+              label="Address"
               value={`${draft.toAddress.slice(0, 4)}…${draft.toAddress.slice(-4)}`}
             />
           ) : (

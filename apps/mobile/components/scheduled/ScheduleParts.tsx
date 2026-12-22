@@ -11,12 +11,7 @@ import { useBalances } from "@/hooks/useBalances";
 import { getUsdcMint } from "@/utils/cluster";
 import { displayMoney, usdcAsDollars } from "@/utils/display-money";
 import { formatRawAmountShort, WRAPPED_SOL_MINT } from "@/utils/swap";
-import {
-  dayLabel,
-  repeatPhrase,
-  type Schedule,
-  type ScheduleDraft,
-} from "@/utils/scheduled";
+import type { Schedule, ScheduleDraft } from "@/utils/scheduled";
 
 /** A token amount as Prydd shows money: dollars for USDC, symbol otherwise. */
 export function tokenAmount(
@@ -53,29 +48,6 @@ export function scheduleAmount(
 export function draftAmount(draft: ScheduleDraft): string {
   if (draft.rail === "bank") return displayMoney("NGN", draft.amountMinor);
   return tokenAmount(draft.amountRaw, draft.mint, draft.decimals, draft.symbol);
-}
-
-/** The line under a schedule's name: how often, then what happens next. */
-export function scheduleStatus(schedule: Schedule): {
-  text: string;
-  attention: boolean;
-} {
-  const failed = schedule.runs.find((r) => r.status === "failed");
-  const due = schedule.runs.find((r) => r.status === "due");
-  if (schedule.needsReapproval)
-    return { text: "Approve again to keep it going", attention: true };
-  if (due) return { text: "Due today. Tap to send", attention: true };
-  if (failed) return { text: "A payment did not go out", attention: true };
-  const next = schedule.nextRunAt
-    ? `Next ${dayLabel(schedule.nextRunAt)}`
-    : "Nothing left to send";
-  return {
-    text:
-      schedule.repeat === "once"
-        ? next
-        : `${repeatPhrase(schedule.repeat)} · ${next}`,
-    attention: false,
-  };
 }
 
 /**
@@ -131,7 +103,7 @@ export function ScheduleRow({
           weight="500"
           className="mt-0.5 text-[13px] text-foreground/60"
         >
-          {schedule.bank ? (schedule.bank.bankName ?? "To bank") : "To wallet"}
+          {schedule.bank ? (schedule.bank.bankName ?? "To bank") : "To address"}
         </Typography>
       </View>
     </HapticPressable>

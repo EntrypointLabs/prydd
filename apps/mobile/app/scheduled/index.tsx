@@ -15,13 +15,13 @@ import {
   ScheduleHero,
   ScheduleRow,
   scheduleAmount,
-  scheduleStatus,
   useSymbolOf,
 } from "@/components/scheduled/ScheduleParts";
 import { useSchedules } from "@/hooks/useScheduled";
 import { doMoreItem } from "@/utils/doMore";
 import {
   dayLabel,
+  scheduleStatus,
   type Schedule,
   type ScheduleDraft,
   type ScheduledRun,
@@ -117,7 +117,7 @@ export default function ScheduledTransfersScreen() {
                     schedule={item}
                     amount={scheduleAmount(item, symbolOf)}
                     detail={upcomingLine(run)}
-                    attention={run.status !== "approved"}
+                    attention={!["approved", "sending"].includes(run.status)}
                     onPress={() => router.push(`/scheduled/${item.id}`)}
                   />
                 ))}
@@ -149,6 +149,7 @@ export default function ScheduledTransfersScreen() {
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const PENDING: ScheduledRun["status"][] = [
   "approved",
+  "sending",
   "due",
   "failed",
   "needs_reapproval",
@@ -176,6 +177,7 @@ function upcomingRuns(schedules: Schedule[]) {
 }
 
 function upcomingLine(run: ScheduledRun): string {
+  if (run.status === "sending") return "Sending now";
   if (run.status === "due") return "Due today. Tap to send";
   if (run.status === "failed") return "Did not go out. Tap to retry";
   if (run.status === "needs_reapproval") return "Needs your approval";

@@ -1,4 +1,12 @@
-import { earliestSlot, monthGrid, startAt } from "@/utils/scheduled";
+import {
+  earliestSlot,
+  monthGrid,
+  nextAction,
+  scheduleStatus,
+  startAt,
+  type RunStatus,
+  type Schedule,
+} from "@/utils/scheduled";
 
 describe("monthGrid", () => {
   it("starts on Monday and pads to whole weeks", () => {
@@ -30,5 +38,75 @@ describe("startAt", () => {
     expect([date.getDate(), date.getHours(), date.getMinutes()]).toEqual([
       31, 9, 30,
     ]);
+  });
+});
+
+function schedule(
+  statuses: RunStatus[],
+  overrides: Partial<Schedule> = {}
+): Schedule {
+  return {
+    id: "s",
+    rail: "wallet",
+    recipientLabel: "Tolu",
+    toAddress: "address",
+    mint: "mint",
+    decimals: 6,
+    amountRaw: "1000000",
+    feeRaw: "5000",
+    bank: null,
+    repeat: "weekly",
+    startsAt: "2027-01-01T09:00:00.000Z",
+    timeZone: "UTC",
+    status: "active",
+    approvedLeft: statuses.filter((status) => status === "approved").length,
+    canApproveMore: false,
+    needsReapproval: statuses.includes("needs_reapproval"),
+    nextRunAt: null,
+    runs: statuses.map((status, sequence) => ({
+      id: `run-${sequence}`,
+      sequence,
+      dueAt: "2027-01-01T09:00:00.000Z",
+      status,
+      failureReason: null,
+      signature: null,
+      transferId: null,
+    })),
+    ...overrides,
+  };
+}
+
+describe("nextAction", () => {
+  it("offers more payments when the backend says so, whatever is left", () => {
+    const left = schedule(["sent", "approved", "approved"]);
+    expect(nextAction(left)).toBeNull();
+    expect(nextAction({ ...left, canApproveMore: true })).toEqual({
+      kind: "approve_more",
+    });
+  });
+
+  it("does not let a failed payment hide the approval the rest need", () => {
+    const failed = schedule(["failed", "approved"]);
+    expect(nextAction(failed)).toEqual({ kind: "retry", runId: "run-0" });
+    expect(nextAction({ ...failed, canApproveMore: true })).toEqual({
+      kind: "approve_more",
+    });
+  });
+
+  it("offers nothing on a schedule that is over", () => {
+    expect(
+      nextAction(schedule(["failed"], { status: "cancelled" }))
+    ).toBeNull();
+  });
+});
+
+describe("scheduleStatus", () => {
+  it("calls a payment sent, sending or cancelled only when it is", () => {
+    const text = (statuses: RunStatus[], status: Schedule["status"]) =>
+      scheduleStatus(schedule(statuses, { status, repeat: "once" })).text;
+    expect(text(["sending"], "active")).toBe("Sending now");
+    expect(text(["sent"], "ended")).toBe("Sent");
+    expect(text(["missed"], "ended")).toBe("Finished");
+    expect(text(["cancelled"], "cancelled")).toBe("Cancelled");
   });
 });
