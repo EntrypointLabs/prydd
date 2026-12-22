@@ -134,6 +134,12 @@ suite('Earn ledger against Postgres', () => {
         'utf8',
       ),
     );
+    await client.query(
+      readFileSync(
+        join(__dirname, '../../drizzle/0086_jars.sql'),
+        'utf8',
+      ).replaceAll('"public".', ''),
+    );
     const prices: TokenPriceProvider = {
       getUsdPrices: (mints) =>
         Promise.resolve(
