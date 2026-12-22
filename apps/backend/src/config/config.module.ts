@@ -233,6 +233,14 @@ export const USDC_MINT_BY_CLUSTER = {
           .falsy('0', '')
           .default(false),
 
+        // Scheduled campaign pushes (src/campaigns). Unset means on in
+        // production and off everywhere else; `false` stops them in production.
+        PUSH_CAMPAIGNS_ENABLED: Joi.boolean()
+          .truthy('1')
+          .falsy('0')
+          .empty('')
+          .optional(),
+
         // Kafka: payment lifecycle events (see ADR 0012 for the topic catalog).
         // KAFKA_BROKERS is a comma-separated host:port list. SASL vars stay
         // blank for local docker-compose; managed brokers require them.

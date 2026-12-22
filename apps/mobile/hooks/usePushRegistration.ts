@@ -39,7 +39,16 @@ const ARRIVAL_KIND = "arrival";
 const PAYMENT_APPROVAL_KIND = "payment_approval";
 const PENDING_CHANGE_KIND = "pending_change";
 const DEVICE_LINK_KIND = "device_link";
+const CAMPAIGN_KIND = "campaign";
 const HOME = "/(tabs)";
+
+/**
+ * The screens a campaign push may name, mirroring the server's CampaignScreen.
+ * A screen this build does not know lands home.
+ */
+const CAMPAIGN_SCREENS: Record<string, string> = {
+  earn: "/earn",
+};
 
 function noticeKind(
   notification: Notifications.Notification | undefined
@@ -57,6 +66,15 @@ function noticeReference(
     | Record<string, unknown>
     | undefined;
   return typeof data?.reference === "string" ? data.reference : undefined;
+}
+
+function noticeScreen(
+  notification: Notifications.Notification | undefined
+): string | undefined {
+  const data = notification?.request.content.data as
+    | Record<string, unknown>
+    | undefined;
+  return typeof data?.screen === "string" ? data.screen : undefined;
 }
 
 /**
@@ -95,7 +113,14 @@ export function useNotificationRouting() {
   useEffect(() => {
     if (!response) return;
     const kind = noticeKind(response.notification);
-    analytics.track("notification_opened", { kind: kind ?? "unknown" });
+    const campaign =
+      kind === CAMPAIGN_KIND
+        ? noticeReference(response.notification)
+        : undefined;
+    analytics.track("notification_opened", {
+      kind: kind ?? "unknown",
+      ...(campaign ? { campaign } : {}),
+    });
 
     // The approval takeover sits above every screen, so there is nowhere to
     // navigate: name the Payment and let it come forward once the list (fetched
@@ -123,6 +148,12 @@ export function useNotificationRouting() {
     const reference = noticeReference(response.notification);
     if (kind === DEVICE_LINK_KIND && reference) {
       router.push(`/devices/approve/${encodeURIComponent(reference)}` as never);
+      return;
+    }
+
+    if (kind === CAMPAIGN_KIND) {
+      const screen = noticeScreen(response.notification);
+      router.push(((screen && CAMPAIGN_SCREENS[screen]) ?? HOME) as never);
       return;
     }
 

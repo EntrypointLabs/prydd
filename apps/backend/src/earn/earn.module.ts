@@ -30,5 +30,6 @@ import { EarnSnapshotJob } from './earn-snapshot.job';
     Web3SwapChain,
     { provide: EARN_RECORDS, useClass: DrizzleEarnRecords },
   ],
+  exports: [EarnService],
 })
 export class EarnModule {}

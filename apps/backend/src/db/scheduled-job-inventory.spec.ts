@@ -48,6 +48,8 @@ const HOURLY_OR_SLOWER: readonly string[] = [
   'SignupReaper.tick',
   'PostgresCapacityCounter.scheduledPurgeExpired',
   'EarnSnapshotJob.tick',
+  // Queries only in an hour with a campaign due.
+  'CampaignSender.tick',
 ];
 
 interface ScheduledJob {
