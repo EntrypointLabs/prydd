@@ -289,9 +289,20 @@ export function mapTransferRowsToActivityEntries(
       // What moved, when the chain reported it exactly once. Otherwise the
       // quoted figure, which is within the slippage the Consumer accepted.
       const leg = moved.length === 1 ? moved[0] : undefined;
+      // The fee leaves the received token in the same transaction, so what
+      // the Consumer kept is the received leg less any send of that mint.
+      const feeRaw =
+        direction === "RECEIVE" && leg
+          ? legs
+              .filter((l) => l.direction === "SEND" && l.mint === quoted.mint)
+              .reduce((sum, l) => sum + BigInt(l.amountRaw), 0n)
+          : 0n;
+      const kept = leg ? BigInt(leg.amountRaw) - feeRaw : 0n;
       return {
         mint: quoted.mint,
-        amountRaw: leg?.amountRaw ?? quoted.amountRaw,
+        amountRaw: leg
+          ? (kept > 0n ? kept : BigInt(leg.amountRaw)).toString()
+          : quoted.amountRaw,
         decimals:
           quoted.decimals ??
           moved[0]?.decimals ??

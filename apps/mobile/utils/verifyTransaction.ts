@@ -353,6 +353,9 @@ export function checkPayment(
       ? `it is not a payment (${description.reason})`
       : `it is not a payment (${description.kind})`;
   }
+  if (description.durableNonce) {
+    return "it could be sent at any later time";
+  }
   if (description.vault.toBase58() !== expected.vault) {
     return "it moves money out of another account";
   }
@@ -575,7 +578,11 @@ export function checkRejection(
   if (description.vault.toBase58() !== expected.vault) {
     return "it votes on another account";
   }
-  if (!description.votes.every((v: Vote) => v.kind === "reject")) {
+  // A change still open is rejected; one already approved and serving its
+  // time lock can only be cancelled. Either stops it, and nothing else may
+  // ride along.
+  const kinds = new Set(description.votes.map((v: Vote) => v.kind));
+  if (kinds.size !== 1 || !(kinds.has("reject") || kinds.has("cancel"))) {
     return "it does more than reject the change";
   }
   return votesFor(
@@ -600,7 +607,7 @@ export function stoppedProposals(
   const [only] = description.kind === "vote" ? description.votes : [];
   return description.kind === "vote" &&
     description.votes.length === 1 &&
-    only?.kind === "reject"
+    (only?.kind === "reject" || only?.kind === "cancel")
     ? {
         settings: description.settings,
         proposals: [description.proposal],

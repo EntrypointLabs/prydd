@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { router } from "expo-router";
 
@@ -13,6 +13,9 @@ import {
   useWaitingChange,
 } from "@/components/ui/organisms/spending-limit/parts";
 import { useAccount } from "@/hooks/useAccount";
+import { useRejectAccountChange } from "@/hooks/usePendingAccountChange";
+import { useResumeSpendingLimitChange } from "@/hooks/useSpendingLimitChange";
+import { userMessage } from "@/utils/userError";
 import { usePalette } from "@/hooks/usePalette";
 import {
   formatUsdcRaw,
@@ -42,6 +45,9 @@ export default function SpendingLimitsScreen() {
   const palette = usePalette();
   const { data: account, isLoading, refetch } = useAccount();
   const { waiting, reading } = useWaitingChange();
+  const resume = useResumeSpendingLimitChange();
+  const reject = useRejectAccountChange();
+  const [failure, setFailure] = useState<string | null>(null);
 
   if (!isLoading && !account) {
     return (
@@ -60,7 +66,60 @@ export default function SpendingLimitsScreen() {
   const limit = account?.spendingLimit;
   const ready = !!account && limit !== undefined && !reading;
 
-  const footer = !ready ? null : waiting ? (
+  const finish = async () => {
+    if (!account) return;
+    setFailure(null);
+    try {
+      await resume.mutateAsync(account);
+    } catch (err) {
+      setFailure(userMessage(err));
+    }
+  };
+  const cancel = async () => {
+    if (!waiting) return;
+    setFailure(null);
+    try {
+      await reject.mutateAsync(waiting.transactionIndex);
+    } catch (err) {
+      setFailure(userMessage(err));
+    }
+  };
+  const working = resume.isPending || reject.isPending;
+
+  const footer = !ready ? null : waiting?.mine ? (
+    <View className="gap-3">
+      {failure ? (
+        <Typography
+          weight="500"
+          className="text-center text-[13px] leading-[18px] text-destructive"
+        >
+          {failure}
+        </Typography>
+      ) : null}
+      {waiting.needsApproval ? (
+        <PillButton
+          title="Finish approving"
+          onPress={finish}
+          loading={resume.isPending}
+          disabled={working}
+        />
+      ) : (
+        <Typography
+          weight="500"
+          className="text-center text-[13px] text-foreground/55"
+        >
+          {waiting.footer}
+        </Typography>
+      )}
+      <PillButton
+        title="Cancel this change"
+        tone="quiet"
+        onPress={cancel}
+        loading={reject.isPending}
+        disabled={working}
+      />
+    </View>
+  ) : waiting ? (
     <WaitingPill label={waiting.footer} informative />
   ) : (
     <PillButton

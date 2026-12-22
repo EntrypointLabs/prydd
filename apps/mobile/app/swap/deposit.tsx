@@ -89,6 +89,7 @@ export default function DepositNairaSwap() {
         orderId={state.orderId}
         watching={state.watching}
         onSent={() => setState({ ...state, watching: true })}
+        onShowDetails={() => setState({ ...state, watching: false })}
         onRestart={() => router.back()}
       />
     );

@@ -71,6 +71,7 @@ import {
   useFonts,
 } from "@expo-google-fonts/inter";
 import LoadingScreen from "@/components/ui/layout/LoadingScreen";
+import { ErrorState } from "@/components/ui/feature/ErrorState";
 import LockScreen from "@/components/ui/layout/LockScreen";
 import { usePendingWatch } from "@/hooks/useTransfers";
 import { watchTransfersForBalance } from "@/utils/balanceFollowsActivity";
@@ -180,9 +181,21 @@ const SLIDE_OVER = {
   fullScreenGestureEnabled: true,
 } as const;
 
+// A full-screen cover, closed with its own X: a swipe down would fight the
+// page's scroll view for the same drag.
+const RISE = {
+  animation: "slide_from_bottom",
+  gestureEnabled: false,
+} as const;
+
 function AuthLayout() {
   const segments = useSegments();
-  const { isAuthenticated, needsContactEmail } = useAuth();
+  const {
+    isAuthenticated,
+    needsContactEmail,
+    sessionUnreachable,
+    retrySessionRefresh,
+  } = useAuth();
   const colorScheme = useColorScheme();
   // The tab roots sit on a dark photo. Kept to a boolean so the memo below only
   // rebuilds when one of them is entered or left, not on every navigation.
@@ -216,6 +229,23 @@ function AuthLayout() {
                 {FULL_SCREEN_ROUTES.map((name) => (
                   <Stack.Screen key={name} name={name} options={SLIDE_OVER} />
                 ))}
+                {/* A locked app icon hands over to Plus from a sheet that has
+                just slid away, so there it rises from below instead. */}
+                <Stack.Screen
+                  name="plus/index"
+                  options={({ route }) =>
+                    (route.params as { enter?: string } | undefined)?.enter ===
+                    "rise"
+                      ? RISE
+                      : SLIDE_OVER
+                  }
+                />
+                {/* Arrives on its own, so it fades in rather than sliding
+                from a place the Consumer never went. */}
+                <Stack.Screen
+                  name="plus/welcome"
+                  options={{ animation: "fade", gestureEnabled: false }}
+                />
                 {/* Drawn over Home, which stays on screen blurred behind it;
                 the screen animates itself open from the total. */}
                 <Stack.Screen
@@ -237,6 +267,15 @@ function AuthLayout() {
     ),
     [colorScheme, onPhoto, background]
   );
+
+  if (isAuthenticated === null && sessionUnreachable) {
+    return (
+      <ErrorState
+        message="You're still signed in. Check your connection and try again."
+        onRetry={retrySessionRefresh}
+      />
+    );
+  }
 
   if (isAuthenticated === null) {
     return <LoadingScreen />;

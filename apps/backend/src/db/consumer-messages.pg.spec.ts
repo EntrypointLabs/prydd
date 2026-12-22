@@ -15,6 +15,7 @@ import type { TokenPriceProvider } from '../prices/token-price.interface';
 import type { SolanaRpc } from '../solana/solana-rpc.interface';
 import { DrizzleSupportRequestStore } from '../support/support-request.store';
 import { SupportRateLimitedError } from '../support/support.errors';
+import type { PlusService } from '../plus/plus.service';
 import { SupportService } from '../support/support.service';
 import type { TokenMetadataProvider } from '../tokens/token-metadata.interface';
 import { WalletsService } from '../wallets/wallets.service';
@@ -148,6 +149,7 @@ describePg('What a Consumer sends the team, on PostgreSQL', () => {
       { get: () => 'support@prydd.test' } as unknown as ConfigService,
       store(),
       { send },
+      { isMember: () => Promise.resolve(false) } as unknown as PlusService,
     );
   const request = (userId: string, createdAt: Date) => ({
     userId,

@@ -99,6 +99,7 @@ You do **not** need an ADR for routine choices like file naming, single-feature 
 | [0047](./0047-jars-are-ledger-shares-of-one-earn-position.md)            | Jars are ledger shares of one Earn position, with the early charge in the redemption                                                | Proposed                             | Earn / Solana / Backend / Mobile            |
 | [0048](./0048-groups-are-shared-accounts-signed-by-their-members.md)     | Groups are shared Accounts signed by their members, with no Prydd key                                                               | Proposed                             | Groups / Solana / Backend / Mobile          |
 | [0049](./0049-leaving-a-group-keeps-the-money-in-it.md)                  | A member can leave a group, and the money stays in it                                                                               | Proposed                             | Groups / Solana / Backend / Mobile          |
+| [0050](./0050-campaign-pushes-are-a-dated-list-under-the-one-switch.md)  | Campaign pushes are a dated list in code, sent under the one notifications switch                                                   | Accepted                             | Notifications / Backend / Mobile            |
 
 > 0014 is reserved for a conditional relayer decision (a Kora reversal, see the 0012 update) and remains an intentional gap. The next free number is 0049.
 

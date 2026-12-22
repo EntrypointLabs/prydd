@@ -32,15 +32,6 @@ export type ScheduleDraft =
       amountMinor: string;
     };
 
-export function parseDraft(raw: string | undefined): ScheduleDraft | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as ScheduleDraft;
-  } catch {
-    return null;
-  }
-}
-
 const RunStatusSchema = z.enum([
   "approved",
   "sending",
@@ -90,6 +81,7 @@ export const ScheduleSchema = z.object({
   timeZone: z.string(),
   status: z.enum(["active", "cancelled", "ended"]),
   approvedLeft: z.number(),
+  canApproveMore: z.boolean(),
   needsReapproval: z.boolean(),
   nextRunAt: z.string().nullable(),
   runs: z.array(ScheduledRunSchema),
@@ -114,6 +106,8 @@ export const ClosesSchema = z.object({
   closes: z.array(
     z.object({ runId: z.string(), unsignedTxBase64: z.string() })
   ),
+  /** False while a signed payment is still waiting to be made closable. */
+  settled: z.boolean(),
 });
 
 /** "Every month", "Once", as a schedule's repeat reads in a sentence. */
@@ -128,6 +122,55 @@ export function repeatPhrase(repeat: Repeat): string {
     case "monthly":
       return "Every month";
   }
+}
+
+/** The line under a schedule's name: how often, then what happens next. */
+export function scheduleStatus(schedule: Schedule): {
+  text: string;
+  attention: boolean;
+} {
+  const has = (status: RunStatus) =>
+    schedule.runs.some((run) => run.status === status);
+  if (schedule.status === "cancelled")
+    return { text: "Cancelled", attention: false };
+  if (schedule.status === "ended")
+    return { text: has("sent") ? "Sent" : "Finished", attention: false };
+  if (schedule.needsReapproval)
+    return { text: "Approve again to keep it going", attention: true };
+  if (has("due")) return { text: "Due today. Tap to send", attention: true };
+  if (has("failed"))
+    return { text: "A payment did not go out", attention: true };
+  if (has("sending")) return { text: "Sending now", attention: false };
+  const next = schedule.nextRunAt
+    ? `Next ${dayLabel(schedule.nextRunAt)}`
+    : "Nothing left to send";
+  return {
+    text:
+      schedule.repeat === "once"
+        ? next
+        : `${repeatPhrase(schedule.repeat)} · ${next}`,
+    attention: false,
+  };
+}
+
+export type ScheduleAction =
+  | { kind: "send_due" | "retry"; runId: string }
+  | { kind: "approve_again" | "approve_more" };
+
+/**
+ * The one thing a schedule needs next. Approving more comes before retrying:
+ * a payment that failed can wait, and the ones after it would stop.
+ */
+export function nextAction(schedule: Schedule): ScheduleAction | null {
+  if (schedule.status !== "active") return null;
+  const due = schedule.runs.find((run) => run.status === "due");
+  if (due && schedule.bank) return { kind: "send_due", runId: due.id };
+  if (schedule.needsReapproval) return { kind: "approve_again" };
+  if (schedule.canApproveMore) return { kind: "approve_more" };
+  const failed = schedule.runs.find((run) => run.status === "failed");
+  if (!failed) return null;
+  // A bank payout that came back needs a new order at today's rate.
+  return { kind: schedule.bank ? "send_due" : "retry", runId: failed.id };
 }
 
 /** A calendar month as cells, Monday first, padded with blanks to whole weeks. */

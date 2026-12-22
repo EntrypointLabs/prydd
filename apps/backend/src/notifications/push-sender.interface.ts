@@ -24,7 +24,15 @@ export const NOTICE_KIND = {
   deviceLink: 'device_link',
   /** A scheduled payment needs the Consumer. Lands on that schedule. */
   scheduled: 'scheduled',
+  /**
+   * A scheduled campaign: a greeting, a rate, an Earn nudge. Lands on the
+   * screen it names, or home.
+   */
+  campaign: 'campaign',
 } as const;
+
+/** The screens a campaign may open. The app keeps the same allowlist. */
+export type CampaignScreen = 'earn';
 
 export type NoticeKind = (typeof NOTICE_KIND)[keyof typeof NOTICE_KIND];
 
@@ -37,7 +45,12 @@ export interface PushMessage {
    * What the notice is about, carried so the app can open the right screen
    * when it is tapped. Read by the device, never shown.
    */
-  data?: { kind: NoticeKind; reference?: string; url?: string };
+  data?: {
+    kind: NoticeKind;
+    reference?: string;
+    url?: string;
+    screen?: CampaignScreen;
+  };
   /**
    * `time_sensitive` breaks through Focus on iOS and rides the high-priority
    * Android channel. Reserved for a notice that is useless if it arrives late.

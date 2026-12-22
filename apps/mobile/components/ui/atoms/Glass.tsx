@@ -76,16 +76,26 @@ function Pane({
   radius,
   tintColor,
   interactive,
+  dissolveMs,
 }: {
   radius: number;
   tintColor?: ColorValue;
   interactive: boolean;
+  dissolveMs?: number;
 }) {
   const onPhoto = useOnPhoto();
   const palette = usePalette();
   return (
     <GlassView
-      glassEffectStyle="regular"
+      glassEffectStyle={
+        dissolveMs === undefined
+          ? "regular"
+          : {
+              style: "none",
+              animate: true,
+              animationDuration: dissolveMs / 1000,
+            }
+      }
       // Left to choose for itself, clear glass comes up dark grey and only
       // turns light about a second after it appears. Tinted glass carries its
       // own colour and is left alone.
@@ -110,6 +120,7 @@ export function GlassButton({
   radius,
   tintColor,
   fallbackClassName = SOLID,
+  dissolveMs,
   className,
   style,
   children,
@@ -121,6 +132,13 @@ export function GlassButton({
   /** Tinted glass also gets a sheen, a rim and a glow in this colour. */
   tintColor?: ColorValue;
   fallbackClassName?: string;
+  /**
+   * Takes the glass away over this many milliseconds, for a button leaving
+   * with its screen. The glass dissolves the way iOS removes its own: put on
+   * a fading layer instead, it turns grey. The content still needs fading by
+   * the caller.
+   */
+  dissolveMs?: number;
   style?: StyleProp<ViewStyle>;
 }) {
   return (
@@ -133,7 +151,12 @@ export function GlassButton({
       ]}
     >
       {LIQUID_GLASS ? (
-        <Pane radius={radius} tintColor={tintColor} interactive />
+        <Pane
+          radius={radius}
+          tintColor={tintColor}
+          interactive
+          dissolveMs={dissolveMs}
+        />
       ) : null}
       {LIQUID_GLASS && tintColor ? <Sheen /> : null}
       {children}

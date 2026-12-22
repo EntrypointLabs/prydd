@@ -40,6 +40,29 @@ describe('runDueAt', () => {
       '2027-04-01T07:00:00.000Z',
     );
   });
+
+  it('moves a time the clock skips forward, then goes back to it', () => {
+    // 02:30 in New York the day before its clocks go from 02:00 to 03:00.
+    const start = new Date('2027-03-13T07:30:00Z');
+    const at = (sequence: number) =>
+      runDueAt(start, 'America/New_York', 'daily', sequence).toISOString();
+    expect(at(1)).toBe('2027-03-14T07:30:00.000Z');
+    expect(at(2)).toBe('2027-03-15T06:30:00.000Z');
+
+    // 02:30 in Berlin, east of UTC, where 02:00 becomes 03:00.
+    const berlin = new Date('2027-03-27T01:30:00Z');
+    expect(runDueAt(berlin, 'Europe/Berlin', 'daily', 1).toISOString()).toBe(
+      '2027-03-28T01:30:00.000Z',
+    );
+  });
+
+  it('takes the first of a time the clock reads twice', () => {
+    // 01:30 in New York the day before its clocks go back.
+    const start = new Date('2027-11-06T05:30:00Z');
+    expect(runDueAt(start, 'America/New_York', 'daily', 1).toISOString()).toBe(
+      '2027-11-07T05:30:00.000Z',
+    );
+  });
 });
 
 describe('isValidTimeZone', () => {

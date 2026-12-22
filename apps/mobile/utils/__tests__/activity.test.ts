@@ -862,6 +862,18 @@ describe("a swap shown as one trade", () => {
     expect(entry.swap?.receive.amountRaw).toBe("6300000");
   });
 
+  it("shows what the Consumer kept once the fee leg has left the received token", () => {
+    const [entry] = mapTransferRowsToActivityEntries(
+      [
+        leg({ id: "a" }),
+        leg({ id: "b", direction: "RECEIVE", mint: SOL, amountRaw: "6300000" }),
+        leg({ id: "fee", direction: "SEND", mint: SOL, amountRaw: "31000" }),
+      ],
+      ctx
+    );
+    expect(entry.swap?.receive.amountRaw).toBe("6269000");
+  });
+
   it("keeps ordinary rows and other swaps apart", () => {
     const entries = mapTransferRowsToActivityEntries(
       [

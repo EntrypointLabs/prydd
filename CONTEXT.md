@@ -14,6 +14,10 @@ _Avoid_: wallet, app
 An everyday person using Prydd. Not crypto-native.
 _Avoid_: user, trader, holder, wallet user
 
+**Plus**:
+The membership a **Consumer** earns once their confirmed **Spends** add up to $100 (moving money into their own vault or wallet, Earn deposits and plain swaps do not count, since the money stays theirs; a sale to a bank counts what reached the bank). It is never bought and never lapses. It raises the free new-recipient **Sends** from 3 to 10 a day, halves the swap fee to 0.25%, and marks their support emails for priority. Prydd works it out from their **Activity**; nothing is stored to switch it on.
+_Avoid_: premium, subscription, tier, VIP
+
 ### Identity
 
 **Account**:
@@ -159,6 +163,7 @@ _Avoid_: withdrawal, off-ramp (in user-facing copy), settlement (as a synonym fo
 - A **Payment** flows from a **Consumer**'s **Account** to a **Merchant**'s settlement **Account**, approved through **Checkout**
 - A **Payment** is a **Spend** whose counterparty is a **Merchant**; it appears in the **Consumer**'s **Activities** like any other **Spend**
 - A **Session** binds one **Consumer** to one **Merchant** and lets repeat **Payments** skip the **Passkey** ceremony until it expires or is revoked
+- A **Consumer** holds one **Session** per browser that completed the ceremony with a **Merchant**; revoking that **Merchant** revokes all of them
 - A **Payout** moves settled **Payment** funds from a **Merchant**'s settlement **Account** to that **Merchant**'s bank account
 
 ## Example dialogue

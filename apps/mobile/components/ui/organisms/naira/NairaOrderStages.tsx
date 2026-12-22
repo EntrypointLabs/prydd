@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
@@ -79,14 +79,18 @@ export function NairaOrderStage({
   orderId,
   watching,
   onSent,
+  onShowDetails,
   onRestart,
 }: {
   orderId: string;
   watching: boolean;
   onSent: () => void;
+  /** Back from the tracker to the account to pay, while it is still open. */
+  onShowDetails: () => void;
   onRestart: () => void;
 }) {
   const router = useRouter();
+  const palette = usePalette();
   const now = useNow(1000);
   const query = useQuery({
     queryKey: ["fiat", "order", orderId],
@@ -102,7 +106,13 @@ export function NairaOrderStage({
     router.canGoBack() ? router.back() : router.replace("/(tabs)");
 
   if (!order) {
-    return <FeatureScreen leave="close">{null}</FeatureScreen>;
+    return (
+      <FeatureScreen leave="close">
+        <View className="items-center py-16">
+          <ActivityIndicator size="small" color={palette.fg(0.25)} />
+        </View>
+      </FeatureScreen>
+    );
   }
 
   const expiresAt = Date.parse(order.instructions.expiresAt ?? "");
@@ -115,9 +125,9 @@ export function NairaOrderStage({
         <Outcome
           icon="time-outline"
           title="These details have expired"
-          body="Start a new deposit to get fresh bank details. If you already sent the money, it still arrives: keep your bank receipt."
-          primary={{ title: "Start a new deposit", onPress: onRestart }}
-          secondary={{ title: "Close", onPress: close }}
+          body="If you already sent the money, it still arrives. Otherwise, start a new deposit for fresh bank details."
+          primary={{ title: "I've already sent it", onPress: onSent }}
+          secondary={{ title: "Start a new deposit", onPress: onRestart }}
         />
       );
     }
@@ -130,6 +140,8 @@ export function NairaOrderStage({
   return (
     <WatchStage
       order={order}
+      detailsOpen={!moving && remaining > 0}
+      onShowDetails={onShowDetails}
       onClose={close}
       onActivity={toActivity}
       onRestart={onRestart}
@@ -181,10 +193,7 @@ function PayStage({
           accessibilityRole="button"
           accessibilityLabel={`${amountLabel}. Copy amount`}
           onPress={() =>
-            void copyToClipboard(
-              String(BigInt(amount.amountMinor) / 100n),
-              "amount"
-            )
+            void copyToClipboard(plainNaira(amount.amountMinor), "amount")
           }
           className="mt-1 flex-row items-center gap-2"
         >
@@ -271,11 +280,15 @@ function stepsFor(order: FiatOrder) {
 
 function WatchStage({
   order,
+  detailsOpen,
+  onShowDetails,
   onClose,
   onActivity,
   onRestart,
 }: {
   order: FiatOrder;
+  detailsOpen: boolean;
+  onShowDetails: () => void;
   onClose: () => void;
   /** The deposit carries on after this screen, and Activity is where it is followed. */
   onActivity: () => void;
@@ -342,6 +355,14 @@ function WatchStage({
                 ? "We haven't seen your transfer yet. If you sent it, it still arrives."
                 : "You can leave this screen. We'll update it the moment your money lands."}
         </Typography>
+        {!done && !checking && order.status !== "processing" && (
+          <View className="mt-3 flex-row gap-5">
+            {detailsOpen && (
+              <TextLink title="Show bank details" onPress={onShowDetails} />
+            )}
+            <TextLink title="Start a new deposit" onPress={onRestart} />
+          </View>
+        )}
       </View>
 
       <View className="mt-8 rounded-[28px] border border-foreground/5 bg-card p-6">
@@ -460,5 +481,24 @@ function Outcome({
         </Rise>
       </View>
     </FeatureScreen>
+  );
+}
+
+/** What a bank app accepts when pasted: no symbol or separators, kobo only when there are some. */
+function plainNaira(amountMinor: string): string {
+  const minor = BigInt(amountMinor);
+  const kobo = minor % 100n;
+  return kobo === 0n
+    ? String(minor / 100n)
+    : `${minor / 100n}.${String(kobo).padStart(2, "0")}`;
+}
+
+function TextLink({ title, onPress }: { title: string; onPress: () => void }) {
+  return (
+    <HapticPressable accessibilityRole="button" onPress={onPress} hitSlop={8}>
+      <Typography weight="600" className="text-[14px] text-ink underline">
+        {title}
+      </Typography>
+    </HapticPressable>
   );
 }

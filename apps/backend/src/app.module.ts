@@ -20,6 +20,7 @@ import { TransferModule } from './transfer/transfer.module';
 import { ScheduledTransfersModule } from './scheduled/scheduled.module';
 import { ActivityModule } from './activity/activity.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { CampaignsModule } from './campaigns/campaigns.module';
 import { RedisModule } from './redis/redis.module';
 import { EventsModule } from './events/events.module';
 import { CountersModule } from './counters/counters.module';
@@ -43,6 +44,7 @@ import { TestDashboardModule } from './test-dashboard/test-dashboard.module';
 import { HealthModule } from './health/health.module';
 import { FeaturesModule } from './features/features.module';
 import { SwapModule } from './swap/swap.module';
+import { PlusModule } from './plus/plus.module';
 import { TokenOverviewModule } from './tokens/token-overview.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { TracingModule } from './tracing/tracing.module';
@@ -56,6 +58,7 @@ const testDashboardEnabled = process.env.NODE_ENV !== 'production';
 @Module({
   imports: [
     NotificationsModule,
+    CampaignsModule,
     ConfigModule,
     ThrottlerModule.forRoot({
       throttlers: [
@@ -78,6 +81,7 @@ const testDashboardEnabled = process.env.NODE_ENV !== 'production';
     TransferModule,
     ScheduledTransfersModule,
     SwapModule,
+    PlusModule,
     EarnModule,
     GroupsModule,
     TokenOverviewModule,

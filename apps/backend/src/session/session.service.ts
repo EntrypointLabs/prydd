@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { merchantLogos, merchants, sessions } from '../db/schema';
 import { merchantLogoUrl } from '../merchant/merchant-logo.url';
@@ -249,6 +249,13 @@ export class SessionService implements OnModuleInit {
     );
   }
 
+  /**
+   * One entry per Merchant, however many Sessions the Consumer holds with it:
+   * every browser that completes the passkey ceremony gets a Session of its
+   * own. Merchants keep the order they were first connected in. `id` names
+   * the Merchant's most recently used Session, which is enough for
+   * {@link revoke} to find the Merchant.
+   */
   async listForConsumer(consumerId: string): Promise<SessionSummary[]> {
     const rows = await this.db.client
       .select({
@@ -270,48 +277,86 @@ export class SessionService implements OnModuleInit {
           isNull(sessions.revokedAt),
           gt(sessions.expiresAt, new Date()),
         ),
-      );
+      )
+      .orderBy(asc(sessions.createdAt), asc(sessions.id));
 
-    return rows.map((r) => ({
-      id: r.id,
-      merchantDisplayName: r.merchantDisplayName,
-      merchantCategory: r.merchantCategory,
-      merchantLogoUrl: merchantLogoUrl(
-        this.config.get<string>('PUBLIC_API_URL'),
-        r.merchantId,
-        r.merchantLogoUpdatedAt,
-      ),
-      createdAt: r.createdAt.toISOString(),
-      lastUsedAt: r.lastUsedAt.toISOString(),
-      expiresAt: r.expiresAt.toISOString(),
-    }));
+    const byMerchant = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = byMerchant.get(row.merchantId);
+      if (group) group.push(row);
+      else byMerchant.set(row.merchantId, [row]);
+    }
+
+    return [...byMerchant.values()].map((group) => {
+      const first = group[0];
+      const latest = group.reduce((a, b) =>
+        b.lastUsedAt > a.lastUsedAt ? b : a,
+      );
+      const longest = group.reduce((a, b) =>
+        b.expiresAt > a.expiresAt ? b : a,
+      );
+      return {
+        id: latest.id,
+        merchantDisplayName: first.merchantDisplayName,
+        merchantCategory: first.merchantCategory,
+        merchantLogoUrl: merchantLogoUrl(
+          this.config.get<string>('PUBLIC_API_URL'),
+          first.merchantId,
+          first.merchantLogoUpdatedAt,
+        ),
+        createdAt: first.createdAt.toISOString(),
+        lastUsedAt: latest.lastUsedAt.toISOString(),
+        expiresAt: longest.expiresAt.toISOString(),
+      };
+    });
   }
 
+  /**
+   * Disconnects the Merchant behind `sessionId`: every unrevoked Session the
+   * Consumer holds with that Merchant is revoked, from any browser or device,
+   * expired ones included. Naming a Session that is already revoked still
+   * finds its Merchant, so a revoke sent from a stale list does not fail.
+   */
   async revoke(consumerId: string, sessionId: string): Promise<void> {
-    const [revoked] = await this.db.client
+    const [named] = await this.db.client
+      .select({ merchantId: sessions.merchantId })
+      .from(sessions)
+      .where(
+        and(eq(sessions.id, sessionId), eq(sessions.consumerId, consumerId)),
+      )
+      .limit(1);
+    if (!named) {
+      throw new SessionNotFoundError(`session ${sessionId} not found`);
+    }
+
+    const revokedAt = new Date();
+    const revoked = await this.db.client
       .update(sessions)
-      .set({ revokedAt: new Date(), updatedAt: new Date() })
+      .set({ revokedAt, updatedAt: revokedAt })
       .where(
         and(
-          eq(sessions.id, sessionId),
           eq(sessions.consumerId, consumerId),
+          eq(sessions.merchantId, named.merchantId),
           isNull(sessions.revokedAt),
         ),
       )
       .returning({ id: sessions.id });
-    if (!revoked) {
-      throw new SessionNotFoundError(`session ${sessionId} not found`);
-    }
 
     // Revocation is a row update plus a cache clear; the next validate fails
     // from Postgres regardless of Redis state, forcing the full ceremony.
-    await this.store.clear(sessionId);
-    await this.events.publish({
-      topic: 'session.revoked',
-      key: sessionId,
-      payload: { sessionId, consumerId },
-      correlationId: sessionId,
-    });
+    for (const { id } of revoked) {
+      await this.store.clear(id);
+      await this.events.publish({
+        topic: 'session.revoked',
+        key: id,
+        payload: {
+          sessionId: id,
+          consumerId,
+          merchantId: named.merchantId,
+        },
+        correlationId: id,
+      });
+    }
   }
 
   private mintToken(): string {

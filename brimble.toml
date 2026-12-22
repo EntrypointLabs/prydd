@@ -33,6 +33,7 @@ memory = "0.5gb"
 [services.prydd-api.env]
 NODE_ENV = "production"
 SOLANA_CLUSTER = "mainnet"
+SWAP_FEE_WALLET = "7i4dwLUBPuNsetEqvfoNgpfgaiJa7X1adBAZZNG7can7"
 EXPO_PUBLIC_USDC_MINT_ADDRESS = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 
 [services.prydd-api.secrets]
