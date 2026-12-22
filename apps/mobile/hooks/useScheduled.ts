@@ -17,6 +17,8 @@ import {
   checkScheduledRun,
   MISMATCH_MESSAGE,
 } from "@/utils/verifyTransaction";
+import { IS_MAINNET } from "@/utils/cluster";
+import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { sendUntilAnswered } from "@/utils/scheduledRequests";
 import type { UnsignedRuns } from "@/utils/scheduled";
 
@@ -97,6 +99,7 @@ export function useScheduleSigning() {
           amountRaw: reviewed.amountRaw,
           feeRaw: reviewed.feeRaw,
           primarySigner: account.signers.primary,
+          feePayer: IS_MAINNET ? PRYDD_FEE_WALLET : null,
         });
         if (mismatch) {
           Sentry.captureException(

@@ -286,7 +286,11 @@ function spendMismatch(
  */
 export function checkScheduledRun(
   base64: string,
-  expected: ExpectedSpend & { primarySigner: string }
+  expected: ExpectedSpend & {
+    primarySigner: string;
+    /** Prydd's own fee wallet. Null off mainnet, where it differs per setup. */
+    feePayer: string | null;
+  }
 ): string | null {
   let description: TransactionDescription;
   try {
@@ -309,6 +313,12 @@ export function checkScheduledRun(
     description.durableNonce.authority.toBase58() !== expected.primarySigner
   ) {
     return "someone else could cancel it";
+  }
+  // The fee and the nonce's rent both go to whoever pays for the transaction.
+  const payer = readTransaction(Buffer.from(base64, "base64")).message
+    .staticAccountKeys[0];
+  if (expected.feePayer && payer?.toBase58() !== expected.feePayer) {
+    return "it pays the fee to someone else";
   }
   return spendMismatch(description, expected);
 }
