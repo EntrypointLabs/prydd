@@ -1,0 +1,5 @@
+Skipped 2026-12-21 (Africa/Lagos): fewer than 4 cards' worth of features.
+
+Candidates, all cut:
+- PR #265 Resume passkey signup when Solana wallet creation starts late: bug fix.
+- PR #285 Stop a swipe on the Home banners from opening the banner: bug fix.
