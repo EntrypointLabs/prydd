@@ -1,8 +1,19 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  min,
+} from 'drizzle-orm';
 import { DbService } from '../db/db.service';
+import { IdleJobGate, type JobPass } from '../db/idle-job-gate';
 import { merchants, paymentIntents } from '../db/schema';
 import { EVENT_PUBLISHER } from '../events/event-publisher.interface';
 import { paymentIntentTransitions } from '../metrics/metrics';
@@ -61,6 +72,7 @@ export class PaymentIntentService implements OnModuleInit {
     private readonly db: DbService,
     private readonly config: ConfigService,
     @Inject(EVENT_PUBLISHER) private readonly events: EventPublisher,
+    private readonly idle: IdleJobGate,
   ) {}
 
   /**
@@ -223,10 +235,10 @@ export class PaymentIntentService implements OnModuleInit {
   @Cron(CronExpression.EVERY_MINUTE)
   async scheduledExpireStale(): Promise<void> {
     if (!payWithPryddEnabled(this.config)) return;
-    await this.expireStale();
+    await this.idle.run('payment-intent-expiry', () => this.expireStale());
   }
 
-  async expireStale(): Promise<void> {
+  async expireStale(): Promise<JobPass> {
     const now = new Date();
     const expired = await this.db.client
       .update(paymentIntents)
@@ -254,6 +266,16 @@ export class PaymentIntentService implements OnModuleInit {
       );
       this.logger.log(`payment.intent.expired count=${expired.length}`);
     }
+
+    const [open] = await this.db.client
+      .select({ nextExpiry: min(paymentIntents.expiresAt) })
+      .from(paymentIntents)
+      .where(eq(paymentIntents.status, 'created'))
+      .limit(1);
+    return {
+      acted: expired.length > 0,
+      nextDueAt: open?.nextExpiry ?? null,
+    };
   }
 
   /**

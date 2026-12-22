@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DbService } from '../../../db/db.service';
+import { IdleJobGate } from '../../../db/idle-job-gate';
 import type {
   EventPublisher,
   PlatformEvent,
@@ -102,7 +103,12 @@ describe('OfframpReconcilerService.tick', () => {
     });
     const { publisher, events } = makePublisher();
 
-    await new OfframpReconcilerService(db, config, publisher).tick();
+    await new OfframpReconcilerService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    ).tick();
 
     expect(sets[0]).toMatchObject({ status: 'failed' });
     expect(sets[0].failureReason).toContain('OFFRAMP_TIMEOUT');
@@ -121,7 +127,12 @@ describe('OfframpReconcilerService.tick', () => {
     });
     const { publisher, events } = makePublisher();
 
-    await new OfframpReconcilerService(db, config, publisher).tick();
+    await new OfframpReconcilerService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    ).tick();
 
     expect(events).toHaveLength(0);
   });
@@ -146,7 +157,12 @@ describe('OfframpReconcilerService.tick', () => {
         return Promise.resolve();
       }),
     } as EventPublisher;
-    const service = new OfframpReconcilerService(db, config, publisher);
+    const service = new OfframpReconcilerService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     await service.tick();
 
@@ -171,5 +187,30 @@ describe('OfframpReconcilerService.tick', () => {
     // A third run finds nothing: the terminal event fires once per off-ramp.
     await service.tick();
     expect(events).toHaveLength(1);
+  });
+
+  it('is next due when the oldest open off-ramp passes the stuck window', async () => {
+    const results: unknown[][] = [
+      [],
+      [{ oldest: new Date('2026-12-17T21:00:00Z') }],
+    ];
+    const chain = {
+      from: () => chain,
+      where: () => chain,
+      orderBy: () => chain,
+      limit: () => Promise.resolve(results.shift() ?? []),
+    };
+    const db = { client: { select: () => chain } } as unknown as DbService;
+    const { publisher } = makePublisher();
+    const service = new OfframpReconcilerService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
+    await expect(service.tick()).resolves.toEqual({
+      acted: false,
+      nextDueAt: new Date('2026-12-17T23:00:00Z'),
+    });
   });
 });

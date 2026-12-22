@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
+import { IdleJobGate, type JobPass } from '../db/idle-job-gate';
 import {
   merchants,
   paymentAttempts,
@@ -89,6 +90,7 @@ export class SettlementConfirmationService implements OnModuleInit {
     private readonly router: SettlementRouter,
     @Inject(EVENT_PUBLISHER) private readonly events: EventPublisher,
     private readonly notifications: NotificationsService,
+    private readonly idle: IdleJobGate,
     @Optional() private readonly checkoutSwap?: CheckoutSwapSettlement,
   ) {}
 
@@ -541,13 +543,56 @@ export class SettlementConfirmationService implements OnModuleInit {
   @Cron(CronExpression.EVERY_30_SECONDS)
   async scheduledReconcileSettling(): Promise<void> {
     if (!payWithPryddEnabled(this.config)) return;
-    await this.reconcileSettling();
+    await this.idle.run('settlement-sweep', () => this.reconcileSettling());
   }
 
-  async reconcileSettling(): Promise<void> {
-    await this.sweepSettlingLeg();
-    await this.resumeClaimedSettlements();
-    await this.reapAuthorized();
+  async reconcileSettling(): Promise<JobPass> {
+    const settled = await this.sweepSettlingLeg();
+    const resumed = await this.resumeClaimedSettlements();
+    const reaped = await this.reapAuthorized();
+    return {
+      acted: settled + resumed + reaped > 0,
+      nextDueAt: await this.nextSweepDueAt(),
+    };
+  }
+
+  /**
+   * When the sweep next has work, from the attempts its three legs watch: a
+   * settling attempt needs the chain asked on every run, and the other two
+   * fall due when their window closes. Null when none is outstanding.
+   */
+  private async nextSweepDueAt(): Promise<Date | null> {
+    const result = (await this.db.client.execute(sql`
+      SELECT EXTRACT(EPOCH FROM MIN(
+        CASE
+          WHEN pa.status = 'settling' THEN (now() AT TIME ZONE 'UTC')
+          WHEN pa.status = 'authorized'
+            THEN pa.updated_at + INTERVAL '${sql.raw(`${BLOCKHASH_EXPIRY_SECONDS}`)} seconds'
+          ELSE pa.updated_at + INTERVAL '${sql.raw(`${CLAIM_RESUME_AFTER_SECONDS}`)} seconds'
+        END
+      ) - (now() AT TIME ZONE 'UTC')) AS "dueInSeconds"
+      FROM payment_attempts pa
+      JOIN payment_intents pi ON pi.id = pa.intent_id
+      LEFT JOIN payments p ON p.intent_id = pa.intent_id
+      LEFT JOIN settlement_offramps o
+        ON o.signature = pa.tx_signature AND o.direction = 'settlement'
+      WHERE pi.execution_cluster = ${this.executionCluster}
+        AND (
+          (pa.status = 'settling' AND pa.tx_signature IS NOT NULL)
+          OR pa.status = 'authorized'
+          OR (
+            pa.status = 'succeeded'
+            AND pi.status = 'settling'
+            AND pa.tx_signature IS NOT NULL
+            AND (p.id IS NULL OR o.id IS NULL)
+          )
+        )
+    `)) as unknown as {
+      rows: { dueInSeconds: string | number | null }[];
+    };
+    const seconds = result.rows[0]?.dueInSeconds;
+    if (seconds === null || seconds === undefined) return null;
+    return new Date(Date.now() + Number(seconds) * 1000);
   }
 
   /**
@@ -564,7 +609,7 @@ export class SettlementConfirmationService implements OnModuleInit {
    * has both its payments row and the off-ramp row the provider opened, and is
    * deliberately left settling until the off-ramp signal arrives.
    */
-  private async resumeClaimedSettlements(): Promise<void> {
+  private async resumeClaimedSettlements(): Promise<number> {
     const rows = (await this.db.client.execute(sql`
       SELECT pa.tx_signature AS "txSignature", pa.intent_id AS "intentId"
       FROM payment_attempts pa
@@ -596,9 +641,10 @@ export class SettlementConfirmationService implements OnModuleInit {
         );
       }
     }
+    return rows.rows.length;
   }
 
-  private async sweepSettlingLeg(): Promise<void> {
+  private async sweepSettlingLeg(): Promise<number> {
     const rows = (await this.db.client.execute(sql`
       SELECT
         pa.tx_signature AS "txSignature",
@@ -615,6 +661,7 @@ export class SettlementConfirmationService implements OnModuleInit {
     `)) as unknown as {
       rows: { txSignature: string; intentId: string; expired: boolean }[];
     };
+    let finalized = 0;
     for (const row of rows.rows) {
       const [status] = await this.solana.getSignatureStatuses([
         row.txSignature,
@@ -625,17 +672,21 @@ export class SettlementConfirmationService implements OnModuleInit {
           code: 'CHAIN_ERROR',
           err: status.err,
         });
+        finalized++;
       } else if (verdict === 'confirmed') {
         await this.finalizeSucceeded(row.intentId, row.txSignature);
+        finalized++;
       } else if (verdict === 'unseen' && row.expired) {
         await this.finalizeFailed(row.intentId, row.txSignature, {
           code: 'BLOCKHASH_EXPIRED',
         });
+        finalized++;
       }
     }
+    return finalized;
   }
 
-  private async reapAuthorized(): Promise<void> {
+  private async reapAuthorized(): Promise<number> {
     const rows = (await this.db.client.execute(sql`
       SELECT
         pa.id AS "id",
@@ -717,6 +768,7 @@ export class SettlementConfirmationService implements OnModuleInit {
         },
       );
     }
+    return rows.rows.length;
   }
 
   /**

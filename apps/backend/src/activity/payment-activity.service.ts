@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { and, eq, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
+import { IdleJobGate, type JobPass } from '../db/idle-job-gate';
 import {
   payments,
   paymentIntents,
@@ -34,6 +35,7 @@ export class PaymentActivityService implements OnModuleInit {
     private readonly db: DbService,
     private readonly reconciler: ReconcilerService,
     private readonly config: ConfigService,
+    private readonly idle: IdleJobGate,
   ) {
     this.executionCluster = config.getOrThrow<string>('SOLANA_CLUSTER');
   }
@@ -104,11 +106,17 @@ export class PaymentActivityService implements OnModuleInit {
   @Cron(CronExpression.EVERY_MINUTE)
   async scheduledRepairMissingPayments(): Promise<void> {
     if (!payWithPryddEnabled(this.config)) return;
-    await this.repairMissingPayments();
+    await this.idle.run('payment-activity-repair', () =>
+      this.repairMissingPayments(),
+    );
   }
 
-  async repairMissingPayments(): Promise<void> {
-    if (this.repairing) return;
+  /**
+   * A payment still missing its Activity after this pass is tried again on
+   * the next tick, however long that takes to heal.
+   */
+  async repairMissingPayments(): Promise<JobPass> {
+    if (this.repairing) return { acted: false, nextDueAt: new Date() };
     this.repairing = true;
     try {
       const result = (await this.db.client.execute(sql`
@@ -160,6 +168,8 @@ export class PaymentActivityService implements OnModuleInit {
           `payment.activity.repair attempted=${result.rows.length}`,
         );
       }
+      const found = result.rows.length > 0;
+      return { acted: found, nextDueAt: found ? new Date() : null };
     } finally {
       this.repairing = false;
     }
