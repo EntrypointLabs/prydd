@@ -13,7 +13,13 @@ import type {
   WalletResponse,
 } from "@/utils/apiClient";
 import type { PlusStatus } from "@/utils/plus";
-import { PLUS_SWAP_FEE_BPS, SWAP_FEE_BPS, swapFee } from "@prydd/smart-account";
+import {
+  looksLikeAddress,
+  PLUS_SWAP_FEE_BPS,
+  SWAP_FEE_BPS,
+  swapFee,
+} from "@prydd/smart-account";
+import type { RecipientHistory } from "@/utils/sendCheck";
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
@@ -547,6 +553,17 @@ export function seedSessions(): ListSessionsResponse {
         expiresAt: hoursAgo(-600),
       },
     ],
+  };
+}
+
+/** Knows the demo feed's recipients, as the backend knows the real ones. */
+export function seedRecipientHistory(toAddress: string): RecipientHistory {
+  const paid = seedTransfers()
+    .transfers.filter((t) => t.direction === "SEND" && t.kind === "transfer")
+    .map((t) => t.toAddress);
+  return {
+    paidBefore: paid.includes(toAddress),
+    resembles: paid.find((past) => looksLikeAddress(toAddress, past)) ?? null,
   };
 }
 
