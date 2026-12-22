@@ -616,6 +616,9 @@ export const SwapQuoteResponseSchema = z.object({
   /** Absent from a backend older than this build. */
   venues: z.array(z.string()).optional(),
   expiresAt: z.number(),
+  /** Prydd's fee, already inside `amountOutRaw`. Absent when none is charged. */
+  feeRaw: z.string().optional(),
+  feeTo: z.string().optional(),
 });
 export type SwapQuoteResponse = z.infer<typeof SwapQuoteResponseSchema>;
 
@@ -2495,6 +2498,8 @@ class BackendClient {
       amountRaw: string;
       /** Priced with room to pay its proceeds out in the same transaction. */
       payout?: boolean;
+      /** Priced with Prydd's fee, which this build checks before signing. */
+      fee?: boolean;
     },
     signal?: AbortSignal
   ): Promise<SwapQuoteResponse> {

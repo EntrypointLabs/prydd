@@ -21,6 +21,7 @@ import {
   ROUTE_TERMS_UNREADABLE,
   TOKEN_PROGRAM_ID,
   VENUE_TAKES_VAULT_SIGNATURE,
+  swapFee,
   swapPaymentAccount,
   WRAPPED_SOL_MINT,
   type AccountAddresses,
@@ -117,6 +118,8 @@ interface StoredQuote {
   expiresAt: number;
   /** Priced with room for paying out its proceeds in the same transaction. */
   payout?: boolean;
+  /** Prydd's fee on this swap, in the output mint's smallest units. */
+  feeRaw?: string;
 }
 
 /**
@@ -160,6 +163,10 @@ export class SwapService {
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {}
 
+  private get feeWallet(): string {
+    return this.config.get<string>('SWAP_FEE_WALLET') || this.chain.feePayer;
+  }
+
   /**
    * Prices a swap the Consumer could actually make.
    *
@@ -187,6 +194,10 @@ export class SwapService {
     }
     const account = await this.accountOf(userId);
     const shape = await this.shapeFor(account);
+    const charged =
+      request.fee === true &&
+      !request.payout &&
+      !new PublicKey(request.outputMint).equals(WRAPPED_SOL_MINT);
 
     let refusal = 'No route for this pair';
     const avoid = new Set<string>();
@@ -212,6 +223,9 @@ export class SwapService {
       }
       // An exact-in quote for another amount is another trade.
       if (price.amountInRaw !== request.amountRaw) break;
+      const feeRaw = charged ? feeOn(price) : 0n;
+      const feePayment =
+        feeRaw > 0n ? await this.feePayment(price, feeRaw) : undefined;
       try {
         route = await this.provider.route(price, account.addresses.vault);
         refusal =
@@ -220,9 +234,9 @@ export class SwapService {
             price,
             route,
             shape,
-            request.payout ? await this.draftPayment(price) : undefined,
+            request.payout ? await this.draftPayment(price) : feePayment,
           )) ??
-          (await this.alreadyGone(account, price, route, shape)) ??
+          (await this.alreadyGone(account, price, route, shape, feePayment)) ??
           '';
       } catch (err) {
         if (!(err instanceof NoSwapRouteError)) throw err;
@@ -253,6 +267,7 @@ export class SwapService {
           route: store(route),
           expiresAt,
           ...(request.payout ? { payout: true } : {}),
+          ...(feeRaw > 0n ? { feeRaw: feeRaw.toString() } : {}),
         },
         QUOTE_RETENTION_SECONDS,
       );
@@ -270,6 +285,9 @@ export class SwapService {
         venue: price.venue,
         venues: price.venues,
         expiresAt,
+        ...(feeRaw > 0n
+          ? { feeRaw: feeRaw.toString(), feeTo: this.feeWallet }
+          : {}),
       };
     }
     throw new NoSwapRouteError(refusal);
@@ -296,7 +314,9 @@ export class SwapService {
     const shape = await this.shapeFor(account);
     const payment = payFiatOrderId
       ? await this.paymentFor(userId, payFiatOrderId, price, stored)
-      : undefined;
+      : stored.feeRaw
+        ? await this.feePayment(price, BigInt(stored.feeRaw))
+        : undefined;
 
     const compiled = await this.compile(account, price, route, shape, payment);
     const [inputDecimals, outputDecimals] = await Promise.all([
@@ -311,7 +331,12 @@ export class SwapService {
         inputMint: price.inputMint,
         outputMint: price.outputMint,
         amountInRaw: price.amountInRaw,
-        amountOutRaw: price.amountOutRaw,
+        amountOutRaw:
+          payment && !payFiatOrderId
+            ? (
+                BigInt(price.amountOutRaw) - BigInt(stored.feeRaw ?? 0)
+              ).toString()
+            : price.amountOutRaw,
         venues: price.venues,
         inputDecimals,
         outputDecimals,
@@ -396,6 +421,25 @@ export class SwapService {
     };
   }
 
+  /** Prydd's fee, paid to the fee wallet out of what the swap receives. */
+  private async feePayment(
+    price: SwapPrice,
+    amount: bigint,
+  ): Promise<SwapPayment> {
+    const mint = new PublicKey(price.outputMint);
+    const [tokenProgram, decimals] = await Promise.all([
+      this.chain.tokenProgramFor(mint),
+      this.chain.decimalsFor(mint),
+    ]);
+    return {
+      to: new PublicKey(this.feeWallet),
+      mint,
+      tokenProgram,
+      decimals,
+      amount,
+    };
+  }
+
   /**
    * A stand-in payout for sizing a route, paid to the fee payer for the
    * least the swap can settle at. Only its size matters.
@@ -429,9 +473,10 @@ export class SwapService {
     price: SwapPrice,
     route: SwapRoute,
     shape: SwapShape,
+    payment?: SwapPayment,
   ): Promise<string | null> {
     try {
-      await this.compile(account, price, route, shape);
+      await this.compile(account, price, route, shape, payment);
       return null;
     } catch (err) {
       if (err instanceof SwapPriceMovedError) return PRICE_ALREADY_GONE;
@@ -751,6 +796,12 @@ interface SwapPair {
   /** Native SOL travels through the vault's wrapped SOL account. */
   wrapInput: boolean;
   unwrapOutput: boolean;
+}
+
+function feeOn(price: SwapPrice): bigint {
+  return swapFee(
+    minimumAmountOut(BigInt(price.amountOutRaw), price.slippageBps),
+  );
 }
 
 function store(route: SwapRoute): StoredRoute {

@@ -492,6 +492,10 @@ export const USDC_MINT_BY_CLUSTER = {
         // App kill switches, served by GET /features. True hides the feature
         // in the app on its next launch or return to the foreground, with no
         // new build. Nothing set means nothing is switched off.
+        // Where the swap fee is paid. Unset, it is the settlement authority's
+        // own address. Installed apps pin the address they accept, so a
+        // rotated signer must set this to the pinned one.
+        SWAP_FEE_WALLET: Joi.string().optional(),
         SWAP_KILLSWITCH: Joi.boolean()
           .truthy('1')
           .falsy('0', '')

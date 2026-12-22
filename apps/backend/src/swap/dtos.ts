@@ -9,6 +9,8 @@ export const SwapQuoteRequestSchema = z.object({
   amountRaw: z.string().regex(/^[1-9]\d{0,19}$/),
   /** Price a route with room left for paying out its proceeds. */
   payout: z.boolean().optional(),
+  /** Ask for the swap fee. Builds that cannot check it leave this out. */
+  fee: z.boolean().optional(),
 });
 export type SwapQuoteRequest = z.infer<typeof SwapQuoteRequestSchema>;
 
@@ -38,6 +40,12 @@ export interface SwapQuoteResponse {
   venues: string[];
   /** Unix seconds. */
   expiresAt: number;
+  /**
+   * Prydd's fee, in the output mint's smallest units. It is already inside
+   * `amountOutRaw`, and is paid on to `feeTo` in the same transaction.
+   */
+  feeRaw?: string;
+  feeTo?: string;
 }
 
 export interface SwapPrepareResponse {
