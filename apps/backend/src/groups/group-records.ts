@@ -152,7 +152,9 @@ const MAX_NEW_GROUPS_SHOWN = 30;
  * Whether a member has made a group theirs: started it, put money in, asked
  * for a payment or approved one. Anyone can add anyone to a group, so being
  * in one says nothing about the person added. Declining does not count, or a
- * request nobody wanted would tie them to it.
+ * request nobody wanted would tie them to it. Money in counts only when it was
+ * sent through Prydd: a token can let its issuer move it out of anyone's
+ * account, and that shows up as a send of theirs too.
  */
 const tookPart = sql<boolean>`(
   ${groups.createdBy} = ${groupMembers.userId}
@@ -174,6 +176,7 @@ const tookPart = sql<boolean>`(
       and ${transfers.toAddress} = ${groups.vaultAddress}
       and ${transfers.direction} = 'SEND'
       and ${transfers.status} <> 'FAILED'
+      and ${transfers.intentId} is not null
   )
 )`;
 
