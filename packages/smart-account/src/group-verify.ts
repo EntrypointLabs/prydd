@@ -69,6 +69,7 @@ interface GroupLeaveTerms {
   /** Who is in the group now, the leaver included, each at their seat. */
   members: { signer: PublicKey; position: number }[];
   leaver: PublicKey;
+  mint: PublicKey;
   /** The Settings transaction the leave is staged at. */
   transactionIndex: bigint;
   /**
@@ -345,6 +346,7 @@ function leaveInstructions(
     leaver: expected.leaver,
     leaverSeed,
     sharedSeed: seeds.shared,
+    mint: expected.mint,
   };
 
   if (expected.kind === "leave") {

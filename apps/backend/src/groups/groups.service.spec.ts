@@ -176,7 +176,6 @@ function setup({
   }));
   const records = {
     oneAtATime: jest.fn((_: string, fn: () => Promise<unknown>) => fn()),
-    withRoomOf: jest.fn((_: string[], fn: () => Promise<unknown>) => fn()),
     joinedCounts: jest.fn().mockResolvedValue(new Map()),
     startedCount: jest.fn().mockResolvedValue(0),
     create: jest.fn().mockResolvedValue(group),
@@ -1366,56 +1365,6 @@ describe('GroupsService', () => {
       });
     });
 
-    it('holds a member’s last place for the group whose last step adds them', async () => {
-      const { service, chain, records, prepared } = setup({
-        status: 'setting-up',
-      });
-      chain.readSetup.mockResolvedValue({
-        policies: new Set(
-          [...policies.limits, policies.shared].map((p) => p.toBase58()),
-        ),
-        membersAdded: false,
-      });
-      const other = '00000000-0000-4000-8000-0000000000ff';
-      const group = (await records.find(GROUP))!;
-      records.find.mockImplementation((id: string) =>
-        Promise.resolve(
-          id === GROUP ? group : id === other ? { ...group, id: other } : null,
-        ),
-      );
-      records.joinedCounts.mockResolvedValue(new Map([['bayo', 29]]));
-
-      // Another creator was handed the step adding bayo to their group first.
-      await prepared.set(
-        'groups:room:bayo',
-        { [other]: Date.now() + 60_000 },
-        600,
-      );
-      await expect(service.prepareSetup('ada', GROUP)).rejects.toMatchObject({
-        code: 'GROUP_LIMIT',
-        detail: { name: 'bayo' },
-      });
-      expect(records.withRoomOf).toHaveBeenCalledWith(
-        ['bayo', 'chi'],
-        expect.any(Function),
-      );
-
-      // That hold lapsed without the step landing: the place is free again,
-      // and now held for this group, which asking again does not count twice.
-      await prepared.set('groups:room:bayo', { [other]: Date.now() - 1 }, 600);
-      await expect(service.prepareSetup('ada', GROUP)).resolves.toMatchObject({
-        done: false,
-      });
-      await expect(service.prepareSetup('ada', GROUP)).resolves.toMatchObject({
-        done: false,
-      });
-      expect(
-        Object.keys(
-          (await prepared.get<Record<string, number>>('groups:room:bayo'))!,
-        ),
-      ).toEqual([GROUP]);
-    });
-
     it('checks the group was not changed outside Prydd before adding the members', async () => {
       const { service, chain, spend } = setup({ status: 'setting-up' });
       chain.readSetup.mockResolvedValue({
@@ -1684,6 +1633,7 @@ describe('GroupsService', () => {
           leaver: new PublicKey(members[2].signer),
           leaverSeed: 3n,
           sharedSeed: 4n,
+          mint: USDC,
           transactionIndex: 10n,
           rentPayer: new PublicKey(FEE_PAYER),
         }),

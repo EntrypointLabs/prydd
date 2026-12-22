@@ -18,6 +18,7 @@ import {
   groupMembers,
   groupPayments,
   groups,
+  smartAccounts,
   transfers,
 } from '../db/schema';
 import type {
@@ -134,14 +135,8 @@ export interface GroupRecords {
   /** Runs `fn` with every other group creation by this Consumer held back. */
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T>;
   /**
-   * Runs `fn` holding the lock `oneAtATime` takes for each of these
-   * Consumers, so adding them to a group queues behind any group they are
-   * starting themselves.
-   */
-  withRoomOf<T>(userIds: string[], fn: () => Promise<T>): Promise<T>;
-  /**
-   * How many groups someone else started each of these Consumers is in. One
-   * still being set up does not count yet. Absent means none.
+   * How many groups someone else started each of these Consumers has taken
+   * part in. Only being added to one does not count. Absent means none.
    */
   joinedCounts(userIds: string[]): Promise<Map<string, number>>;
   /** How many open groups this Consumer started and is in, set up or not. */
@@ -149,7 +144,11 @@ export interface GroupRecords {
   /** Every group this Consumer started since then, closed ones included. */
   startedSince(userId: string, since: Date): Promise<number>;
   create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
-  /** The open groups this Consumer is still a member of, oldest first. */
+  /**
+   * The open groups this Consumer is still in, oldest first. Of those others
+   * added them to and they have not taken part in, only the newest, so nobody
+   * can bury their own.
+   */
   forUser(userId: string): Promise<Group[]>;
   find(groupId: string): Promise<Group | null>;
   /** Those still in the group, in policy order, the creator first. */
@@ -211,19 +210,43 @@ export interface GroupRecords {
   ): Promise<GroupMovements>;
 }
 
+const MAX_NEW_GROUPS_SHOWN = 30;
+
+/**
+ * Whether a member has made a group theirs: started it, put money in, asked
+ * for a payment or approved one. Anyone can add anyone to a group, so being
+ * in one says nothing about the person added. Declining does not count, or a
+ * request nobody wanted would tie them to it.
+ */
+const tookPart = sql<boolean>`(
+  ${groups.createdBy} = ${groupMembers.userId}
+  or exists (
+    select 1 from ${groupPayments}
+    where ${groupPayments.groupId} = ${groups.id}
+      and (
+        ${groupPayments.proposedBy} = ${groupMembers.userId}
+        or (
+          ${groupPayments.decidedBy} = ${groupMembers.userId}
+          and ${groupPayments.status} = 'sent'
+        )
+      )
+  )
+  or exists (
+    select 1 from ${transfers}
+    inner join ${smartAccounts} on ${smartAccounts.id} = ${transfers.smartAccountId}
+    where ${smartAccounts.userId} = ${groupMembers.userId}
+      and ${transfers.toAddress} = ${groups.vaultAddress}
+      and ${transfers.direction} = 'SEND'
+      and ${transfers.status} <> 'FAILED'
+  )
+)`;
+
 @Injectable()
 export class DrizzleGroupRecords implements GroupRecords {
   constructor(private readonly db: DbService) {}
 
   oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T> {
     return this.db.withAdvisoryLock(`group-create:${userId}`, fn);
-  }
-
-  withRoomOf<T>(userIds: string[], fn: () => Promise<T>): Promise<T> {
-    return this.db.withAdvisoryLocks(
-      userIds.map((id) => `group-create:${id}`),
-      fn,
-    );
   }
 
   async startedCount(userId: string) {
@@ -254,6 +277,7 @@ export class DrizzleGroupRecords implements GroupRecords {
           isNull(groupMembers.leftAt),
           eq(groups.status, 'active'),
           ne(groups.createdBy, groupMembers.userId),
+          tookPart,
         ),
       )
       .groupBy(groupMembers.userId);
@@ -300,7 +324,7 @@ export class DrizzleGroupRecords implements GroupRecords {
 
   async forUser(userId: string) {
     const rows = await this.db.client
-      .select({ group: groups })
+      .select({ group: groups, tookPart })
       .from(groups)
       .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
       .where(
@@ -311,7 +335,10 @@ export class DrizzleGroupRecords implements GroupRecords {
         ),
       )
       .orderBy(asc(groups.createdAt));
-    return rows.map((r) => r.group as Group);
+    let spare = rows.filter((r) => !r.tookPart).length - MAX_NEW_GROUPS_SHOWN;
+    return rows
+      .filter((r) => r.tookPart || spare-- <= 0)
+      .map((r) => r.group as Group);
   }
 
   async find(groupId: string) {
@@ -670,10 +697,10 @@ export class DrizzleGroupRecords implements GroupRecords {
 }
 
 /**
- * The vaults of the groups whose money this Consumer can still help move out:
- * the open ones they have not left, and the ones they started, which they can
- * finish setting up. A group someone else is setting up is theirs only once
- * it is set up, so nothing sent there in the meantime is theirs to clear.
+ * The vaults of the groups whose money this Consumer has to help move out
+ * first: the ones they started, and the open ones they have taken part in.
+ * Otherwise anyone could add them to a group, put money in it and keep them
+ * from ever deleting their account.
  */
 export async function groupVaultsToEmpty(
   client: DbService['client'],
@@ -688,7 +715,7 @@ export async function groupVaultsToEmpty(
         eq(groupMembers.userId, userId),
         isNull(groupMembers.leftAt),
         or(
-          eq(groups.status, 'active'),
+          and(eq(groups.status, 'active'), tookPart),
           and(eq(groups.status, 'setting-up'), eq(groups.createdBy, userId)),
         ),
       ),

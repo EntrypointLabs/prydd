@@ -138,6 +138,9 @@ describePg('Group records, on PostgreSQL', () => {
     expect(await records.startedCount(bayo)).toBe(1);
     await records.activate(created.id, new Date());
     expect(await records.find(created.id)).toMatchObject({ status: 'active' });
+    // Nor does being added to one, until they take part in it.
+    expect((await records.joinedCounts([ada, bayo])).size).toBe(0);
+    await records.insertPayment(payment(created.id, bayo, {}));
     const joined = await records.joinedCounts([ada, bayo]);
     expect([joined.get(ada), joined.get(bayo)]).toEqual([undefined, 1]);
     // Being added to one leaves their own count alone.
@@ -151,7 +154,65 @@ describePg('Group records, on PostgreSQL', () => {
     expect(await groupVaultsToEmpty(db.client, ada)).toEqual([vaultAddress]);
     expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
     await records.activate(id, new Date());
+    // Open, but nothing Bayo did made it theirs: not even declining.
+    const asked = await records.insertPayment(payment(id, ada, {}));
+    await records.decide(asked.id, {
+      status: 'declined',
+      decidedBy: bayo,
+      at: new Date(),
+    });
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
+    const approved = await records.insertPayment(
+      payment(id, ada, { transactionIndex: 2n }),
+    );
+    await records.decide(approved.id, {
+      status: 'sent',
+      decidedBy: bayo,
+      signature: `approved-${id}`,
+      at: new Date(),
+    });
     expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([vaultAddress]);
+  });
+
+  it('holds someone who put money in a group to moving it out', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id, vaultAddress } = await group([ada, bayo]);
+    await records.activate(id, new Date());
+    const [account] = await db.client
+      .insert(smartAccounts)
+      .values({
+        userId: bayo,
+        walletAddress: `wallet-${bayo}`,
+        providerUserId: `provider-${bayo}`,
+      })
+      .returning({ id: smartAccounts.id });
+    const sent = (status: 'FAILED' | 'CONFIRMED') =>
+      db.client.insert(transfers).values({
+        smartAccountId: account.id,
+        signature: `in-${status}-${id}`,
+        direction: 'SEND',
+        mint: 'usdc',
+        amountRaw: '5',
+        fromAddress: `wallet-${bayo}`,
+        toAddress: vaultAddress,
+        status,
+      });
+    await sent('FAILED');
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
+    await sent('CONFIRMED');
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([vaultAddress]);
+  });
+
+  it('never lets groups others add someone to bury the ones they use', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const own = await group([bayo, ada]);
+    const used = await group([ada, bayo]);
+    await records.insertPayment(payment(used.id, bayo, {}));
+    const unasked: { id: string }[] = [];
+    for (let i = 0; i < 32; i += 1) unasked.push(await group([ada, bayo]));
+    expect((await records.forUser(bayo)).map((g) => g.id)).toEqual(
+      [own, used, ...unasked.slice(2)].map((g) => g.id),
+    );
   });
 
   it('writes a payment once per signature, and decides it only while it waits', async () => {

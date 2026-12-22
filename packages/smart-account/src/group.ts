@@ -25,6 +25,8 @@ import type { AccountAddresses } from "./types.js";
 
 const { Permissions } = types;
 const ACCOUNT_INDEX = 0;
+/** The Token program's TransferChecked. The mint is its second account. */
+const TRANSFER_CHECKED = 12;
 
 /**
  * Two members approve anything a single member's limit does not cover, and
@@ -233,7 +235,7 @@ export function groupPolicyCreates(
       action: {
         __kind: "PolicyCreate",
         seed: seeds.shared,
-        policyCreationPayload: sharedPayload(),
+        policyCreationPayload: sharedPayload(mint),
         signers: members.map((m) => ({
           key: m.signer,
           permissions: Permissions.all(),
@@ -320,7 +322,12 @@ function memberLimitAction(
   };
 }
 
-function sharedPayload(): generated.PolicyCreationPayload {
+/**
+ * Two approvals move the group's dollars and do nothing else. Any other token
+ * instruction, a delegate or a new owner above all, would outlive the
+ * approval that let it through and the limits with it.
+ */
+function sharedPayload(mint: PublicKey): generated.PolicyCreationPayload {
   return {
     __kind: "ProgramInteraction",
     fields: [
@@ -328,8 +335,20 @@ function sharedPayload(): generated.PolicyCreationPayload {
         accountIndex: ACCOUNT_INDEX,
         instructionsConstraints: GROUP_SHARED_PROGRAMS.map((programId) => ({
           programId,
-          accountConstraints: [],
-          dataConstraints: [],
+          accountConstraints: [
+            {
+              accountIndex: 1,
+              accountConstraint: { __kind: "Pubkey", fields: [[mint]] },
+              owner: null,
+            },
+          ],
+          dataConstraints: [
+            {
+              dataOffset: 0,
+              dataValue: { __kind: "U8", fields: [TRANSFER_CHECKED] },
+              operator: 0,
+            },
+          ],
         })),
         preHook: null,
         postHook: null,
@@ -350,6 +369,8 @@ export interface GroupLeaveParams {
    */
   leaverSeed: bigint;
   sharedSeed: bigint;
+  /** The dollars the shared policy may move, as when the group was made. */
+  mint: PublicKey;
 }
 
 /**
@@ -363,6 +384,7 @@ export function groupLeaveActions({
   leaver,
   leaverSeed,
   sharedSeed,
+  mint,
 }: GroupLeaveParams): generated.SettingsAction[] {
   const staying = members.filter((m) => !m.equals(leaver));
   if (staying.length === members.length)
@@ -381,7 +403,7 @@ export function groupLeaveActions({
       signers: staying.map((key) => ({ key, permissions: Permissions.all() })),
       threshold: GROUP_THRESHOLD,
       timeLock: 0,
-      policyUpdatePayload: sharedPayload(),
+      policyUpdatePayload: sharedPayload(mint),
       expirationArgs: null,
     },
     {
@@ -712,11 +734,13 @@ export function groupPaymentSteps(
   proposal: PublicKey,
 ): { executed: boolean; closed: boolean } {
   const keys = message.getAccountKeys({ accountKeysFromLookups: loaded });
+  // Anyone can hand an instruction more accounts than it uses, so only the
+  // proposal it acts on counts: the second account of both.
   const ran = (discriminator: number[]) =>
     message.compiledInstructions.some(
       (ix) =>
         keys.get(ix.programIdIndex)?.equals(PROGRAM_ID) &&
-        ix.accountKeyIndexes.some((i) => keys.get(i)?.equals(proposal)) &&
+        keys.get(ix.accountKeyIndexes[1] ?? -1)?.equals(proposal) &&
         discriminator.every((byte, i) => ix.data[i] === byte),
     );
   return {
