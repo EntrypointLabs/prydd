@@ -1493,6 +1493,13 @@ describe('What Earn offers, for campaign pushes', () => {
     await expect(h.service.offer()).resolves.toBeNull();
   });
 
+  it('offers nothing while USDC is not open for new moves', async () => {
+    const h = setup();
+    rates(0.0417, '625');
+    h.config.set('EARN_ENABLED_ASSETS', 'USDT');
+    await expect(h.service.offer()).resolves.toBeNull();
+  });
+
   it('offers nothing off mainnet', async () => {
     const h = setup();
     h.config.set('SOLANA_CLUSTER', 'devnet');

@@ -87,6 +87,20 @@ describe('the campaign calendar', () => {
     expect(ids('2027-02-02T09:00:00.000Z')).toEqual(['earn-nudge-2027-02-02']);
   });
 
+  it('lets an undelivered push lapse at the end of its Lagos day', () => {
+    const expiry = (now: string) =>
+      dueOccurrences(at(now)).map((o) => [o.id, o.expiresAt.toISOString()]);
+    expect(expiry('2026-12-24T16:00:00.000Z')).toEqual([
+      ['christmas-eve-2026', '2026-12-24T23:00:00.000Z'],
+    ]);
+    expect(expiry('2026-12-25T08:00:00.000Z')).toEqual([
+      ['christmas-day-2026', '2026-12-25T23:00:00.000Z'],
+    ]);
+    expect(expiry('2027-01-08T11:00:00.000Z')).toEqual([
+      ['naira-rate-2027-01-08', '2027-01-08T23:00:00.000Z'],
+    ]);
+  });
+
   it('lets a one-off take the day from a recurring push', () => {
     const weekly: CampaignSeries = {
       key: 'weekly',

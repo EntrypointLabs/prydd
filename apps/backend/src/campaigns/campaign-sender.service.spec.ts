@@ -113,6 +113,7 @@ describe('CampaignSender', () => {
       data: { kind: 'campaign', reference: 'christmas-day-2026' },
     });
     expect(sent[0][0].data).not.toHaveProperty('screen');
+    expect(sent[0][0].expiresAt).toEqual(new Date('2026-12-25T23:00:00.000Z'));
   });
 
   it('touches nothing in an hour with no campaign due', async () => {

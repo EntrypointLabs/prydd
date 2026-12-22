@@ -226,7 +226,11 @@ export class EarnService {
    * fraction (the one Home's Earn nudge shows), or null when none was read.
    */
   async offer(): Promise<{ rate: number | null } | null> {
-    if (!this.mainnet() || this.config.get<boolean>('EARN_DEPOSITS_KILLSWITCH'))
+    if (
+      !this.mainnet() ||
+      this.config.get<boolean>('EARN_DEPOSITS_KILLSWITCH') ||
+      !this.enabled('USDC')
+    )
       return null;
     if (!(await this.deployedForReads())) return null;
     const providers = Object.keys(EARN_PROVIDERS) as EarnProviderId[];

@@ -109,6 +109,7 @@ export class CampaignSender {
           reference: occurrence.id,
           ...(campaign.screen ? { screen: campaign.screen } : {}),
         },
+        expiresAt: occurrence.expiresAt,
       })),
     );
     const people = new Set(devices.map((d) => d.userId)).size;

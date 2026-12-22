@@ -55,6 +55,12 @@ export interface CampaignOccurrence {
   /** Unique across every send ever made: the claim that stops a repeat. */
   id: string;
   at: Date;
+  /**
+   * End of the Lagos day it was sent for. Every campaign speaks about that
+   * day ("today", "tonight", "Merry Christmas"), so a phone that was off
+   * should not get it the morning after.
+   */
+  expiresAt: Date;
   campaign: Campaign;
 }
 
@@ -190,6 +196,11 @@ function lagosDate(at: Date): string {
   return new Date(at.getTime() + 60 * 60_000).toISOString().slice(0, 10);
 }
 
+/** Midnight in Lagos at the end of the day an instant falls on. */
+function endOfLagosDay(at: Date): Date {
+  return new Date(lagos(lagosDate(at), '00:00').getTime() + DAY_MS);
+}
+
 function isDue(at: Date, now: Date): boolean {
   const late = now.getTime() - at.getTime();
   return late >= -EARLY_TOLERANCE_MS && late < LATE_LIMIT_MS;
@@ -211,7 +222,12 @@ export function dueOccurrences(
 ): CampaignOccurrence[] {
   const due: CampaignOccurrence[] = oneOffs
     .filter((c) => isDue(c.at, now))
-    .map((c) => ({ id: c.key, at: c.at, campaign: c }));
+    .map((c) => ({
+      id: c.key,
+      at: c.at,
+      expiresAt: endOfLagosDay(c.at),
+      campaign: c,
+    }));
 
   for (const s of series) {
     const at = latestOccurrence(s, now);
@@ -220,7 +236,12 @@ export function dueOccurrences(
       (c) => Math.abs(c.at.getTime() - at.getTime()) < QUIET_AROUND_ONE_OFF_MS,
     );
     if (nearOneOff) continue;
-    due.push({ id: `${s.key}-${lagosDate(at)}`, at, campaign: s });
+    due.push({
+      id: `${s.key}-${lagosDate(at)}`,
+      at,
+      expiresAt: endOfLagosDay(at),
+      campaign: s,
+    });
   }
   return due;
 }
