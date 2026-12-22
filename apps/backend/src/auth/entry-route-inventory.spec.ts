@@ -35,6 +35,7 @@ const ENTRY_ALLOWED: readonly string[] = [
   'GET /wallet/me',
   'GET /wallet/me/balances',
   'GET /earn',
+  'GET /plus',
   'GET /earn/history',
   'GET /tokens/:mint/overview',
   'GET /transfers',

@@ -28,6 +28,7 @@ import {
   SwapQuoteExpiredError,
   SwapUnavailableError,
 } from './swap.errors';
+import type { PlusService } from '../plus/plus.service';
 import type { SwapPayee } from './swap-payees';
 import type {
   SwapChain,
@@ -103,6 +104,7 @@ function setUp({
   unsignable = 'none' as 'none' | 'multi-hop' | 'every' | 'whirlpool',
   runs = [] as ('price-moved' | 'fails')[],
   payee = null as SwapPayee | null,
+  plusMember = false,
 }: {
   env?: Record<string, unknown>;
   allowed?: PublicKey[];
@@ -113,6 +115,8 @@ function setUp({
   runs?: ('price-moved' | 'fails')[];
   /** The payout order `payout-order` resolves to, for the Consumer only. */
   payee?: SwapPayee | null;
+  /** Whether the Consumer is on Prydd Plus. */
+  plusMember?: boolean;
 } = {}) {
   const values: Record<string, unknown> = {
     SOLANA_CLUSTER: 'mainnet',
@@ -255,6 +259,9 @@ function setUp({
             userId === 'consumer' && orderId === 'payout-order' ? payee : null,
           ),
       },
+      {
+        isMember: () => Promise.resolve(plusMember),
+      } as unknown as PlusService,
     ),
     kept,
     sent,
@@ -561,6 +568,50 @@ describe('SwapService', () => {
       expect(
         (BigInt(record.amountOutRaw) + BigInt(quote.feeRaw ?? 0)).toString(),
       ).toBe(quote.amountOutRaw);
+    });
+
+    it('takes a quarter of a percent from a Prydd Plus member', async () => {
+      const { service } = setUp({ plusMember: true });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+        plusFee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 25n) / 10_000n).toString(),
+      );
+      const prepared = await service.prepare('consumer', quote.quoteId);
+      const described = describeTransaction(prepared.unsignedTxBase64, {
+        addresses,
+      });
+      if (described.kind !== 'swap') throw new Error('not a swap');
+      expect(described.payment?.amount.toString()).toBe(quote.feeRaw);
+    });
+
+    it('keeps the full fee for a member on a build that cannot check the lower one', async () => {
+      const { service } = setUp({ plusMember: true });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 50n) / 10_000n).toString(),
+      );
+    });
+
+    it('keeps the full fee for someone not on Plus', async () => {
+      const { service } = setUp({ plusMember: false });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+        plusFee: true,
+      });
+
+      expect(quote.feeRaw).toBe(
+        ((BigInt(quote.minAmountOutRaw) * 50n) / 10_000n).toString(),
+      );
     });
 
     it('charges nothing to a build that did not ask', async () => {

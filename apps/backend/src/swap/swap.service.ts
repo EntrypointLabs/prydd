@@ -18,7 +18,9 @@ import {
   describeTransaction,
   JUPITER_PROGRAM_ID,
   minimumAmountOut,
+  PLUS_SWAP_FEE_BPS,
   ROUTE_TERMS_UNREADABLE,
+  SWAP_FEE_BPS,
   TOKEN_PROGRAM_ID,
   VENUE_TAKES_VAULT_SIGNATURE,
   swapFee,
@@ -31,6 +33,7 @@ import {
 import { AccountCreationError } from '../account/account.errors';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
+import { PlusService } from '../plus/plus.service';
 import {
   ABOVE_LIMIT_POLICY_SEED,
   SQUADS_ACCOUNT_STORE,
@@ -160,6 +163,7 @@ export class SwapService {
     @Inject(PREPARED_TX_STORE) private readonly prepared: PreparedTxStore,
     @Inject(SWAP_RECORDS) private readonly records: SwapRecords,
     @Inject(SWAP_PAYEES) private readonly payees: SwapPayees,
+    private readonly plus: PlusService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {}
 
@@ -198,6 +202,10 @@ export class SwapService {
       request.fee === true &&
       !request.payout &&
       !new PublicKey(request.outputMint).equals(WRAPPED_SOL_MINT);
+    const feeBps =
+      charged && request.plusFee === true && (await this.plus.isMember(userId))
+        ? PLUS_SWAP_FEE_BPS
+        : SWAP_FEE_BPS;
 
     let refusal = 'No route for this pair';
     const avoid = new Set<string>();
@@ -223,7 +231,7 @@ export class SwapService {
       }
       // An exact-in quote for another amount is another trade.
       if (price.amountInRaw !== request.amountRaw) break;
-      const feeRaw = charged ? feeOn(price) : 0n;
+      const feeRaw = charged ? feeOn(price, feeBps) : 0n;
       const feePayment =
         feeRaw > 0n ? await this.feePayment(price, feeRaw) : undefined;
       try {
@@ -798,9 +806,10 @@ interface SwapPair {
   unwrapOutput: boolean;
 }
 
-function feeOn(price: SwapPrice): bigint {
+function feeOn(price: SwapPrice, bps: bigint): bigint {
   return swapFee(
     minimumAmountOut(BigInt(price.amountOutRaw), price.slippageBps),
+    bps,
   );
 }
 

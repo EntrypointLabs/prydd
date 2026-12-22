@@ -2,6 +2,7 @@ import { homeNudges, type NudgeInputs } from "@/utils/homeNudges";
 
 const base: NudgeInputs = {
   tourPending: false,
+  plus: null,
   canCreatePryddName: false,
   canInviteFriends: false,
   otherAssetsState: undefined,
@@ -110,5 +111,45 @@ describe("homeNudges", () => {
       keys({ ...base, currency: "GBP", symbol: "£", perUsd: 0.76 })
     ).toEqual(["earn"]);
     expect(keys({ ...base, perUsd: undefined })).toEqual(["earn"]);
+  });
+  describe("Prydd Plus", () => {
+    const plus = (spentUsd: number, member = false) => ({
+      member,
+      spentUsd,
+      thresholdUsd: 100,
+      memberSince: member ? "2026-12-20T10:00:00.000Z" : null,
+    });
+
+    it("offers Plus after the tour, with what is left to spend", () => {
+      const nudges = homeNudges({
+        ...base,
+        tourPending: true,
+        canCreatePryddName: true,
+        plus: plus(64.2),
+      });
+      expect(nudges.map(({ key }) => key).slice(0, 3)).toEqual([
+        "tour",
+        "plus",
+        "prydd-name",
+      ]);
+      expect(nudges[1]).toEqual({
+        key: "plus",
+        title: "Get Prydd Plus",
+        subtitle: "$35.80 to go for free transfers",
+      });
+    });
+
+    it("states the whole goal before anything is spent", () => {
+      expect(homeNudges({ ...base, plus: plus(0) })[0].subtitle).toBe(
+        "Spend $100, get free transfers"
+      );
+    });
+
+    it("leaves Plus out for members and while it is unknown", () => {
+      const keys = (input: NudgeInputs) =>
+        homeNudges(input).map(({ key }) => key);
+      expect(keys({ ...base, plus: plus(140, true) })).not.toContain("plus");
+      expect(keys({ ...base, plus: null })).not.toContain("plus");
+    });
   });
 });

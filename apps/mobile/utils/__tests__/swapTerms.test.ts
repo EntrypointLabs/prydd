@@ -100,3 +100,32 @@ describe("bindSwapQuote with the swap fee", () => {
     expect(bindSwapQuote(request, priced)).toBeNull();
   });
 });
+
+describe("bindSwapQuote with a Plus member's fee", () => {
+  const asked = { ...request, fee: true, plusFee: true };
+  const standard = { ...quoted, feeRaw: "34", feeTo: PRYDD_FEE_WALLET };
+  const member = { ...standard, feeRaw: "17" };
+
+  it("takes the member's rate and says which rate it is", () => {
+    expect(bindSwapQuote(asked, member)).toMatchObject({
+      feeRaw: "17",
+      feeLabel: "0.25%",
+      receiveAmountRaw: "6983",
+    });
+  });
+
+  it("still takes the standard rate for someone who is not a member", () => {
+    expect(bindSwapQuote(asked, standard)).toMatchObject({
+      feeRaw: "34",
+      feeLabel: "0.5%",
+    });
+  });
+
+  it("refuses the member's rate when only the standard one was asked for", () => {
+    expect(bindSwapQuote({ ...request, fee: true }, member)).toBeNull();
+  });
+
+  it("refuses any rate that is neither", () => {
+    expect(bindSwapQuote(asked, { ...standard, feeRaw: "20" })).toBeNull();
+  });
+});

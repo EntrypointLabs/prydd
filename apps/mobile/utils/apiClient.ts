@@ -55,6 +55,7 @@ import {
 import { showToast } from "@/utils/toast";
 import { AuthStorage } from "@/utils/storage/authStorage";
 import { ServerFeaturesSchema, type ServerFeatures } from "@/utils/features";
+import { PlusStatusSchema, type PlusStatus } from "@/utils/plus";
 import {
   DEMO_DISPLAY_RATES,
   DisplayRatesSchema,
@@ -69,6 +70,7 @@ import {
   seedProvisioningStep,
   seedRecoveryKeys,
   seedOtherAssets,
+  seedPlus,
   seedPendingChange,
   seedBalances,
   seedPrepareTransfer,
@@ -2291,6 +2293,12 @@ class BackendClient {
   }
 
   /** GET /names/me: the Consumer's public name, or null, and whether claiming is open. */
+  async getPlus(): Promise<PlusStatus> {
+    if (SEED_DEMO) return seedPlus();
+    const raw = await this.request<unknown>("/plus", { auth: true });
+    return PlusStatusSchema.parse(raw);
+  }
+
   async getMyName(): Promise<MyName> {
     if (SEED_DEMO) return { name: demoName, claimsOpen: true };
     const raw = await this.request<unknown>("/names/me", { auth: true });
@@ -2500,6 +2508,8 @@ class BackendClient {
       payout?: boolean;
       /** Priced with Prydd's fee, which this build checks before signing. */
       fee?: boolean;
+      /** This build accepts a Plus member's fee as well as the standard one. */
+      plusFee?: boolean;
     },
     signal?: AbortSignal
   ): Promise<SwapQuoteResponse> {

@@ -60,6 +60,8 @@ export interface SwapQuote {
   minOutAmountRaw: string;
   /** Prydd's fee, paid on in the same transaction. "0" when none is charged. */
   feeRaw: string;
+  /** The rate that fee was charged at, as told to the Consumer, such as "0.5%". */
+  feeLabel: string;
   /** What lands with the Consumer: the amounts above less the fee. */
   receiveAmountRaw: string;
   minReceiveAmountRaw: string;

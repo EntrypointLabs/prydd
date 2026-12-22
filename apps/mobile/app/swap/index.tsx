@@ -43,7 +43,6 @@ import {
   type SwapToken,
 } from "@/utils/swap";
 import { flipSwapPair, useSwapPair, type SwapSide } from "@/utils/swapPair";
-import { SWAP_FEE_LABEL } from "@/utils/swapTerms";
 import { cn } from "@/utils/cn";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 
@@ -444,7 +443,7 @@ function SwapScreen() {
               )}{" "}
               {receiveToken.symbol}
               {quote.feeRaw !== "0"
-                ? ` · includes ${SWAP_FEE_LABEL} fee`
+                ? ` · includes ${quote.feeLabel} fee`
                 : quote.venue
                   ? ` · via ${quote.venue}`
                   : ""}

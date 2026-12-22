@@ -13,7 +13,6 @@ import { displayMoney } from "@/utils/display-money";
 import { NAIRA_TOKEN, usdcForNaira } from "@/utils/nairaSwap";
 import { formatRawAmountShort, type SwapToken } from "@/utils/swap";
 import { useSwapPair } from "@/utils/swapPair";
-import { SWAP_FEE_LABEL } from "@/utils/swapTerms";
 import { Typography } from "@/components/ui/atoms/Typography";
 
 import { ReviewRows, type ReviewRow } from "@/components/swap/ReviewRows";
@@ -113,7 +112,7 @@ export default function ReviewUsdcPurchase() {
             weight="500"
             className="mt-4 px-2 text-center text-[13px] text-foreground/45"
           >
-            Includes our {SWAP_FEE_LABEL} fee
+            Includes our {quote.feeLabel} fee
           </Typography>
         ) : null}
       </View>

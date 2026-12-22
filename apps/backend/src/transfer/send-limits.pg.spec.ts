@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
+import type { PlusService } from '../plus/plus.service';
 import { SEND_LIMITS, SendLimitsService } from './send-limits';
 
 const url = process.env.FIAT_PG_TEST_DATABASE_URL;
@@ -14,6 +15,7 @@ describePg('SendLimitsService (Postgres)', () => {
   let pool: Pool;
   let service: SendLimitsService;
   let n = 0;
+  const members = new Set<string>();
 
   beforeAll(async () => {
     pool = new Pool({
@@ -31,9 +33,12 @@ describePg('SendLimitsService (Postgres)', () => {
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
-    service = new SendLimitsService({
-      client: drizzle(pool, { schema }),
-    } as unknown as DbService);
+    service = new SendLimitsService(
+      { client: drizzle(pool, { schema }) } as unknown as DbService,
+      {
+        isMember: (userId: string) => Promise.resolve(members.has(userId)),
+      } as unknown as PlusService,
+    );
   });
 
   afterAll(async () => {
@@ -42,6 +47,7 @@ describePg('SendLimitsService (Postgres)', () => {
   });
 
   beforeEach(async () => {
+    members.clear();
     await pool.query(`TRUNCATE users, sponsored_sends, fiat_orders CASCADE`);
     await pool.query(`INSERT INTO users (id) VALUES ('ada'), ('obi')`);
   });
@@ -88,6 +94,24 @@ describePg('SendLimitsService (Postgres)', () => {
         feePaid: true,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('lets a Plus member reach more new recipients free before the fee', async () => {
+    members.add('ada');
+    for (let i = 0; i < SEND_LIMITS.plusNewRecipientsPerDay; i++) {
+      await expect(service.newRecipientFeeDue('ada', 'fresh')).resolves.toBe(
+        false,
+      );
+      await send('ada');
+      await aMomentLater();
+    }
+
+    await expect(service.newRecipientFeeDue('ada', 'fresh')).resolves.toBe(
+      true,
+    );
+    await expect(send('ada')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
   });
 
   it('never charges a bank deposit', async () => {

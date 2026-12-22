@@ -1,0 +1,190 @@
+/** Opt-in real PostgreSQL checks; only this test's random schema is touched. */
+import type { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pool } from 'pg';
+import { DbService } from '../db/db.service';
+import {
+  earnOperations,
+  smartAccounts,
+  swaps,
+  transfers,
+  users,
+} from '../db/schema';
+import { PlusService } from './plus.service';
+
+const DATABASE_URL = process.env.CONSUMER_PG_TEST_DATABASE_URL;
+const describePg = DATABASE_URL ? describe : describe.skip;
+
+const DRIZZLE = join(__dirname, '..', '..', 'drizzle');
+
+describePg('Prydd Plus spending, on PostgreSQL', () => {
+  const namespace = `plus_test_${randomBytes(6).toString('hex')}`;
+  let admin: Pool;
+  let db: DbService;
+  let service: PlusService;
+  let n = 0;
+
+  beforeAll(async () => {
+    admin = new Pool({ connectionString: DATABASE_URL });
+    await admin.query(`CREATE SCHEMA "${namespace}"`);
+
+    const scoped = new URL(DATABASE_URL!);
+    scoped.searchParams.set('options', `-c search_path=${namespace}`);
+    const migrate = new Pool({ connectionString: scoped.toString(), max: 1 });
+    const journal = JSON.parse(
+      readFileSync(join(DRIZZLE, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: { tag: string }[] };
+    for (const { tag } of journal.entries) {
+      const migration = readFileSync(join(DRIZZLE, `${tag}.sql`), 'utf8');
+      for (const statement of migration
+        .replaceAll('"public".', `"${namespace}".`)
+        .split('--> statement-breakpoint')) {
+        if (statement.trim() !== '') await migrate.query(statement);
+      }
+    }
+    await migrate.end();
+
+    db = new DbService({
+      getOrThrow: () => scoped.toString(),
+      get: () => undefined,
+    } as unknown as ConfigService);
+    await db.onModuleInit();
+    service = new PlusService(db);
+  }, 60_000);
+
+  afterAll(async () => {
+    await db?.onModuleDestroy();
+    if (admin) {
+      await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
+      await admin.end();
+    }
+  });
+
+  async function consumer() {
+    n += 1;
+    const [user] = await db.client
+      .insert(users)
+      .values({ email: `plus-${n}@example.com` })
+      .returning({ id: users.id });
+    const [account] = await db.client
+      .insert(smartAccounts)
+      .values({
+        userId: user.id,
+        walletAddress: `wallet-${n}`,
+        providerUserId: `provider-${n}`,
+      })
+      .returning({ id: smartAccounts.id });
+    return { userId: user.id, accountId: account.id };
+  }
+
+  const day = (d: number) => new Date(Date.UTC(2026, 11, d, 12));
+
+  async function leg(
+    accountId: string,
+    signature: string,
+    usd: string | null,
+    options: {
+      direction?: 'SEND' | 'RECEIVE';
+      status?: 'CONFIRMED' | 'PENDING' | 'FAILED';
+      to?: string;
+      at?: Date;
+    } = {},
+  ) {
+    await db.client.insert(transfers).values({
+      smartAccountId: accountId,
+      signature,
+      direction: options.direction ?? 'SEND',
+      status: options.status ?? 'CONFIRMED',
+      mint: 'usdc',
+      amountRaw: String(Math.round(Number(usd ?? 0) * 1e6)),
+      fromAddress: 'vault',
+      toAddress: options.to ?? `to-${signature}`,
+      usdValue: usd,
+      confirmedAt: options.at ?? day(1),
+    });
+  }
+
+  it('counts confirmed sends and dates membership by the one that crossed', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'a', '60', { at: day(2) });
+    expect(await service.status(userId)).toMatchObject({
+      member: false,
+      spentUsd: 60,
+    });
+
+    await leg(accountId, 'b', '45.5', { at: day(5) });
+    expect(await service.status(userId)).toEqual({
+      member: true,
+      spentUsd: 105.5,
+      thresholdUsd: 100,
+      memberSince: day(5).toISOString(),
+    });
+  });
+
+  it('leaves out receipts, unconfirmed sends and unpriced ones', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'in', '500', { direction: 'RECEIVE' });
+    await leg(accountId, 'pending', '500', { status: 'PENDING' });
+    await leg(accountId, 'failed', '500', { status: 'FAILED' });
+    await leg(accountId, 'unpriced', null);
+    await leg(accountId, 'real', '12');
+
+    expect((await service.status(userId)).spentUsd).toBe(12);
+  });
+
+  it('does not count moving money into Earn or swapping it', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'earn-deposit', '300');
+    await db.client.insert(earnOperations).values({
+      signature: 'earn-deposit',
+      userId,
+      provider: 'kamino',
+      mint: 'usdc',
+      action: 'deposit',
+      status: 'confirmed',
+      vault: 'vault',
+      messageHash: `hash-${userId}`,
+      quote: {},
+      blockHeight: 1,
+    });
+    await leg(accountId, 'swap', '300');
+    await db.client.insert(swaps).values({
+      userId,
+      signature: 'swap',
+      inputMint: 'usdc',
+      outputMint: 'sol',
+      amountInRaw: '300000000',
+      amountOutRaw: '2000000000',
+    });
+
+    expect((await service.status(userId)).spentUsd).toBe(0);
+  });
+
+  it('counts a sale paid to a bank once, at its largest leg', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'sale', '80', { to: 'route' });
+    await leg(accountId, 'sale', '79.6', { to: 'bank-deposit' });
+    await db.client.insert(swaps).values({
+      userId,
+      signature: 'sale',
+      inputMint: 'sol',
+      outputMint: 'usdc',
+      amountInRaw: '1000000000',
+      amountOutRaw: '79600000',
+      payoutOrderId: 'order',
+    });
+
+    expect((await service.status(userId)).spentUsd).toBe(80);
+  });
+
+  it('counts only the Consumer it is asked about', async () => {
+    const ada = await consumer();
+    const bo = await consumer();
+    await leg(ada.accountId, `ada-${n}`, '150');
+
+    expect(await service.isMember(ada.userId)).toBe(true);
+    expect(await service.isMember(bo.userId)).toBe(false);
+  });
+});

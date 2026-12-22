@@ -161,6 +161,7 @@ const FULL_SCREEN_ROUTES = [
   "swap/payout",
   "link-phone",
   "devices/approve/[id]",
+  "plus/index",
 ] as const;
 
 const SLIDE_OVER = {
@@ -210,6 +211,12 @@ function AuthLayout() {
                 {FULL_SCREEN_ROUTES.map((name) => (
                   <Stack.Screen key={name} name={name} options={SLIDE_OVER} />
                 ))}
+                {/* Arrives on its own, so it fades in rather than sliding
+                from a place the Consumer never went. */}
+                <Stack.Screen
+                  name="plus/welcome"
+                  options={{ animation: "fade", gestureEnabled: false }}
+                />
                 {/* Drawn over Home, which stays on screen blurred behind it;
                 the screen animates itself open from the total. */}
                 <Stack.Screen
