@@ -150,4 +150,17 @@ When PAJ provides the webhook secret, add `X-PAJ-Signature` verification to both
 
 To go live: set `PAJ_API_KEY` and `FIAT_WEBHOOK_BASE_URL` (`PAJ_WEBHOOK_SECRET` is not used by the consumer ramps yet); set `FIAT_ENABLED_PROVIDERS=paj,paycrest` and `FIAT_PRODUCTION_PROVIDERS=paj,paycrest` (Paycrest needs its key, secret and dashboard webhook at `/webhooks/fiat/paycrest`); list the tester ids in `FIAT_PAJ_PAYOUT_TESTERS`, and to open PAJ sends to everyone set it to `*`, then drop `paycrest` once its orders are settled; PAJ enabled KYC for the business on 2026-11-30; ask them to set its `kycWebhookURL` to `/webhooks/fiat/paj/kyc`; apply migration `0065_fiat_verifications`.
 
+## Named naira accounts at PAJ
+
+`named-accounts/` gives a verified Consumer their own permanent naira account at PAJ, in their verified name, that anyone can pay into by bank transfer. It sits beside the one-off deposits above, which stay as they are. It is off unless `FIAT_NAMED_ACCOUNTS_ENABLED=true`, and the app has no screen for it yet.
+
+PAJ holds the money as naira. Its API has no way to turn that balance into USDC or pay a third party: the only way out is a withdrawal to a bank account in the Consumer's own name, with a flat fee on top. So this slice only opens accounts and records what PAJ reports. It does not withdraw, convert or count the naira as Balance.
+
+- `GET /fiat/named-account` returns whether the feature is on, whether the Consumer is verified, and their account with PAJ's latest balance (re-read when the stored one is over 30 seconds old). `POST /fiat/named-account` opens it, and needs PAJ verification (`VERIFICATION_REQUIRED` otherwise). PAJ's open call is idempotent: a 409 or a timeout leaves the row `opening`, and the next read or the hourly pass finishes it.
+- Amounts are stored in kobo. `fiat_named_accounts` keeps the account and PAJ's figures; `fiat_named_account_entries` keeps each payment in or out, keyed by PAJ's transaction id, so the same payment is recorded once however often it is reported.
+- `POST /webhooks/fiat/paj/payments` is the API key's `paymentWebhookURL`. Deliveries are checked with `X-PAJ-Signature` against `PAJ_WEBHOOK_SECRET` and a five-minute timestamp window. A `virtual_account.*` event only names whose account to read again: the payments come from PAJ's transaction list and the balance from its account read, never from the body. Settled payments, which have no `event`, are skipped.
+- PAJ retries a delivery only five times, so `NamedAccountsService.scheduledCatchUp` reads every open account once an hour. A list read stops at a page with nothing new, unless a payment still pending here is older than that page. An account PAJ no longer returns is marked `closed`; PAJ cannot reopen one through the API.
+
+To switch it on: set `PAJ_WEBHOOK_SECRET` from the `webhookSecret` that `PATCH /pub/v2/webhook` returns when setting `paymentWebhookURL` to `{FIAT_WEBHOOK_BASE_URL}/webhooks/fiat/paj/payments`, apply migration `0085_named_accounts`, then set `FIAT_NAMED_ACCOUNTS_ENABLED=true`.
+
 Mobile: Receive → Fiat opens `app/add-naira.tsx`; Send → To bank account uses the payout bank list and a review step; `app/verify-identity.tsx` handles the BVN check. `EXPO_PUBLIC_SEED_DEMO=true` drives all three against `utils/devSeedFiat.ts` (demo code `123456`).
