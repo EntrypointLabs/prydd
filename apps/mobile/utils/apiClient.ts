@@ -2497,13 +2497,15 @@ class BackendClient {
 
   /**
    * POST /swaps/quote: prices swapping one of the Account's assets for
-   * another. Native SOL is named by its wrapped mint.
+   * another. Native SOL is named by its wrapped mint. Asked for `receiveRaw`,
+   * it prices the amount to pay that is sure to buy that much.
    */
   async swapQuote(
     body: {
       inputMint: string;
       outputMint: string;
-      amountRaw: string;
+      amountRaw?: string;
+      receiveRaw?: string;
       /** Priced with room to pay its proceeds out in the same transaction. */
       payout?: boolean;
       /** Priced with Prydd's fee, which this build checks before signing. */

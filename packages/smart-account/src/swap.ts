@@ -186,6 +186,23 @@ export function swapFee(
 }
 
 /**
+ * The quote a swap needs for its least possible payout, after the fee, to
+ * still cover `receiveRaw`. Pass a fee of zero for a swap that charges none.
+ */
+export function quoteCovering(
+  receiveRaw: bigint,
+  slippageBps: number,
+  feeBps: bigint,
+): bigint {
+  const floor = divideUp(receiveRaw * 10_000n, 10_000n - feeBps);
+  return divideUp(floor * 10_000n, BigInt(10_000 - slippageBps));
+}
+
+function divideUp(value: bigint, by: bigint): bigint {
+  return (value + by - 1n) / by;
+}
+
+/**
  * Part of what a swap receives, paid on from the vault in the same
  * transaction, as selling a token for naira pays the payout partner.
  */
