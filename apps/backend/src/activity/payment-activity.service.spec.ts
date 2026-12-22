@@ -1,4 +1,5 @@
 import type { DbService } from '../db/db.service';
+import { IdleJobGate } from '../db/idle-job-gate';
 import type { ConfigService } from '@nestjs/config';
 import type { EventConsumer } from '../events/event-consumer.interface';
 import type { ReconcilerService } from './reconciler.service';
@@ -32,6 +33,7 @@ function harness(signature = 'confirmed-chain-signature') {
     {
       getOrThrow: () => 'devnet',
     } as unknown as ConfigService,
+    new IdleJobGate(db as unknown as DbService),
   );
   return { service, consumer, reconciler, query, execute };
 }
@@ -128,8 +130,14 @@ describe('confirmed Payment Activity indexing', () => {
       .mockRejectedValueOnce(new Error('RPC still unavailable'))
       .mockResolvedValueOnce(1);
 
-    await expect(service.repairMissingPayments()).resolves.toBeUndefined();
-    await expect(service.repairMissingPayments()).resolves.toBeUndefined();
+    await expect(service.repairMissingPayments()).resolves.toEqual({
+      acted: true,
+      nextDueAt: expect.any(Date) as Date,
+    });
+    await expect(service.repairMissingPayments()).resolves.toEqual({
+      acted: true,
+      nextDueAt: expect.any(Date) as Date,
+    });
 
     expect(execute).toHaveBeenCalledTimes(2);
     expect(reconciler.replayPayment).toHaveBeenCalledTimes(2);

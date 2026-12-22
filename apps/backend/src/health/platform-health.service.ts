@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import { DbService } from '../db/db.service';
+import { DB_IN_USE_MS, DbService } from '../db/db.service';
 import { PaycrestClient } from '../fiat/providers/paycrest/paycrest.client';
 import { REDIS_CLIENT } from '../redis/redis.constants';
 import {
@@ -40,10 +40,6 @@ const CHECK_TIMEOUT_MS = 5000;
 // Every monitor polls its own component, so one run serves them all and a
 // burst of polls never turns into a burst of partner API calls.
 const CACHE_MS = 60_000;
-// Neon suspends a database after five minutes without a query. Checking only
-// within four minutes of the app's own use never wakes it, and keeps it up at
-// most four minutes longer than the app alone would.
-const DB_IN_USE_MS = 4 * 60_000;
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const DEFAULT_MIN_SOL = 0.05;
 const STUCK_AFTER_MINUTES = 30;

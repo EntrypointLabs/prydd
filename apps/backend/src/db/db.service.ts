@@ -13,6 +13,13 @@ import * as schema from './schema';
 const PING_TIMEOUT_MS = 5000;
 
 /**
+ * Neon suspends a database after five minutes without a query. A background
+ * check that runs only within four minutes of the app's own use never wakes
+ * it, and keeps it up at most four minutes longer than the app alone would.
+ */
+export const DB_IN_USE_MS = 4 * 60_000;
+
+/**
  * The query surface shared by the pooled client and a transaction handle, so a
  * service method can run either standalone or inside a caller's transaction by
  * taking one of these. A transaction handle satisfies it structurally.
