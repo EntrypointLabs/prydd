@@ -77,7 +77,22 @@ jobs:
         working-directory: apps/backend
         env:
           FIAT_PG_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
-        run: npm test -- --runInBand src/fiat
+        run: npm test -- --runInBand src/fiat src/transfer/send-limits.pg.spec.ts
+      - name: Verify referrals and Prydd Names against PostgreSQL
+        working-directory: apps/backend
+        env:
+          CONSUMER_PG_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
+        run: npm test -- --runInBand --forceExit src/referral/referral.pg.spec.ts src/names/names.pg.spec.ts
+      - name: Verify Earn records against PostgreSQL
+        working-directory: apps/backend
+        env:
+          EARN_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
+        run: npm test -- --runInBand --forceExit src/earn/earn-records.pg.spec.ts
+      - name: Verify the merchant profile and portal over HTTP and PostgreSQL
+        working-directory: apps/backend
+        env:
+          MERCHANT_PROFILE_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
+        run: npm run test:e2e -- --runInBand --forceExit merchant-profile merchant-portal
 
       - name: Verify payment transaction rollback and saturated-pool retries
         working-directory: apps/backend
