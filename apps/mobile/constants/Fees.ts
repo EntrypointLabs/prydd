@@ -1,4 +1,8 @@
-import { NEW_RECIPIENT_FEE_RAW, SWAP_FEE_BPS } from "@prydd/smart-account";
+import {
+  NEW_RECIPIENT_FEE_RAW,
+  SCHEDULED_FEE_BPS,
+  SWAP_FEE_BPS,
+} from "@prydd/smart-account";
 import type { ImageSourcePropType } from "react-native";
 import { PLUS_PERKS, percent } from "@/constants/Plus";
 
@@ -31,6 +35,12 @@ export function chargedFor(member: boolean): FeeLine[] {
       detail: `Your first ${member ? newPeople.value : newPeople.standard} are usually free. You always see it before you send.`,
       icon: require("@/assets/icons/send.png"),
       standard: usdc(NEW_RECIPIENT_FEE_RAW),
+    },
+    {
+      label: "Scheduled transfer",
+      detail: "On top of each payment, and never more than $5.",
+      icon: require("@/assets/icons/notification.png"),
+      standard: percent(SCHEDULED_FEE_BPS),
     },
   ];
 }

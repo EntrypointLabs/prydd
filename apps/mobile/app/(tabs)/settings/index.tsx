@@ -126,6 +126,11 @@ export default function SettingsScreen() {
           icon: require("@/assets/icons/quick-pay.png"),
           onPress: () => router.push("/settings/spending-limits" as never),
         },
+        {
+          label: "Time lock",
+          icon: <Ionicons name="hourglass" size={22} color={S.colors.ink} />,
+          onPress: () => router.push("/time-lock" as never),
+        },
         ...(offersOtherAssets
           ? [
               {

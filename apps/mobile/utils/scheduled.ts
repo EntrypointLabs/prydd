@@ -89,6 +89,8 @@ export const ScheduleSchema = z.object({
   startsAt: z.string(),
   timeZone: z.string(),
   status: z.enum(["active", "cancelled", "ended"]),
+  /** One send made to wait so it can be stopped, not a planned payment. */
+  held: z.boolean().default(false),
   approvedLeft: z.number(),
   canApproveMore: z.boolean(),
   needsReapproval: z.boolean(),
@@ -148,6 +150,11 @@ export function scheduleStatus(schedule: Schedule): {
   if (has("failed"))
     return { text: "A payment did not go out", attention: true };
   if (has("sending")) return { text: "Sending now", attention: false };
+  if (schedule.held && schedule.nextRunAt)
+    return {
+      text: `Goes out ${whenLabel(schedule.nextRunAt)}`,
+      attention: false,
+    };
   const next = schedule.nextRunAt
     ? `Next ${dayLabel(schedule.nextRunAt)}`
     : "Nothing left to send";

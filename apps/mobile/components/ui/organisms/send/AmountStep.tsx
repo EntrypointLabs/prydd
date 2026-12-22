@@ -58,6 +58,8 @@ import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
 import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
 import type { ScheduleDraft } from "@/utils/scheduled";
+import { OFFERED_DELAY, requiredWait } from "@/utils/timeLock";
+import { useHeldSend } from "@/hooks/useHeldSend";
 
 interface StepProps {
   onBack: () => void;
@@ -129,6 +131,7 @@ function CryptoAmountStep({
   onChooseToken: () => void;
 }) {
   const { sendCrypto } = useSendExecutor();
+  const { holdSend, dropUnsettled } = useHeldSend();
   const { tokens } = useBalances();
   const palette = usePalette();
   const held = useMemo(() => heldSwapTokens(tokens), [tokens]);
@@ -168,8 +171,39 @@ function CryptoAmountStep({
       : (amount: string) =>
           amount ? formatUsdFromString(String(Number(amount) * price)) : "$0";
 
-  const send = (amount: string, agreedFeeRaw: bigint) =>
-    sendCrypto(
+  const send = async (
+    amount: string,
+    agreedFeeRaw: bigint,
+    waitSeconds: number | null = null
+  ): Promise<SendStart> => {
+    const start = waitSeconds
+      ? await holdSend({
+          toAddress: recipient,
+          recipientLabel: name ?? truncateAddress(recipient),
+          mint: token.mint,
+          amountRaw: toRawAmount(amount, token.decimals),
+          delaySeconds: waitSeconds,
+        })
+      : await sendNow(amount, agreedFeeRaw);
+    // A refusal can mean the fee or the time lock moved since it was read.
+    if (start.status === "failed") void about.refetch();
+    return start;
+  };
+
+  const sendNow = async (
+    amount: string,
+    agreedFeeRaw: bigint
+  ): Promise<SendStart> => {
+    try {
+      await dropUnsettled();
+    } catch {
+      return {
+        status: "failed",
+        reason:
+          "We could not stop the payment you set to wait. Check your connection and try again.",
+      };
+    }
+    return sendCrypto(
       recipient,
       amount,
       { mint: token.mint, decimals: token.decimals, feeRaw: agreedFeeRaw },
@@ -182,6 +216,7 @@ function CryptoAmountStep({
         }),
       }
     );
+  };
 
   const checkThenSend = async (typed: string): Promise<SendStart> => {
     const amount = typed.replace(/\.$/, "");
@@ -205,11 +240,10 @@ function CryptoAmountStep({
       contacts.map((contact) => contact.address)
     );
     const agreedFeeRaw = known?.feeRaw ?? 0n;
-    const check = sendCheck(
-      history,
-      price === null ? null : Number(amount) * price
-    );
-    if (check === "none") return send(amount, agreedFeeRaw);
+    const usd = price === null ? null : Number(amount) * price;
+    const check = sendCheck(history, usd);
+    const mustWait = requiredWait(known?.timeLock ?? null, usd);
+    if (check === "none" && !mustWait) return send(amount, agreedFeeRaw);
     setReview({
       amount,
       token,
@@ -218,6 +252,11 @@ function CryptoAmountStep({
       name,
       history,
       retype: check === "retype",
+      wait: mustWait
+        ? { seconds: mustWait, required: true }
+        : check === "retype"
+          ? { seconds: OFFERED_DELAY, required: false }
+          : undefined,
       fee:
         agreedFeeRaw > 0n
           ? {
@@ -228,7 +267,7 @@ function CryptoAmountStep({
               ),
             }
           : undefined,
-      send: () => send(amount, agreedFeeRaw),
+      send: (waitSeconds) => send(amount, agreedFeeRaw, waitSeconds),
     });
     return { status: "cancelled" };
   };

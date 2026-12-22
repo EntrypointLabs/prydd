@@ -86,6 +86,18 @@ import { demoApproval } from "@/utils/devSeedApproval";
 import { demoPhones } from "@/utils/devSeedPhones";
 import { seedSchedules } from "@/utils/devSeedScheduled";
 import {
+  seedSetTimeLock,
+  seedTimeLock,
+  seedTimeLockAllowance,
+} from "@/utils/devSeedTimeLock";
+import {
+  TimeLockAllowanceSchema,
+  TimeLockStateSchema,
+  type TimeLock,
+  type TimeLockAllowance,
+  type TimeLockState,
+} from "@/utils/timeLock";
+import {
   ClosesSchema,
   ScheduleSchema,
   UnsignedRunsSchema,
@@ -2398,8 +2410,15 @@ class BackendClient {
   async transferFee(
     toAddress: string,
     mint: string
-  ): Promise<RecipientHistory & { feeRaw: bigint }> {
-    if (SEED_DEMO) return { feeRaw: 0n, ...seedRecipientHistory(toAddress) };
+  ): Promise<
+    RecipientHistory & { feeRaw: bigint; timeLock: TimeLockAllowance | null }
+  > {
+    if (SEED_DEMO)
+      return {
+        feeRaw: 0n,
+        timeLock: seedTimeLockAllowance(),
+        ...seedRecipientHistory(toAddress),
+      };
     const query = new URLSearchParams({ toAddress, mint });
     const raw = await this.request<unknown>(`/transfers/fee?${query}`, {
       method: "GET",
@@ -2410,6 +2429,7 @@ class BackendClient {
         feeRaw: z.string(),
         paidBefore: z.boolean().nullable().default(null),
         resembles: z.string().nullable().default(null),
+        timeLock: TimeLockAllowanceSchema.nullable().default(null),
       })
       .parse(raw);
     return { ...history, feeRaw: BigInt(feeRaw) };
@@ -2465,6 +2485,52 @@ class BackendClient {
         auth: true,
         method: "POST",
         body: JSON.stringify(input),
+      })
+    );
+  }
+
+  /** A single send that waits before it goes out. */
+  async holdSend(input: {
+    toAddress: string;
+    recipientLabel: string;
+    mint: string;
+    amountRaw: string;
+    delaySeconds: number;
+  }) {
+    return UnsignedRunsSchema.parse(
+      await this.request<unknown>("/scheduled-transfers/hold", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify(input),
+      })
+    );
+  }
+
+  async timeLock(): Promise<TimeLockState> {
+    if (SEED_DEMO) return seedTimeLock();
+    return TimeLockStateSchema.parse(
+      await this.request<unknown>("/time-lock", { auth: true })
+    );
+  }
+
+  async setTimeLock(lock: TimeLock | null): Promise<TimeLockState> {
+    if (SEED_DEMO) return seedSetTimeLock(lock);
+    return TimeLockStateSchema.parse(
+      await this.request<unknown>("/time-lock", {
+        auth: true,
+        method: "PUT",
+        body: JSON.stringify({ lock }),
+      })
+    );
+  }
+
+  /** Drops a weaker setting before it takes effect. */
+  async keepTimeLock(): Promise<TimeLockState> {
+    if (SEED_DEMO) return seedSetTimeLock("keep");
+    return TimeLockStateSchema.parse(
+      await this.request<unknown>("/time-lock/keep", {
+        auth: true,
+        method: "POST",
       })
     );
   }

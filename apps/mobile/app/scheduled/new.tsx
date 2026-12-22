@@ -24,6 +24,7 @@ import {
 } from "@/components/scheduled/ScheduleParts";
 import { SCHEDULES_KEY, useScheduleSigning } from "@/hooks/useScheduled";
 import { apiClient } from "@/utils/apiClient";
+import { sendRefusal } from "@/utils/sendRefusal";
 import {
   BANK_REMINDER_MINUTES,
   dayLabel,
@@ -201,11 +202,12 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
       }
       void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
       setStep("done");
-    } catch {
+    } catch (error) {
       setFailure(
-        prepared.current
-          ? "Something went wrong. Try again."
-          : "Something went wrong. Nothing has been scheduled."
+        sendRefusal(error) ??
+          (prepared.current
+            ? "Something went wrong. Try again."
+            : "Something went wrong. Nothing has been scheduled.")
       );
     } finally {
       setBusy(false);

@@ -57,7 +57,7 @@ function Hero() {
         weight="500"
         className="mt-2 max-w-[180px] text-[14px] leading-[20px] text-foreground/60"
       >
-        Two fees. Nothing else goes to us.
+        Three fees. Nothing else goes to us.
       </Typography>
       <View className="absolute -bottom-3 -right-3">
         <Illustration name="split" size={140} />

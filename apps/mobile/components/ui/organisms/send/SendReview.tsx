@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BackHandler, View } from "react-native";
+import { BackHandler, Switch, View } from "react-native";
 import Animated, {
   Easing,
   FadeIn,
@@ -24,6 +24,7 @@ import {
   type RecipientHistory,
 } from "@/utils/sendCheck";
 import { toRawAmount, type SwapToken } from "@/utils/swap";
+import { waitLabel } from "@/utils/timeLock";
 import { BankHeading, BankSheetFooter, BankSheetTop } from "./BankSheetParts";
 
 const ARRIVE_MS = 240;
@@ -40,7 +41,9 @@ export interface SendReviewDetails {
   /** Ask for the amount again before sending. */
   retype: boolean;
   fee?: { charged: string; theyGet: string };
-  send: () => Promise<SendStart>;
+  /** A wait before it goes out: the time lock's, or one offered. */
+  wait?: { seconds: number; required: boolean };
+  send: (waitSeconds: number | null) => Promise<SendStart>;
 }
 
 /**
@@ -60,6 +63,7 @@ export function SendReview({
   const reduceMotion = useReducedMotion();
   const [retyping, setRetyping] = useState(false);
   const [typed, setTyped] = useState("");
+  const [waiting, setWaiting] = useState(details.wait?.required ?? false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -89,7 +93,9 @@ export function SendReview({
       setFailure(null);
       let start: SendStart;
       try {
-        start = await details.send();
+        start = await details.send(
+          waiting && details.wait ? details.wait.seconds : null
+        );
       } catch {
         start = {
           status: "failed",
@@ -134,7 +140,11 @@ export function SendReview({
         ) : details.history.resembles ? (
           <Lookalike {...details} resembles={details.history.resembles} />
         ) : (
-          <Details {...details} />
+          <Details
+            {...details}
+            waiting={waiting}
+            onWaitingChange={setWaiting}
+          />
         )}
         <BankSheetFooter>
           {failure ? (
@@ -160,7 +170,11 @@ export function SendReview({
             <PillButton title="Continue" onPress={() => setRetyping(true)} />
           ) : (
             <PillButton
-              title={`Send ${amountLabel(details)}`}
+              title={
+                waiting && details.wait
+                  ? `Send in ${waitLabel(details.wait.seconds)}`
+                  : `Send ${amountLabel(details)}`
+              }
               disabled={retyping && !sameAmount(typed, details)}
               loading={busy}
               onPress={() => void confirm()}
@@ -197,8 +211,16 @@ function grouped(amount: string, decimals: number): string {
   });
 }
 
-function Details(details: SendReviewDetails) {
-  const { token, worth, recipient, name, history, fee } = details;
+function Details({
+  waiting,
+  onWaitingChange,
+  ...details
+}: SendReviewDetails & {
+  waiting: boolean;
+  onWaitingChange: (waiting: boolean) => void;
+}) {
+  const { token, worth, recipient, name, history, fee, wait } = details;
+  const palette = usePalette();
   const amount = amountLabel(details);
   return (
     <View className="flex-1 px-5">
@@ -235,8 +257,37 @@ function Details(details: SendReviewDetails) {
 
       <View className="gap-4 rounded-3xl bg-foreground/[0.04] p-5">
         <FullAddress label={name ? `To ${name}` : "To"} address={recipient} />
-        <FeeLine fee={fee} />
+        <FeeLine fee={waiting ? undefined : fee} />
       </View>
+
+      {wait ? (
+        <View className="mt-3 flex-row items-center gap-3 rounded-3xl bg-foreground/[0.04] px-5 py-4">
+          <View className="flex-1">
+            <Typography weight="600" className="text-[15px] text-foreground">
+              {wait.required
+                ? `Your time lock holds this ${waitLabel(wait.seconds)}`
+                : `Wait ${waitLabel(wait.seconds)} first`}
+            </Typography>
+            <Typography
+              weight="500"
+              className="mt-0.5 text-[13px] text-foreground/60"
+            >
+              You can cancel any time before it goes.
+            </Typography>
+          </View>
+          {wait.required ? null : (
+            <Switch
+              accessibilityLabel={`Wait ${waitLabel(wait.seconds)} before sending`}
+              value={waiting}
+              onValueChange={onWaitingChange}
+              trackColor={{ true: palette.ink, false: palette.fg(0.15) }}
+              // The knob has to stand off an ink track in either theme.
+              thumbColor={palette.dark && waiting ? "#000000" : "#FFFFFF"}
+              ios_backgroundColor={palette.fg(0.15)}
+            />
+          )}
+        </View>
+      ) : null}
 
       <View className="mt-4 flex-row items-start gap-2.5 px-2">
         <View className="pt-0.5">
@@ -246,9 +297,15 @@ function Details(details: SendReviewDetails) {
           weight="500"
           className="flex-1 text-[14px] leading-5 text-foreground/70"
         >
-          {history.paidBefore === false
-            ? "You haven't sent to this address before. Sends can't be undone."
-            : "Sends can't be undone."}
+          {[
+            history.paidBefore === false &&
+              "You haven't sent to this address before.",
+            waiting
+              ? "Once it goes out, it can't be undone."
+              : "Sends can't be undone.",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         </Typography>
       </View>
     </View>

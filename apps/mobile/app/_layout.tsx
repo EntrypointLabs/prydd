@@ -163,6 +163,7 @@ const FULL_SCREEN_ROUTES = [
   "link-phone",
   "devices/approve/[id]",
   "scheduled/index",
+  "time-lock",
   "scheduled/new",
   "scheduled/[id]",
 ] as const;
