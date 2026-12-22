@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, asc, eq, inArray, lt } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, min } from 'drizzle-orm';
 import { DbService } from '../../../db/db.service';
+import { IdleJobGate, type JobPass } from '../../../db/idle-job-gate';
 import { settlementOfframps } from '../../../db/schema';
 import {
   EVENT_PUBLISHER,
@@ -43,15 +44,16 @@ export class OfframpReconcilerService {
     private readonly db: DbService,
     private readonly config: ConfigService,
     @Inject(EVENT_PUBLISHER) private readonly events: EventPublisher,
+    private readonly idle: IdleJobGate,
   ) {}
 
-  @Cron(CronExpression.EVERY_5_MINUTES)
+  @Cron(CronExpression.EVERY_MINUTE)
   async scheduledTick(): Promise<void> {
     if (!payWithPryddEnabled(this.config)) return;
-    await this.tick();
+    await this.idle.run('settlement-offramp-timeout', () => this.tick());
   }
 
-  async tick(): Promise<void> {
+  async tick(): Promise<JobPass> {
     const stuckMinutes =
       this.config.get<number>('SETTLEMENT_OFFRAMP_STUCK_MINUTES') ?? 120;
     const staleBefore = new Date(Date.now() - stuckMinutes * 60_000);
@@ -74,6 +76,7 @@ export class OfframpReconcilerService {
       .orderBy(asc(settlementOfframps.updatedAt))
       .limit(BATCH);
 
+    let timedOut = 0;
     for (const row of stuck) {
       // Conditional on the status it was selected under, so a webhook that
       // lands between the select and this write wins.
@@ -96,6 +99,7 @@ export class OfframpReconcilerService {
           paymentId: settlementOfframps.paymentId,
         });
       if (updated.length === 0) continue;
+      timedOut++;
       const offramp = updated[0];
 
       this.logger.warn(
@@ -121,6 +125,23 @@ export class OfframpReconcilerService {
         await this.reopen(row);
       }
     }
+
+    const [open] = await this.db.client
+      .select({ oldest: min(settlementOfframps.updatedAt) })
+      .from(settlementOfframps)
+      .where(
+        and(
+          eq(settlementOfframps.direction, 'settlement'),
+          inArray(settlementOfframps.status, ['pending', 'converting']),
+        ),
+      )
+      .limit(1);
+    return {
+      acted: timedOut > 0,
+      nextDueAt: open?.oldest
+        ? new Date(open.oldest.getTime() + stuckMinutes * 60_000)
+        : null,
+    };
   }
 
   /**

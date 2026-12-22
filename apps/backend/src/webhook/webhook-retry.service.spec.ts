@@ -1,5 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { DbService } from '../db/db.service';
+import { IdleJobGate } from '../db/idle-job-gate';
 import { webhookDeliveries } from '../db/schema';
 import type { WebhookDeliveryService } from './webhook-delivery.service';
 import { WebhookRetryService } from './webhook-retry.service';
@@ -30,8 +31,13 @@ function makeDb(cfg: {
   due: DeliveryRow[];
   claims: { id: string }[][];
   reloads: DeliveryRow[][];
+  next?: unknown[];
 }) {
-  const selectResults: unknown[][] = [cfg.due, ...cfg.reloads];
+  const selectResults: unknown[][] = [
+    cfg.due,
+    ...cfg.reloads,
+    ...(cfg.next ? [cfg.next] : []),
+  ];
   const claimResults = [...cfg.claims];
   const setCaptures: Record<string, unknown>[] = [];
 
@@ -78,7 +84,12 @@ describe('WebhookRetryService.tick', () => {
       ],
     });
     const delivery = makeDelivery();
-    const svc = new WebhookRetryService(db, delivery, config);
+    const svc = new WebhookRetryService(
+      db,
+      delivery,
+      config,
+      new IdleJobGate(db),
+    );
 
     await svc.tick();
 
@@ -101,7 +112,12 @@ describe('WebhookRetryService.tick', () => {
       reloads: [[stale]],
     });
     const delivery = makeDelivery();
-    const svc = new WebhookRetryService(db, delivery, config);
+    const svc = new WebhookRetryService(
+      db,
+      delivery,
+      config,
+      new IdleJobGate(db),
+    );
 
     await svc.tick();
 
@@ -121,10 +137,58 @@ describe('WebhookRetryService.tick', () => {
       reloads: [],
     });
     const delivery = makeDelivery();
-    const svc = new WebhookRetryService(db, delivery, config);
+    const svc = new WebhookRetryService(
+      db,
+      delivery,
+      config,
+      new IdleJobGate(db),
+    );
 
     await svc.tick();
 
     expect(delivery.attempt).not.toHaveBeenCalled();
+  });
+
+  it('is next due at the earlier of the next retry and a pending row going stale', async () => {
+    const { db } = makeDb({
+      due: [],
+      claims: [],
+      reloads: [],
+      next: [
+        {
+          retryAt: new Date('2026-12-17T22:05:00Z'),
+          pendingSince: new Date('2026-12-17T21:52:00Z'),
+        },
+      ],
+    });
+    const svc = new WebhookRetryService(
+      db,
+      makeDelivery(),
+      config,
+      new IdleJobGate(db),
+    );
+    await expect(svc.tick()).resolves.toEqual({
+      acted: false,
+      nextDueAt: new Date('2026-12-17T22:02:00Z'),
+    });
+  });
+
+  it('has nothing due when no delivery is failed or pending', async () => {
+    const { db } = makeDb({
+      due: [],
+      claims: [],
+      reloads: [],
+      next: [{ retryAt: null, pendingSince: null }],
+    });
+    const svc = new WebhookRetryService(
+      db,
+      makeDelivery(),
+      config,
+      new IdleJobGate(db),
+    );
+    await expect(svc.tick()).resolves.toEqual({
+      acted: false,
+      nextDueAt: null,
+    });
   });
 });

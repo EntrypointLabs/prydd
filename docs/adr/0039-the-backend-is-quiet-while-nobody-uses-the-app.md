@@ -18,6 +18,12 @@ on Neon is roughly $20 a month against close to nothing.
 The Helius webhook was already the primary path for incoming transfers and
 their push notifications. Most of the timers were safety nets for it.
 
+Pay with Prydd went live in production in December 2026 with
+`PAY_WITH_PRYDD_ENABLED` set, and its jobs then kept the database awake on
+their own: four of them queried every 30 to 60 seconds whether or not a
+Payment was in flight. That used up Neon's free compute allowance by the 17th
+of the month.
+
 ## Decision Drivers
 
 - No Postgres or Redis query while nobody is using the app, so a scale-to-zero
@@ -27,7 +33,8 @@ their push notifications. Most of the timers were safety nets for it.
   settings change nobody announced.
 - The Settings time lock only protects a Consumer who hears about a change in
   time, so that notice must not get slower.
-- Pay with Prydd is not live; its jobs have nothing to do until it is.
+- Pay with Prydd's jobs keep their pace whenever a Payment is in flight: a late
+  expiry, settlement or Merchant webhook is something a Merchant sees.
 
 ## Considered Options
 
@@ -43,16 +50,16 @@ Chosen option: **"Arm each safety net from the event that needs it"**, because
 it is the only option that reaches zero idle queries without making any
 user-visible correction slower.
 
-| Job                                                                                                                        | Before                                            | After                                                                                                                                                                                                                                   |
-| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pending sends (`ReconcilerService.tick`)                                                                                   | every 30s                                         | Armed when a send is submitted; first look 30s later, then every 30s while a send is still PENDING (every 10 min once every PENDING send is over an hour old); stops when none are. One check at boot for sends a restart left PENDING. |
-| Missed-deposit replay (`ReconcilerService.sweep`)                                                                          | every 5 min, every wallet                         | Removed. Boot replay stays. A Consumer's own wallets are replayed when they fetch their activity (`GET /transfers`, first page), at most once per 5 minutes each, waiting up to 3s before answering.                                    |
-| Unannounced settings changes (`AccountChangeWatcher`)                                                                      | every 5 min, every Account                        | Each Account's Settings address is subscribed to the activity webhook, and any delivery touching it is checked immediately. A full sweep runs hourly as the backstop.                                                                   |
-| Abandoned sign-ups (`SignupReaper`)                                                                                        | every 10 min                                      | Daily.                                                                                                                                                                                                                                  |
-| Pay jobs: settlement confirmation, Merchant webhook retries, Payment expiry and repair, off-ramp reconcile, capacity purge | 30s to daily                                      | Off unless `PAY_WITH_PRYDD_ENABLED` is set, and the routes that create or move Payments refuse while it is off.                                                                                                                         |
-| Naira sandbox stale sweeps (accounts, transfers)                                                                           | every 60s, in every environment                   | Only where the sandbox is available, never in production.                                                                                                                                                                               |
-| Container health check                                                                                                     | `GET /health` (Postgres + Redis) every 30s        | `GET /health/live`, which touches neither. `GET /health` stays as the readiness check.                                                                                                                                                  |
-| Uptime monitor status (`GET /health/platform/*`)                                                                           | Postgres ping and stuck-order count on every poll | Only within four minutes of the app's own Postgres use, or while the last check failed; otherwise the last good result. Its own queries never count as use.                                                                             |
+| Job                                                                                                                        | Before                                            | After                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pending sends (`ReconcilerService.tick`)                                                                                   | every 30s                                         | Armed when a send is submitted; first look 30s later, then every 30s while a send is still PENDING (every 10 min once every PENDING send is over an hour old); stops when none are. One check at boot for sends a restart left PENDING.                                                                                                                                                                                                                                                                                                                                                                      |
+| Missed-deposit replay (`ReconcilerService.sweep`)                                                                          | every 5 min, every wallet                         | Removed. Boot replay stays. A Consumer's own wallets are replayed when they fetch their activity (`GET /transfers`, first page), at most once per 5 minutes each, waiting up to 3s before answering.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Unannounced settings changes (`AccountChangeWatcher`)                                                                      | every 5 min, every Account                        | Each Account's Settings address is subscribed to the activity webhook, and any delivery touching it is checked immediately. A full sweep runs hourly as the backstop.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Abandoned sign-ups (`SignupReaper`)                                                                                        | every 10 min                                      | Daily.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Pay jobs: settlement confirmation, Merchant webhook retries, Payment expiry and repair, off-ramp reconcile, capacity purge | 30s to daily                                      | Off unless `PAY_WITH_PRYDD_ENABLED` is set, and the routes that create or move Payments refuse while it is off. When on, each runs on its own schedule while the app has used Postgres in the last four minutes or any Pay job has acted in that time. Otherwise it runs only when work it already holds falls due (an open intent's expiry, a webhook's next retry, an authorized attempt's reap window, an off-ramp's stuck window), on every tick while an attempt is settling or a payment still lacks its Activity, again after a failed pass, and at least hourly. Its own queries never count as use. |
+| Naira sandbox stale sweeps (accounts, transfers)                                                                           | every 60s, in every environment                   | Only where the sandbox is available, never in production.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Container health check                                                                                                     | `GET /health` (Postgres + Redis) every 30s        | `GET /health/live`, which touches neither. `GET /health` stays as the readiness check.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Uptime monitor status (`GET /health/platform/*`)                                                                           | Postgres ping and stuck-order count on every poll | Only within four minutes of the app's own Postgres use, or while the last check failed; otherwise the last good result. Its own queries never count as use.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 The sandbox simulator worker and the Nomba requery loop already return before
 any query outside a configured non-production sandbox, and are unchanged.
@@ -81,6 +88,20 @@ any query outside a configured non-production sandbox, and are unchanged.
   Reading pending Payments stays open and returns none.
 - ⚠️ **Bad:** the platform's health check has to be pointed at
   `GET /health/live`; left on `GET /health` it keeps the database awake.
+- ✅ **Good:** with Pay with Prydd live and no Payment in flight, its jobs make
+  no query, so the database still sleeps between uses.
+- ⚠️ **Bad:** the Pay jobs see only what this backend does to the database. A
+  Pay row changed some other way, such as by hand, is picked up at the next
+  hourly run or the next use of the app.
+- ⚠️ **Bad:** a payment that can never be put in Activity keeps the repair job
+  running every minute, and so keeps the database awake, until someone fixes
+  it. It logs `payment.activity.repair_failed` each time.
+- ⚠️ **Bad:** any new job that runs more often than hourly can undo all of
+  this. The scheduled-job inventory test fails the build until each job is
+  gated, shown to make no query in production, or moved to hourly or slower.
+  A gated job must also tick at least once a minute, so that its first tick
+  after new work lands inside the four-minute window. The off-ramp timeout
+  moved from every 5 minutes to every minute for that reason.
 
 ## Pros and Cons of the Options
 
@@ -109,4 +130,5 @@ any query outside a configured non-production sandbox, and are unchanged.
 - Pending check and catch-up: `apps/backend/src/activity/reconciler.service.ts`
 - Settings watcher and the webhook signal: `apps/backend/src/account/account-change.watcher.ts`, `apps/backend/src/activity/settings-activity.signal.ts`
 - Pay flag: `apps/backend/src/config/pay-with-prydd.ts`
+- Pay job gate and the scheduled-job inventory: `apps/backend/src/db/idle-job-gate.ts`, `apps/backend/src/db/scheduled-job-inventory.spec.ts`
 - Liveness: `apps/backend/src/health/health.controller.ts`
