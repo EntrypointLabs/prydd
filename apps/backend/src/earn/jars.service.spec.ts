@@ -43,7 +43,7 @@ function setup(keepUntil: string | null, moves: Partial<JarMoveRow>[] = []) {
       Object.assign(jar, change);
       return Promise.resolve(jar);
     }),
-    close: jest.fn().mockResolvedValue(undefined),
+    close: jest.fn().mockResolvedValue(true),
     moves: jest.fn().mockResolvedValue(rows),
     allMoves: jest.fn().mockResolvedValue(rows),
   };
@@ -120,6 +120,10 @@ describe('JarsService', () => {
     ]);
     await service.close('a', ID);
     expect(records.close).toHaveBeenCalledWith('a', ID);
+    records.close.mockResolvedValue(false);
+    await expect(service.close('a', ID)).rejects.toMatchObject({
+      response: { code: 'JAR_NOT_EMPTY' },
+    });
   });
 
   it("does not show another Consumer's Jar", async () => {

@@ -1,4 +1,9 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
 import { and, eq, asc, desc, gt, gte, isNull, lte, sql } from 'drizzle-orm';
 import {
   Connection,
@@ -12,7 +17,7 @@ import {
   type EarnProviderId,
 } from '@prydd/smart-account';
 import { DbService } from '../db/db.service';
-import { earnOperations, earnPositionSnapshots } from '../db/schema';
+import { earnOperations, earnPositionSnapshots, jars } from '../db/schema';
 import {
   TOKEN_PRICE_PROVIDER,
   type TokenPriceProvider,
@@ -186,12 +191,29 @@ export class DrizzleEarnRecords implements EarnRecords {
     return row ?? null;
   }
   async pending(record: EarnPending) {
-    // A retried submit re-records the same signature; only the first counts.
-    const inserted = await this.db.client
-      .insert(earnOperations)
-      .values(record)
-      .onConflictDoNothing()
-      .returning({ signature: earnOperations.signature });
+    const { jarId } = record;
+    const inserted = await this.db.client.transaction(async (tx) => {
+      if (jarId) {
+        // The lock closing a Jar takes too: a move signed before it closed
+        // must not put money in it afterwards.
+        const [jar] = await tx
+          .select({ closedAt: jars.closedAt })
+          .from(jars)
+          .where(eq(jars.id, jarId))
+          .for('update');
+        if (!jar || jar.closedAt)
+          throw new BadRequestException({
+            code: 'JAR_NOT_FOUND',
+            message: 'This jar is closed',
+          });
+      }
+      // A retried submit re-records the same signature; only the first counts.
+      return tx
+        .insert(earnOperations)
+        .values(record)
+        .onConflictDoNothing()
+        .returning({ signature: earnOperations.signature });
+    });
     if (inserted.length) this.report('server_earn_submitted', record);
   }
   async reconcile(userId: string, rpc: Connection) {

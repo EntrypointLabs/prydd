@@ -43,7 +43,8 @@ export interface JarRecords {
     jarId: string,
     change: Partial<Pick<Jar, 'name' | 'art' | 'targetMinor' | 'keepUntil'>>,
   ): Promise<Jar | null>;
-  close(userId: string, jarId: string): Promise<void>;
+  /** False, and nothing changes, while a move for it is still in flight. */
+  close(userId: string, jarId: string): Promise<boolean>;
   /** Every Earn move that touched one of these Jars, oldest first. */
   moves(userId: string, jarIds: string[]): Promise<JarMoveRow[]>;
   /** Every Earn move that touched any of the Consumer's Jars, open or closed. */
@@ -114,12 +115,36 @@ export class DrizzleJarRecords implements JarRecords {
   }
 
   async close(userId: string, jarId: string) {
-    await this.db.client
-      .update(jars)
-      .set({ closedAt: new Date() })
-      .where(
-        and(eq(jars.id, jarId), eq(jars.userId, userId), isNull(jars.closedAt)),
-      );
+    return this.db.client.transaction(async (tx) => {
+      // The lock a deposit's record takes too, so one of them sees the other.
+      await tx
+        .select({ id: jars.id })
+        .from(jars)
+        .where(and(eq(jars.id, jarId), eq(jars.userId, userId)))
+        .for('update');
+      const [inFlight] = await tx
+        .select({ signature: earnOperations.signature })
+        .from(earnOperations)
+        .where(
+          and(
+            eq(earnOperations.jarId, jarId),
+            eq(earnOperations.status, 'pending'),
+          ),
+        )
+        .limit(1);
+      if (inFlight) return false;
+      await tx
+        .update(jars)
+        .set({ closedAt: new Date() })
+        .where(
+          and(
+            eq(jars.id, jarId),
+            eq(jars.userId, userId),
+            isNull(jars.closedAt),
+          ),
+        );
+      return true;
+    });
   }
 
   async moves(userId: string, jarIds: string[]) {
