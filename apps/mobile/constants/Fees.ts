@@ -28,7 +28,7 @@ export function chargedFor(member: boolean): FeeLine[] {
     },
     {
       label: "Send to someone new",
-      detail: `Your first ${member ? newPeople.value : newPeople.standard} are usually free. You always see it before you send.`,
+      detail: `Dollar sends only, after your first ${member ? newPeople.value : newPeople.standard}. Other tokens wait a day.`,
       icon: require("@/assets/icons/send.png"),
       standard: usdc(NEW_RECIPIENT_FEE_RAW),
     },
@@ -53,7 +53,7 @@ export const FREE: FeeLine[] = [
   },
   {
     label: "Network fees",
-    detail: "We pay them for you.",
+    detail: "We pay them once your Account is set up.",
     icon: require("@/assets/icons/sol.png"),
   },
 ];
