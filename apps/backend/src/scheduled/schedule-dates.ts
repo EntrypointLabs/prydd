@@ -99,10 +99,12 @@ function offsetAt(instant: number, timeZone: string): number {
   return asUtc - Math.floor(instant / 60_000) * 60_000;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
- * The instant a wall-clock time names in a zone. Corrected once, so a time on
- * the far side of a clock change uses that side's offset. A time the change
- * skips lands an hour later, which is when that clock next reads it.
+ * The instant a wall-clock time names in a zone. A time the clock reads twice
+ * is the first of the two. One it skips is moved on by as much as the clock
+ * was, so 2:30 becomes 3:30 rather than the 1:30 before the change.
  */
 function fromLocal(local: LocalTime, timeZone: string): Date {
   const wall = Date.UTC(
@@ -112,6 +114,10 @@ function fromLocal(local: LocalTime, timeZone: string): Date {
     local.hour,
     local.minute,
   );
-  const first = wall - offsetAt(wall, timeZone);
-  return new Date(wall - offsetAt(first, timeZone));
+  const before = offsetAt(wall - DAY_MS, timeZone);
+  const after = offsetAt(wall + DAY_MS, timeZone);
+  const named = [before, after].find(
+    (offset) => offsetAt(wall - offset, timeZone) === offset,
+  );
+  return new Date(wall - (named ?? before));
 }
