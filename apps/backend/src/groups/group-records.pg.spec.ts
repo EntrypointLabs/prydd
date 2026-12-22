@@ -186,10 +186,14 @@ describePg('Group records, on PostgreSQL', () => {
         providerUserId: `provider-${bayo}`,
       })
       .returning({ id: smartAccounts.id });
-    const sent = (status: 'FAILED' | 'CONFIRMED') =>
+    const sent = (
+      status: 'FAILED' | 'CONFIRMED',
+      intentId: string | null = `${status}-${id}`,
+    ) =>
       db.client.insert(transfers).values({
         smartAccountId: account.id,
-        signature: `in-${status}-${id}`,
+        intentId,
+        signature: `in-${status}-${intentId}`,
         direction: 'SEND',
         mint: 'usdc',
         amountRaw: '5',
@@ -198,6 +202,9 @@ describePg('Group records, on PostgreSQL', () => {
         status,
       });
     await sent('FAILED');
+    expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
+    // Moved out of their account by the token's issuer, not sent by them.
+    await sent('CONFIRMED', null);
     expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([]);
     await sent('CONFIRMED');
     expect(await groupVaultsToEmpty(db.client, bayo)).toEqual([vaultAddress]);
