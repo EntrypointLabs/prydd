@@ -291,10 +291,11 @@ suite('Earn ledger against Postgres', () => {
       shares: string,
       jar?: string,
       held = 100n,
+      settledBefore: string[] = [],
     ) =>
       records.pending(
         op(signature, 'redeem', { inputAmountRaw: shares }, jar),
-        held,
+        { shares: held, settledBefore: new Set(settledBefore) },
       );
     beforeEach(async () => {
       const db = { client: drizzle(client) } as unknown as DbService;
@@ -334,6 +335,34 @@ suite('Earn ledger against Postgres', () => {
       await expect(take('jar-two', '11', jarId)).rejects.toMatchObject({
         response: { code: 'EARN_SHARES_IN_USE' },
       });
+    });
+
+    it('keeps a withdrawal reserved until the balance was read after it confirmed', async () => {
+      await confirmJar();
+      await take('plain-one', '60');
+      // It confirms between another withdrawal's balance read and its check.
+      await client.query(
+        "UPDATE earn_operations SET status = 'confirmed', share_delta_raw = '-60', cash_delta_raw = '70', confirmed_at = now() WHERE signature = 'plain-one'",
+      );
+      await expect(take('plain-two', '1')).rejects.toMatchObject({
+        response: { code: 'EARN_SHARES_IN_USE' },
+      });
+      const settled = await records.settledRedemptions(
+        'consumer',
+        'jupiter',
+        USDC,
+      );
+      expect([...settled]).toEqual(['plain-one']);
+      await expect(
+        take('plain-two', '1', undefined, 40n, [...settled]),
+      ).rejects.toMatchObject({ response: { code: 'EARN_SHARES_IN_USE' } });
+      await take('jar-out', '40', jarId, 40n, [...settled]);
+      await client.query(
+        "UPDATE earn_operations SET status = 'confirmed', share_delta_raw = '-40', cash_delta_raw = '50', confirmed_at = now() WHERE signature = 'jar-out'",
+      );
+      await expect(
+        take('plain-three', '40', undefined, 40n, [...settled]),
+      ).rejects.toMatchObject({ response: { code: 'EARN_SHARES_IN_USE' } });
     });
 
     it('frees the shares of a withdrawal only once it can never land', async () => {

@@ -1,5 +1,9 @@
 import { parseKaminoRate, parseJupiterRates } from './earn-rate';
-import { EARN_RECORDS, type EarnRecords } from './earn-records';
+import {
+  EARN_RECORDS,
+  type EarnRecords,
+  type SharesHeld,
+} from './earn-records';
 import {
   combineHistories,
   historyPoints,
@@ -1092,7 +1096,7 @@ export class EarnService {
       await this.prepared.set(key, pin, 60 * 60 * 24 * 30);
     }
     const account = await this.account(userId);
-    let sharesHeld: bigint | undefined;
+    let held: SharesHeld | undefined;
     if (
       pin.quote.action === 'redeem' &&
       EarnService.isJarPosition({
@@ -1101,13 +1105,20 @@ export class EarnService {
       })
     ) {
       const { receipt, tokenProgram } = earnAsset(pin.quote.provider, 'USDC');
-      // The balance first: a deposit that lands in between is then counted
-      // among the Jars' shares without being counted in the balance.
-      sharesHeld = await this.tokenBalance(
+      const settledBefore = await this.records.settledRedemptions(
+        userId,
+        pin.quote.provider,
+        pin.quote.mint ?? USDC,
+      );
+      // The balance before the ledger catches up: a deposit that lands in
+      // between is then counted among the Jars' shares without being counted
+      // in the balance.
+      const shares = await this.tokenBalance(
         account.addresses.vault,
         receipt,
         tokenProgram,
       );
+      held = { shares, settledBefore };
       await this.records.reconcile(userId, this.rpc);
     }
     await this.records.pending(
@@ -1124,7 +1135,7 @@ export class EarnService {
         blockHeight: pin.blockHeight,
         jarId: pin.quote.jarId ?? null,
       },
-      sharesHeld,
+      held,
     );
     try {
       await this.solana.sendRawTransaction(pin.wire);
