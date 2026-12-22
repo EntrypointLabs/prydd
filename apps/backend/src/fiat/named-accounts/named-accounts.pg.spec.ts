@@ -230,6 +230,50 @@ describePg('NamedAccountsService (Postgres)', () => {
     expect((await accountRow()).status).toBe('enabled');
   });
 
+  it('stops asking PAJ to open an account it refused', async () => {
+    paj.openVirtualAccount.mockRejectedValue(
+      new PajRequestError(400, 'This customer cannot hold an account'),
+    );
+
+    await expect(service.open('ada')).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'NAMED_ACCOUNT_OPEN_REFUSED' },
+    });
+    expect(await accountRow()).toBeUndefined();
+    await expect(service.view('ada')).resolves.toMatchObject({
+      account: null,
+    });
+    await service.scheduledCatchUp();
+
+    expect(paj.openVirtualAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for verification when PAJ says the Consumer is not verified there', async () => {
+    paj.openVirtualAccount.mockRejectedValueOnce(
+      new PajRequestError(403, 'Customer is not verified'),
+    );
+
+    await expect(service.open('ada')).rejects.toMatchObject({
+      status: 403,
+      response: { code: 'VERIFICATION_REQUIRED' },
+    });
+    expect(await accountRow()).toBeUndefined();
+  });
+
+  it('drops an account the hourly pass was finishing once PAJ refuses it', async () => {
+    paj.openVirtualAccount.mockRejectedValueOnce(new Error('timeout'));
+    await expect(service.open('ada')).rejects.toMatchObject({ status: 503 });
+    paj.openVirtualAccount.mockRejectedValue(
+      new PajRequestError(400, 'This customer cannot hold an account'),
+    );
+
+    await service.scheduledCatchUp();
+    await service.scheduledCatchUp();
+
+    expect(await accountRow()).toBeUndefined();
+    expect(paj.openVirtualAccount).toHaveBeenCalledTimes(2);
+  });
+
   it('records a payment once, whether a webhook or the hourly pass sees it', async () => {
     await service.open('ada');
     transactions = [credit('tx_1', minutesAgo(5))];
@@ -274,6 +318,18 @@ describePg('NamedAccountsService (Postgres)', () => {
     await service.scheduledCatchUp();
 
     transactions = [credit('tx_1', minutesAgo(5), 'SUCCESSFUL')];
+    await service.scheduledCatchUp();
+
+    expect((await entries())[0].status).toBe('successful');
+  });
+
+  it('keeps re-reading a payment still pending after more than a week', async () => {
+    await service.open('ada');
+    const time = minutesAgo(8 * 24 * 60);
+    transactions = [credit('tx_old', time, 'PENDING')];
+    await service.scheduledCatchUp();
+
+    transactions = [credit('tx_old', time, 'SUCCESSFUL')];
     await service.scheduledCatchUp();
 
     expect((await entries())[0].status).toBe('successful');

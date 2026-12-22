@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, min, sql } from 'drizzle-orm';
 import { DbService } from '../../db/db.service';
 import { fiatNamedAccountEntries, fiatNamedAccounts } from '../../db/schema';
 import {
@@ -100,7 +100,7 @@ export class NamedAccountsService {
         target: [fiatNamedAccounts.userId, fiatNamedAccounts.provider],
       });
     let row = (await this.row(userId))!;
-    if (row.status === 'opening') row = await this.finishOpening(row, true);
+    if (row.status === 'opening') row = (await this.finishOpening(row, true))!;
     return { available: true, verified: true, account: accountView(row) };
   }
 
@@ -182,16 +182,15 @@ export class NamedAccountsService {
   }
 
   /**
-   * Reads every payment since the last complete pass, less RECHECK_MS. The
-   * range ends at a fixed `to`, so its pages hold still while new payments
-   * arrive; a range longer than MAX_PAGES resumes from the next page an hour
-   * later, and only a finished range moves the starting point on.
+   * Reads every payment since the last complete pass, less RECHECK_MS, or
+   * since the oldest payment still pending here if that is older. The range
+   * ends at a fixed `to`, so its pages hold still while new payments arrive;
+   * a range longer than MAX_PAGES resumes from the next page an hour later,
+   * and only a finished range moves the starting point on.
    */
   async recordSinceLastPass(row: AccountRow): Promise<void> {
     const until = row.entriesSyncUntil ?? new Date();
-    const from = row.entriesSyncedThrough
-      ? new Date(row.entriesSyncedThrough.getTime() - RECHECK_MS)
-      : undefined;
+    const from = await this.rangeStart(row);
     const first = row.entriesSyncNextPage ?? 1;
     for (let page = first; page < first + MAX_PAGES; page++) {
       const list = await this.paj.listVirtualAccountTransactions(
@@ -237,6 +236,26 @@ export class NamedAccountsService {
       }
       if (list.data.length === 0 || page * PAGE_SIZE >= list.total) return;
     }
+  }
+
+  /**
+   * Moving the start mid-range only trims the oldest end of a newest-first
+   * list, so the pages a resumed range has not read yet stay where they were.
+   */
+  private async rangeStart(row: AccountRow): Promise<Date | undefined> {
+    if (!row.entriesSyncedThrough) return undefined;
+    const recheck = new Date(row.entriesSyncedThrough.getTime() - RECHECK_MS);
+    const [held] = await this.db.client
+      .select({ oldestPending: min(fiatNamedAccountEntries.occurredAt) })
+      .from(fiatNamedAccountEntries)
+      .where(
+        and(
+          eq(fiatNamedAccountEntries.accountId, row.id),
+          eq(fiatNamedAccountEntries.status, 'pending'),
+        ),
+      );
+    const oldestPending = held?.oldestPending ?? null;
+    return oldestPending && oldestPending < recheck ? oldestPending : recheck;
   }
 
   private async saveProgress(
@@ -290,12 +309,14 @@ export class NamedAccountsService {
   /**
    * PAJ's open call is idempotent, so a row left opening by a timeout or a
    * crash is finished by calling it again. A 409 means another call is still
-   * opening it; the row stays opening for the next try.
+   * opening it; the row stays opening for the next try. A refusal that a
+   * retry would not change removes the row, so only the Consumer tapping
+   * Create again asks PAJ again.
    */
   private async finishOpening(
     row: AccountRow,
     rethrow = false,
-  ): Promise<AccountRow> {
+  ): Promise<AccountRow | null> {
     try {
       return await this.save(
         row.id,
@@ -306,6 +327,28 @@ export class NamedAccountsService {
       this.logger.warn(
         `named_account.open_failed account=${row.id} error=${describe(error)}`,
       );
+      if (isRefusal(error)) {
+        await this.db.client
+          .delete(fiatNamedAccounts)
+          .where(
+            and(
+              eq(fiatNamedAccounts.id, row.id),
+              eq(fiatNamedAccounts.status, 'opening'),
+            ),
+          );
+        if (!rethrow) return null;
+        throw error.status === 403
+          ? new FiatError(
+              'VERIFICATION_REQUIRED',
+              'Verify your identity to open a naira account.',
+              403,
+            )
+          : new FiatError(
+              'NAMED_ACCOUNT_OPEN_REFUSED',
+              "Our naira partner couldn't open this account.",
+              422,
+            );
+      }
       if (!rethrow) return row;
       throw new FiatError(
         'NAMED_ACCOUNT_OPEN_FAILED',
@@ -370,6 +413,18 @@ export class NamedAccountsService {
   private verifiedExternalUserId(userId: string): Promise<string | null> {
     return this.verification.verifiedExternalUserId(userId);
   }
+}
+
+/** A 4xx other than these says the same thing however often it is asked. */
+const RETRYABLE_STATUSES = new Set([408, 409, 425, 429]);
+
+function isRefusal(error: unknown): error is PajRequestError {
+  return (
+    error instanceof PajRequestError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    !RETRYABLE_STATUSES.has(error.status)
+  );
 }
 
 const ENTRY_STATUS = {
