@@ -17,7 +17,7 @@ import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
-import type { SendLimitsService } from '../transfer/send-limits';
+import type { SendLimitsService, Leaving } from '../transfer/send-limits';
 import type {
   BroadcastResult,
   OpenedNonce,
@@ -162,7 +162,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let reserved: { opensAccount: boolean }[];
   let refuseReserve: boolean;
   let lockSeconds: number | null;
-  let leavingSoon: (number | null)[];
+  let leavingSoon: (Leaving | null)[];
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
 
@@ -286,12 +286,12 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         _tx: unknown,
         _userId: string,
         _intent: string,
-        leavingWithin: (ms: number) => number | null,
+        leavingWithin: (ms: number) => Leaving | null,
       ) => {
-        const usd =
-          lockSeconds === null ? 0 : leavingWithin(lockSeconds * 1000);
-        leavingSoon.push(usd);
-        return Promise.resolve(usd === 0 ? null : lockSeconds);
+        if (lockSeconds === null) return Promise.resolve(null);
+        const leaving = leavingWithin(lockSeconds * 1000);
+        leavingSoon.push(leaving);
+        return Promise.resolve(leaving?.fresh === 0 ? null : lockSeconds);
       },
       reserve: (_: string, send: { opensAccount: boolean }) => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
@@ -1226,7 +1226,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     await approveAll(created);
     const soon = before.filter((at) => at < Date.now() + 86_400_000).length;
     expect(soon).toBeGreaterThan(0);
-    expect(leavingSoon).toEqual([1_000 * soon]);
+    expect(leavingSoon).toEqual([{ fresh: 1_000 * soon, committed: 0 }]);
     const { runs: after, startsAt } = await service.get(
       'ada',
       created.scheduleId,
@@ -1245,6 +1245,22 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     expect(leavingSoon).toHaveLength(1);
   });
 
+  it('tells the limits what earlier approvals of the same schedule already send', async () => {
+    const created = await create('daily');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() + interval '1 hour' WHERE sequence < 2`,
+    );
+    const [first, second] = created.runs;
+    const approveOne = (run: typeof first) =>
+      service.approve('ada', created.scheduleId, [
+        { runId: run.id, signedTxBase64: sign(run.unsignedTxBase64) },
+      ]);
+    await approveOne(first);
+    lockSeconds = 21_600;
+    await approveOne(second);
+    expect(leavingSoon).toEqual([{ fresh: 1_000, committed: 1_000 }]);
+  });
+
   it('leaves a schedule alone that already starts later than the wait', async () => {
     const created = await create('once');
     await pool.query(
@@ -1252,7 +1268,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     );
     lockSeconds = 86_400;
     await approveAll(created);
-    expect(leavingSoon).toEqual([0]);
+    expect(leavingSoon).toEqual([{ fresh: 0, committed: 0 }]);
     expect(pushes).toEqual([]);
   });
 

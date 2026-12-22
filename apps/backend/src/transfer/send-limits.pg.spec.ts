@@ -337,11 +337,11 @@ describePg('SendLimitsService (Postgres)', () => {
 
     it('holds a scheduled payment approved too close to its date, counting one that need not wait once', async () => {
       const HELD = 21_600;
-      const approve = (usd: number | null, intent = 'scheduled:s1') =>
+      const approve = (fresh: number | null, committed = 0) =>
         client.transaction((tx) =>
-          service.waitFromApproval(tx, 'ada', intent, (ms) => {
+          service.waitFromApproval(tx, 'ada', 'scheduled:s1', (ms) => {
             expect(ms).toBe(6 * HOUR);
-            return usd;
+            return fresh === null ? null : { fresh, committed };
           }),
         );
       const left = async () =>
@@ -354,7 +354,10 @@ describePg('SendLimitsService (Postgres)', () => {
       });
       await expect(
         client.transaction((tx) =>
-          service.waitFromApproval(tx, 'ada', 'scheduled:s1', () => 9_000),
+          service.waitFromApproval(tx, 'ada', 'scheduled:s1', () => ({
+            fresh: 9_000,
+            committed: 0,
+          })),
         ),
       ).resolves.toBeNull();
 
@@ -364,8 +367,13 @@ describePg('SendLimitsService (Postgres)', () => {
       await expect(approve(300)).resolves.toBeNull();
       expect(await left()).toBe(200);
       await expect(approve(null)).resolves.toBe(HELD);
+      expect(await left()).toBe(200);
       await expect(approve(500)).resolves.toBe(HELD);
       expect(await left()).toBe(500);
+      // One already sent stays counted when the next has to wait.
+      await expect(approve(300, 300)).resolves.toBe(HELD);
+      expect(await left()).toBe(200);
+      await expect(pay('300')).rejects.toMatchObject(code('TIME_LOCKED'));
 
       await pool.query(
         `UPDATE sponsored_sends SET created_at = created_at - interval '25 hours'`,

@@ -654,9 +654,8 @@ export class ScheduledTransfersService {
         }
         const dueWithin = (rows: RunRow[], ms: number) =>
           rows.filter((r) => r.dueAt.getTime() < now.getTime() + ms);
-        const leaving = [...runs.values()].filter(
+        const committed = [...runs.values()].filter(
           (r) =>
-            fresh.includes(r) ||
             ['approving', 'approved', 'sending'].includes(r.status) ||
             (r.status === 'sent' && r.dueAt.getTime() > now.getTime() - DAY_MS),
         );
@@ -668,12 +667,16 @@ export class ScheduledTransfersService {
                 tx,
                 userId,
                 `scheduled:${scheduleId}`,
-                (ms) =>
-                  dueWithin(fresh, ms).length === 0
-                    ? 0
-                    : usdValue === null
-                      ? null
-                      : Number(usdValue) * dueWithin(leaving, ms).length,
+                (ms) => {
+                  const soon = dueWithin(fresh, ms).length;
+                  if (soon === 0) return { fresh: 0, committed: 0 };
+                  if (usdValue === null) return null;
+                  return {
+                    fresh: Number(usdValue) * soon,
+                    committed:
+                      Number(usdValue) * dueWithin(committed, ms).length,
+                  };
+                },
               )));
         // Counted from here: a prompt left open would otherwise use up the wait.
         const goesOutAt =

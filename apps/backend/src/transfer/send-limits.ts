@@ -94,6 +94,12 @@ export interface TimeLockAllowance {
   leftUsd: number;
 }
 
+/** What a schedule pays before a wait would be over, in dollars. */
+export interface Leaving {
+  fresh: number;
+  committed: number;
+}
+
 type Executor = Pick<DbService['client'], 'select'>;
 type Writer = Pick<
   DbService['client'],
@@ -156,23 +162,27 @@ export class SendLimitsService {
    * The seconds a scheduled payment has to wait from its approval, or null when
    * its dates stand. Its reservation was made when it was prepared, and by the
    * time it is approved those dates can be close. `leavingWithin` is what the
-   * schedule pays before a wait of that many ms is over: null when it could
-   * not be priced. What does not wait is counted from now, in place of
-   * whatever the schedule counted before.
+   * schedule pays before a wait of that many ms is over: `fresh` for the
+   * payments being approved, `committed` for those already approved or sent.
+   * Null when it could not be priced. What does not wait is counted from now,
+   * in place of whatever the schedule counted before; what is already
+   * committed stays counted even when the rest has to wait.
    */
   async waitFromApproval(
     tx: Writer,
     userId: string,
     intentId: string,
-    leavingWithin: (ms: number) => number | null,
+    leavingWithin: (ms: number) => Leaving | null,
   ): Promise<number | null> {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
     );
     const lock = await activeTimeLock(tx, userId);
     if (!lock) return null;
-    const usd = leavingWithin(lock.delaySeconds * 1000);
-    if (usd === 0) return null;
+    const leaving = leavingWithin(lock.delaySeconds * 1000);
+    if (!leaving) return lock.delaySeconds;
+    const { fresh, committed } = leaving;
+    if (fresh === 0) return null;
     const own = and(
       eq(sponsoredSends.userId, userId),
       or(
@@ -181,20 +191,20 @@ export class SendLimitsService {
       ),
     );
     await tx.update(sponsoredSends).set({ usdValue: null }).where(own);
-    if (usd === null || usd >= (await this.leftToday(tx, userId, lock)))
-      return lock.delaySeconds;
+    const waits = fresh + committed >= (await this.leftToday(tx, userId, lock));
+    const counted = waits ? committed : fresh + committed;
     const [latest] = await tx
       .select({ intentId: sponsoredSends.intentId })
       .from(sponsoredSends)
       .where(own)
       .orderBy(desc(sponsoredSends.createdAt))
       .limit(1);
-    if (latest)
+    if (latest && counted > 0)
       await tx
         .update(sponsoredSends)
-        .set({ usdValue: usd.toFixed(6), createdAt: sql`localtimestamp` })
+        .set({ usdValue: counted.toFixed(6), createdAt: sql`localtimestamp` })
         .where(eq(sponsoredSends.intentId, latest.intentId));
-    return null;
+    return waits ? lock.delaySeconds : null;
   }
 
   /**
