@@ -353,6 +353,9 @@ export function checkPayment(
       ? `it is not a payment (${description.reason})`
       : `it is not a payment (${description.kind})`;
   }
+  if (description.durableNonce) {
+    return "it could be sent at any later time";
+  }
   if (description.vault.toBase58() !== expected.vault) {
     return "it moves money out of another account";
   }

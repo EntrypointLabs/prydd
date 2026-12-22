@@ -6,6 +6,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import {
+  associatedTokenAddress,
   buildCloseNonce,
   buildSpend,
   deriveAccountAddresses,
@@ -16,6 +17,7 @@ import {
 
 import {
   checkNonceClose,
+  checkPayment,
   checkScheduledRun,
   checkSpend,
 } from "@/utils/verifyTransaction";
@@ -134,6 +136,52 @@ describe("checkSpend", () => {
         amountRaw: "100000000",
       })
     ).not.toBeNull();
+  });
+});
+
+describe("checkPayment", () => {
+  it("refuses a checkout payment that could be broadcast at any later time", () => {
+    const payment = buildSpend({
+      addresses,
+      request: {
+        mint: USDC,
+        amount: 100_000_000n,
+        destination,
+        destinationTokenAccount: associatedTokenAddress(
+          destination,
+          USDC,
+          TOKEN_PROGRAM_ID
+        ),
+      },
+      route: {
+        kind: "two-signature",
+        reason: "in-app",
+        policy: derivePolicyAddress(addresses.settings, 2n),
+      },
+      signers: [primary, approval],
+      decimals: 6,
+      tokenProgram: TOKEN_PROGRAM_ID,
+    });
+    const reviewed = {
+      vault,
+      mint: USDC.toBase58(),
+      amountRaw: "100000000",
+      payoutWallet: destination.toBase58(),
+    };
+    expect(checkPayment(compile([payment]), reviewed)).toBeNull();
+    expect(
+      checkPayment(
+        compile(
+          wrapWithNonce({
+            nonce,
+            authority: primary,
+            reclaimer: feePayer,
+            inner: [payment],
+          })
+        ),
+        reviewed
+      )
+    ).toBe("it could be sent at any later time");
   });
 });
 
