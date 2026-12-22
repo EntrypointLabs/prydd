@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { DrizzleEarnRecords, earnDeltas } from './earn-records';
+import { DrizzleJarRecords } from './jar-records';
 import { totalEarnings } from './earn-history';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
 import { DbService } from '../db/db.service';
@@ -226,6 +227,43 @@ suite('Earn ledger against Postgres', () => {
       lifetimeMinor: '1000000',
       lastSevenDaysMinor: '1000000',
     });
+  });
+  it('never lets a deposit and the closing of its Jar both happen', async () => {
+    const jarRecords = new DrizzleJarRecords({
+      client: drizzle(client),
+    } as unknown as DbService);
+    const { id } = await jarRecords.create('consumer', {
+      name: 'Rent',
+      art: 'rent',
+      targetMinor: null,
+      keepUntil: null,
+      provider: 'kamino',
+      mint: USDC,
+    });
+    const deposit = (signature: string) =>
+      records.pending({
+        ...pendingMeta,
+        messageHash: `message-${signature}`,
+        userId: 'consumer',
+        signature,
+        vault,
+        provider: 'kamino',
+        action: 'deposit',
+        wire: 'signed',
+        jarId: id,
+      });
+    await deposit('sig-jar-open');
+    await deposit('sig-jar-open');
+    await expect(jarRecords.close('consumer', id)).resolves.toBe(false);
+
+    await client.query(
+      "UPDATE earn_operations SET status = 'failed' WHERE signature = 'sig-jar-open'",
+    );
+    await expect(jarRecords.close('consumer', id)).resolves.toBe(true);
+    await expect(deposit('sig-jar-late')).rejects.toMatchObject({
+      response: { code: 'JAR_NOT_FOUND' },
+    });
+    await client.query('DELETE FROM earn_operations WHERE jar_id = $1', [id]);
   });
   it('leaves income unknown for externally received shares and for a missing seven-day baseline', async () => {
     expect(
