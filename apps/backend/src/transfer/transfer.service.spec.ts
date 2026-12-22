@@ -21,6 +21,7 @@ import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { presencePreimage } from './presence-proof';
 import type { SendLimitsService } from './send-limits';
+import type { JarSharesService } from '../earn/jar-shares';
 import {
   InvalidRecipientError,
   IntentExpiredError,
@@ -366,6 +367,7 @@ function makeService(opts: {
   /** Ramp details of bank payout orders, by order id. */
   payouts?: Record<string, unknown>;
   limits?: Partial<SendLimitsService>;
+  heldByJars?: { mint?: string };
 }) {
   const account = opts.account ?? makeAccount();
   const store: FakeStore = opts.store ?? {
@@ -441,6 +443,12 @@ function makeService(opts: {
       reserve: () => Promise.resolve(),
       release: () => Promise.resolve(),
     }) as unknown as SendLimitsService,
+    {
+      assertMovable: (_: string, mint: string) =>
+        mint === opts.heldByJars?.mint
+          ? Promise.reject(new Error('JAR_SHARES'))
+          : Promise.resolve(),
+    } as unknown as JarSharesService,
   );
   return { service, store, account, reconciler };
 }
@@ -975,6 +983,7 @@ describe('TransferService.submit', () => {
       live?: ReturnType<typeof makeDeviceKey>;
       approvalSigner?: PublicKey;
       signApproval?: boolean;
+      heldByJars?: { mint?: string };
       /** Phones linked to the live signer once a second one has joined. */
       linked?: ReturnType<typeof makeDeviceKey>[];
     }) => {
@@ -993,6 +1002,7 @@ describe('TransferService.submit', () => {
         spends,
         enrolledKeys: enrolled,
         linkedKeys: opts.linked?.map((d) => d.hardwarePublicKey),
+        heldByJars: opts.heldByJars,
       });
 
       const prep = await service.prepare('u_test', {
@@ -1029,6 +1039,28 @@ describe('TransferService.submit', () => {
           }),
       };
     };
+
+    it('sends nothing a Jar has come to own since it was prepared', async () => {
+      const device = makeDeviceKey();
+      const heldByJars: { mint?: string } = {};
+      const { send, prep, submit, service } = await vaultSpend({
+        device,
+        heldByJars,
+      });
+      heldByJars.mint = usdcMint;
+
+      await expect(
+        send(device.proofFor(prep.unsignedTxBase64)),
+      ).rejects.toThrow('JAR_SHARES');
+      expect(submit).not.toHaveBeenCalled();
+      await expect(
+        service.prepare('u_test', {
+          toAddress: Keypair.generate().publicKey.toBase58(),
+          mint: usdcMint,
+          amountRaw: '1000000',
+        }),
+      ).rejects.toThrow('JAR_SHARES');
+    });
 
     it('refuses a one-signature Spend that carries no device signature', async () => {
       const { send, submit } = await vaultSpend({ device: makeDeviceKey() });

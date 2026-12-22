@@ -37,6 +37,7 @@ import {
 } from '../account/account.interface';
 import { type BuiltSpend, SpendService } from '../account/spend.service';
 import { ReconcilerService } from '../activity/reconciler.service';
+import { isJarReceipt } from '../earn/jar-shares';
 import { DbService } from '../db/db.service';
 import type { JobPass } from '../db/idle-job-gate';
 import {
@@ -209,6 +210,13 @@ export class ScheduledTransfersService {
       throw new BadRequestException({
         code: 'INVALID_RECIPIENT',
         message: 'toAddress is not a valid Solana address',
+      });
+    }
+    // A signed run goes out weeks later, when these shares may be a Jar's.
+    if (isJarReceipt(req.mint)) {
+      throw new BadRequestException({
+        code: 'UNSUPPORTED_MINT',
+        message: 'This token cannot be scheduled',
       });
     }
     const account = await this.accounts.findByUserId(userId);

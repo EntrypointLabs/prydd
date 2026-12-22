@@ -1,3 +1,4 @@
+import { earnAsset } from '@prydd/smart-account';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readFileSync } from 'node:fs';
@@ -516,6 +517,20 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     await age(2);
     await service.tick();
     expect(chain.reclaimed).toEqual(['nonce-1']);
+  });
+
+  it('schedules nothing in the token Jars keep their money in', async () => {
+    await expect(
+      service.createWallet('ada', {
+        toAddress: recipient,
+        recipientLabel: 'Landlord',
+        mint: earnAsset('jupiter', 'USDC').receipt.toBase58(),
+        amountRaw: '1000000',
+        repeat: 'once',
+        startsAt: inAMinute(),
+        timeZone: 'Africa/Lagos',
+      }),
+    ).rejects.toMatchObject({ response: { code: 'UNSUPPORTED_MINT' } });
   });
 
   it('sets up one bank schedule however often the phone asks, for its owner only', async () => {

@@ -76,6 +76,48 @@ export function jarHoldings(moves: JarMove[]): JarHoldings {
   return { shares, available, principal };
 }
 
+export interface EarnMove extends JarMove {
+  /** Null for plain Earn. */
+  jarId: string | null;
+  /** Shares a deposit should buy, from its quote, before it confirms. */
+  expectedOutRaw?: string | null;
+}
+
+/**
+ * The shares a redemption may take right now from `held`, the vault's whole
+ * balance: what its Jar owns, or for plain Earn what no Jar owns. Shares any
+ * unconfirmed redemption is taking are spoken for, and so are those an
+ * unconfirmed Jar deposit is buying, since they may be in `held` already.
+ */
+export function redeemableShares(
+  moves: EarnMove[],
+  jarId: string | null,
+  held: bigint,
+): bigint {
+  const sum = (rows: EarnMove[], amount: (m: EarnMove) => string | null) =>
+    rows.reduce((n, m) => n + BigInt(amount(m) ?? '0'), 0n);
+  const pending = moves.filter((m) => m.status === 'pending');
+  if (jarId) {
+    const own = jarHoldings(moves.filter((m) => m.jarId === jarId)).available;
+    return own < held ? own : held;
+  }
+  const jars = moves.filter((m) => m.jarId !== null);
+  const taken =
+    sum(
+      jars.filter((m) => m.status === 'confirmed'),
+      (m) => m.shareDeltaRaw,
+    ) +
+    sum(
+      pending.filter((m) => m.jarId !== null && m.action === 'deposit'),
+      (m) => m.expectedOutRaw ?? null,
+    ) +
+    sum(
+      pending.filter((m) => m.jarId === null && m.action === 'redeem'),
+      (m) => m.inputAmountRaw ?? null,
+    );
+  return held > taken ? held - taken : 0n;
+}
+
 export function jarValue(holdings: JarHoldings, price: EarnExchangeRate) {
   return sharesValue(holdings.shares, price);
 }

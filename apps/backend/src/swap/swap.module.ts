@@ -1,3 +1,4 @@
+import { JarSharesModule } from '../earn/jar-shares';
 import { SendLimitsModule } from '../transfer/send-limits';
 import { Module } from '@nestjs/common';
 
@@ -21,6 +22,7 @@ import { PlusModule } from '../plus/plus.module';
     SpendModule,
     SettlementAuthorityModule,
     PlusModule,
+    JarSharesModule,
   ],
   controllers: [SwapController],
   providers: [
