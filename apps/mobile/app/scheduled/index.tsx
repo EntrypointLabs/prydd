@@ -26,6 +26,7 @@ import {
   type ScheduleDraft,
   type ScheduledRun,
 } from "@/utils/scheduled";
+import { startDraft } from "@/utils/scheduleDraft";
 
 /**
  * Scheduled transfers: what is set up, and the way to set up another. With
@@ -47,7 +48,7 @@ export default function ScheduledTransfersScreen() {
   const schedule = (draft: ScheduleDraft) =>
     router.push({
       pathname: "/scheduled/new",
-      params: { draft: JSON.stringify(draft) },
+      params: { draft: startDraft(draft) },
     });
 
   const sheets = (

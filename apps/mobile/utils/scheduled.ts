@@ -32,15 +32,6 @@ export type ScheduleDraft =
       amountMinor: string;
     };
 
-export function parseDraft(raw: string | undefined): ScheduleDraft | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as ScheduleDraft;
-  } catch {
-    return null;
-  }
-}
-
 const RunStatusSchema = z.enum([
   "approved",
   "sending",

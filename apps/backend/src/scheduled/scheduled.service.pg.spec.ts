@@ -24,7 +24,7 @@ import type {
   RunOutcome,
   ScheduledChain,
 } from './scheduled.interface';
-import { ScheduledTransfersService } from './scheduled.service';
+import { assertIsClose, ScheduledTransfersService } from './scheduled.service';
 
 const url = process.env.FIAT_PG_TEST_DATABASE_URL;
 const describePg = url ? describe : describe.skip;
@@ -978,6 +978,33 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       chain.closes = true;
       await expect(confirm()).resolves.toEqual({ closed: 1 });
       expect((await cancel()).closes).toEqual([]);
+    });
+
+    it('refuses a close addressed to any other program', () => {
+      const nonce = Keypair.generate().publicKey;
+      const feePayer = new PublicKey(chain.feePayer);
+      const withdraw = SystemProgram.nonceWithdraw({
+        noncePubkey: nonce,
+        authorizedPubkey: primary.publicKey,
+        toPubkey: feePayer,
+        lamports: 1,
+      });
+      const encode = (programId: PublicKey) =>
+        Buffer.from(
+          new VersionedTransaction(
+            new TransactionMessage({
+              payerKey: feePayer,
+              recentBlockhash: Keypair.generate().publicKey.toBase58(),
+              instructions: [
+                new TransactionInstruction({ ...withdraw, programId }),
+              ],
+            }).compileToV0Message(),
+          ).serialize(),
+        ).toString('base64');
+      const check = (programId: PublicKey) => () =>
+        assertIsClose(encode(programId), nonce.toBase58(), chain.feePayer);
+      expect(check(SystemProgram.programId)).not.toThrow();
+      expect(check(Keypair.generate().publicKey)).toThrow('not a close');
     });
 
     it('stops a claimed run before it is broadcast', async () => {

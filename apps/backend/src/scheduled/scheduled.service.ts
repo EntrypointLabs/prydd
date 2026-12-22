@@ -8,7 +8,11 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { PublicKey, type VersionedTransaction } from '@solana/web3.js';
+import {
+  PublicKey,
+  SystemProgram,
+  type VersionedTransaction,
+} from '@solana/web3.js';
 import {
   decodeNonceInstruction,
   readTransaction,
@@ -2082,7 +2086,11 @@ function isSignedBy(run: RunRow, account: Signers): boolean {
   );
 }
 
-/** A cancellation is one instruction: this nonce closed into the fee payer. */
+/**
+ * A cancellation is one System Program instruction: this nonce closed into the
+ * fee payer. The fee payer signs whatever passes, so the program is checked as
+ * strictly as the data: another program could read the same bytes as a drain.
+ */
 export function assertIsClose(
   signedTxBase64: string,
   nonce: string,
@@ -2100,6 +2108,9 @@ export function assertIsClose(
     : null;
   if (
     keys[0]?.toBase58() !== feePayer ||
+    tx.message.addressTableLookups.length > 0 ||
+    !only ||
+    !keys[only.programIdIndex]?.equals(SystemProgram.programId) ||
     read?.kind !== 'withdraw' ||
     read.nonce.toBase58() !== nonce ||
     read.to.toBase58() !== feePayer
