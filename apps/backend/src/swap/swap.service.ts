@@ -6,6 +6,7 @@ import {
   TransactionInstruction,
   VersionedTransaction,
 } from '@solana/web3.js';
+import { getBase58Decoder } from '@solana/kit';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   readTransaction,
@@ -716,9 +717,22 @@ export class SwapService {
       throw new SwapMismatchError('the swap is missing a signature');
     }
 
+    // Labelled before it can land. Unlabelled, a swap's outgoing leg reads as
+    // a payment out, which Activity shows and Prydd Plus counts as spending.
+    // Signing twice is safe: the fee payer's signature over the same message
+    // is the same signature, so the label matches whatever lands.
+    const sponsored = await this.authority.signTransaction?.(signedTxBase64);
+    if (sponsored) {
+      const signed = readTransaction(Buffer.from(sponsored, 'base64'));
+      await this.records.record({
+        ...prepared,
+        signature: getBase58Decoder().decode(signed.signatures[0]),
+      });
+    }
+
     let signature: string;
     try {
-      signature = await this.authority.signAndSend(signedTxBase64);
+      signature = await this.authority.signAndSend(sponsored ?? signedTxBase64);
     } catch (err) {
       this.analytics?.capture(
         'server_swap_failed',
@@ -739,13 +753,16 @@ export class SwapService {
       { consumerId: userId },
       this.analyticsProps(prepared),
     );
-    // The swap is already on its way, so a label that fails to save costs
-    // Activity a word and must not turn a broadcast swap into an error.
-    await this.records.record({ ...prepared, signature }).catch((cause) => {
-      this.logger.warn(
-        `swap.record_failed signature=${signature}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
-    });
+    if (!sponsored) {
+      // A signer that cannot sign apart from sending leaves only this: the
+      // swap is already on its way, so a label that fails to save must not
+      // turn a broadcast swap into an error.
+      await this.records.record({ ...prepared, signature }).catch((cause) => {
+        this.logger.warn(
+          `swap.record_failed signature=${signature}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      });
+    }
     return { signature };
   }
 

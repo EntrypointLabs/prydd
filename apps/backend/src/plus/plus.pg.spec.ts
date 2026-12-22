@@ -3,6 +3,7 @@ import type { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { DbService } from '../db/db.service';
 import {
@@ -318,5 +319,29 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
 
     expect(await service.isMember(ada.userId)).toBe(true);
     expect(await service.isMember(bo.userId)).toBe(false);
+  });
+
+  it('agrees with the full status on a half cent', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, `most-${n}`, '99.99');
+    await leg(accountId, `half-cent-${n}`, '0.005');
+
+    expect(await service.status(userId)).toMatchObject({
+      member: true,
+      spentUsd: 100,
+    });
+    expect(await service.isMember(userId)).toBe(true);
+  });
+
+  it('stops looking a member up once they are one', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, `once-${n}`, '120');
+    expect(await service.isMember(userId)).toBe(true);
+
+    await db.client
+      .delete(transfers)
+      .where(eq(transfers.smartAccountId, accountId));
+
+    expect(await service.isMember(userId)).toBe(true);
   });
 });

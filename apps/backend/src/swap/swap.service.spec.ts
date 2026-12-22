@@ -1,3 +1,4 @@
+import { getBase58Decoder } from '@solana/kit';
 import type { ConfigService } from '@nestjs/config';
 import {
   Keypair,
@@ -105,6 +106,8 @@ function setUp({
   runs = [] as ('price-moved' | 'fails')[],
   payee = null as SwapPayee | null,
   plusMember = false,
+  signsApart = false,
+  recordFails = false,
 }: {
   env?: Record<string, unknown>;
   allowed?: PublicKey[];
@@ -117,6 +120,10 @@ function setUp({
   payee?: SwapPayee | null;
   /** Whether the Consumer is on Prydd Plus. */
   plusMember?: boolean;
+  /** Whether the fee payer can sign without sending, as the real one can. */
+  signsApart?: boolean;
+  /** Whether saving the swap's label fails. */
+  recordFails?: boolean;
 } = {}) {
   const values: Record<string, unknown> = {
     SOLANA_CLUSTER: 'mainnet',
@@ -230,12 +237,20 @@ function setUp({
   };
 
   const sent: string[] = [];
+  const steps: string[] = [];
   const authority: SettlementAuthoritySigner = {
     address: feePayer.publicKey.toBase58(),
     signAndSend: (wire) => {
+      steps.push('send');
       sent.push(wire);
       return Promise.resolve('signature');
     },
+    ...(signsApart
+      ? {
+          signTransaction: (wire: string) =>
+            Promise.resolve(sign(wire, [feePayer])),
+        }
+      : {}),
   };
 
   const recorded: SwapRecord[] = [];
@@ -249,6 +264,8 @@ function setUp({
       prepared,
       {
         record: (swap) => {
+          steps.push('record');
+          if (recordFails) return Promise.reject(new Error('database down'));
           recorded.push(swap);
           return Promise.resolve();
         },
@@ -266,6 +283,7 @@ function setUp({
     kept,
     sent,
     recorded,
+    steps,
   };
 }
 
@@ -758,8 +776,8 @@ describe('SwapService', () => {
   });
 
   describe('submit', () => {
-    async function prepared() {
-      const context = setUp();
+    async function prepared(options: Parameters<typeof setUp>[0] = {}) {
+      const context = setUp(options);
       const quote = await context.service.quote('consumer', usdcToSol);
       const { unsignedTxBase64 } = await context.service.prepare(
         'consumer',
@@ -792,6 +810,38 @@ describe('SwapService', () => {
       await expect(service.submit('consumer', signed)).rejects.toBeInstanceOf(
         SwapMismatchError,
       );
+    });
+
+    it('labels the swap before it can land', async () => {
+      const { service, sent, recorded, steps, unsignedTxBase64 } =
+        await prepared({ signsApart: true });
+      const signed = sign(unsignedTxBase64, [primary, approval]);
+      const sponsored = sign(signed, [feePayer]);
+      await service.submit('consumer', signed);
+
+      expect(steps).toEqual(['record', 'send']);
+      expect(sent).toEqual([sponsored]);
+      const tx = VersionedTransaction.deserialize(
+        Buffer.from(sponsored, 'base64'),
+      );
+      expect(recorded).toEqual([
+        expect.objectContaining({
+          signature: getBase58Decoder().decode(tx.signatures[0]),
+        }),
+      ]);
+    });
+
+    it('sends nothing when the label cannot be saved', async () => {
+      const { service, sent, unsignedTxBase64 } = await prepared({
+        signsApart: true,
+        recordFails: true,
+      });
+      const signed = sign(unsignedTxBase64, [primary, approval]);
+
+      await expect(service.submit('consumer', signed)).rejects.toThrow(
+        'database down',
+      );
+      expect(sent).toEqual([]);
     });
 
     it('refuses a swap one signature short', async () => {

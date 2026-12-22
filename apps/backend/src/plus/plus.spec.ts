@@ -60,6 +60,15 @@ describe('plusStatus', () => {
     expect(status.member).toBe(true);
   });
 
+  it('rounds a half cent up on the total, as the database does', () => {
+    const status = plusStatus([
+      { usd: 99.99, at: at(1) },
+      { usd: 0.005, at: at(2) },
+    ]);
+    expect(status.spentUsd).toBe(100);
+    expect(status.member).toBe(true);
+  });
+
   it('ignores values that are not a positive amount', () => {
     const status = plusStatus([
       { usd: Number.NaN, at: at(1) },

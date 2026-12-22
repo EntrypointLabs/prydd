@@ -10,13 +10,24 @@ import {
   swaps,
   transfers,
 } from '../db/schema';
-import { plusStatus, type PlusSpend, type PlusStatus } from './plus';
+import {
+  PLUS_THRESHOLD_USD,
+  plusStatus,
+  type PlusSpend,
+  type PlusStatus,
+} from './plus';
 
 /** Where to read from: the pool, or a transaction already holding a connection. */
 type Reader = Pick<DbService['client'], 'select'>;
 
 @Injectable()
 export class PlusService {
+  /**
+   * Plus never lapses, so once someone is seen to be a member they need not
+   * be looked up again. Swap quotes ask on every refresh.
+   */
+  private readonly members = new Set<string>();
+
   constructor(private readonly db: DbService) {}
 
   async status(
@@ -30,7 +41,19 @@ export class PlusService {
     userId: string,
     db: Reader = this.db.client,
   ): Promise<boolean> {
-    return (await this.status(userId, db)).member;
+    if (this.members.has(userId)) return true;
+    const spends = this.spendsQuery(db, userId).as('spends');
+    const [row] = await db
+      .select({
+        cents:
+          sql<number>`round(coalesce(sum(${spends.usd}), 0) * 100)`.mapWith(
+            Number,
+          ),
+      })
+      .from(spends);
+    const member = (row?.cents ?? 0) >= PLUS_THRESHOLD_USD * 100;
+    if (member) this.members.add(userId);
+    return member;
   }
 
   /**
@@ -54,12 +77,16 @@ export class PlusService {
    * leg.
    */
   private async spends(db: Reader, userId: string): Promise<PlusSpend[]> {
-    const rows = await db
+    return this.spendsQuery(db, userId);
+  }
+
+  private spendsQuery(db: Reader, userId: string) {
+    return db
       .select({
-        usd: sql<number>`max(${transfers.usdValue})`.mapWith(Number),
-        at: sql<Date>`min(coalesce(${transfers.confirmedAt}, ${transfers.createdAt}))`.mapWith(
-          transfers.createdAt,
-        ),
+        usd: sql<number>`max(${transfers.usdValue})`.mapWith(Number).as('usd'),
+        at: sql<Date>`min(coalesce(${transfers.confirmedAt}, ${transfers.createdAt}))`
+          .mapWith(transfers.createdAt)
+          .as('at'),
       })
       .from(transfers)
       .innerJoin(smartAccounts, eq(smartAccounts.id, transfers.smartAccountId))
@@ -92,6 +119,5 @@ export class PlusService {
         ),
       )
       .groupBy(transfers.signature);
-    return rows;
   }
 }
