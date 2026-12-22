@@ -7,10 +7,13 @@ import { Pool } from 'pg';
 import { DbService } from '../db/db.service';
 import {
   earnOperations,
+  fiatOrders,
+  fiatQuotes,
   merchants,
   paymentAttempts,
   paymentIntents,
   smartAccounts,
+  squadsAccounts,
   swaps,
   transfers,
   users,
@@ -83,6 +86,23 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
   }
 
   const day = (d: number) => new Date(Date.UTC(2026, 11, d, 12));
+
+  /** A bank payout order whose deposit address a sale pays into. */
+  async function payoutOrder(userId: string, depositAddress: string) {
+    const id = `order-${userId}-${depositAddress}`;
+    await db.client
+      .insert(fiatQuotes)
+      .values({ id: `quote-${id}`, userId, payload: {} as never });
+    await db.client.insert(fiatOrders).values({
+      id,
+      userId,
+      quoteId: `quote-${id}`,
+      idempotencyKey: id,
+      requestHash: id,
+      payload: { instructions: { depositAddress } } as never,
+    });
+    return id;
+  }
 
   async function leg(
     accountId: string,
@@ -165,7 +185,7 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
     expect((await service.status(userId)).spentUsd).toBe(0);
   });
 
-  it('counts a sale paid to a bank once, at its largest leg', async () => {
+  it('counts a sale paid to a bank at what reached the bank', async () => {
     const { userId, accountId } = await consumer();
     await leg(accountId, 'sale', '80', { to: 'route' });
     await leg(accountId, 'sale', '79.6', { to: 'bank-deposit' });
@@ -176,10 +196,52 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
       outputMint: 'usdc',
       amountInRaw: '1000000000',
       amountOutRaw: '79600000',
-      payoutOrderId: 'order',
+      payoutOrderId: await payoutOrder(userId, 'bank-deposit'),
     });
 
-    expect((await service.status(userId)).spentUsd).toBe(80);
+    expect((await service.status(userId)).spentUsd).toBe(79.6);
+  });
+
+  it('counts only the payout when a large swap pays a small bank order', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'big-sale', '500', { to: 'route' });
+    await leg(accountId, 'big-sale', '20', { to: 'small-deposit' });
+    await leg(accountId, 'big-sale', '480', {
+      direction: 'RECEIVE',
+      to: 'vault',
+    });
+    await db.client.insert(swaps).values({
+      userId,
+      signature: 'big-sale',
+      inputMint: 'sol',
+      outputMint: 'usdc',
+      amountInRaw: '6000000000',
+      amountOutRaw: '500000000',
+      payoutOrderId: await payoutOrder(userId, 'small-deposit'),
+    });
+
+    expect((await service.status(userId)).spentUsd).toBe(20);
+  });
+
+  it('does not count moving money into their own vault or wallet', async () => {
+    const { userId, accountId } = await consumer();
+    await db.client.insert(squadsAccounts).values({
+      userId,
+      settingsSeed: BigInt(n),
+      settingsAddress: `settings-${n}`,
+      vaultAddress: `vault-${n}`,
+      primarySigner: `wallet-${n}`,
+      approvalSigner: `approval-${n}`,
+      approvalSubOrgId: `sub-org-${n}`,
+    });
+    await leg(accountId, `sweep-${n}`, '150', { to: `vault-${n}` });
+    await leg(accountId, `back-${n}`, '150', { to: `wallet-${n}` });
+    await leg(accountId, `friend-${n}`, '30', { to: 'a-friend' });
+
+    expect(await service.status(userId)).toMatchObject({
+      member: false,
+      spentUsd: 30,
+    });
   });
 
   it('leaves out a swap whose label never saved', async () => {
@@ -200,6 +262,7 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
       direction: 'RECEIVE',
       to: 'vault',
     });
+    await leg(accountId, 'bank-sale', '40', { to: 'bank' });
     await db.client.insert(swaps).values({
       userId,
       signature: 'bank-sale',
@@ -207,7 +270,7 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
       outputMint: 'usdc',
       amountInRaw: '500000000',
       amountOutRaw: '40000000',
-      payoutOrderId: 'order',
+      payoutOrderId: await payoutOrder(userId, 'bank'),
     });
 
     await leg(accountId, 'token-checkout', '25', { to: 'route' });

@@ -3,8 +3,10 @@ import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import {
   earnOperations,
+  fiatOrders,
   paymentAttempts,
   smartAccounts,
+  squadsAccounts,
   swaps,
   transfers,
 } from '../db/schema';
@@ -34,18 +36,22 @@ export class PlusService {
   /**
    * What the Consumer has paid out to someone else, one entry per transaction.
    *
-   * Moving their own money is not spending it: an Earn deposit stays theirs
-   * and a swap only changes what they hold, so both are left out. A swap that
-   * pays a bank is a spend, since the money leaves.
+   * Moving their own money is not spending it. A send into their own wallet
+   * or vault, an Earn deposit and a swap all leave it theirs, so all are left
+   * out.
    *
-   * A transaction can carry several outgoing legs (a sale paid on to a bank,
-   * a fee beside a send), each valued at the whole movement or a sliver of
-   * it, so a transaction counts once, at its largest leg.
+   * A sale paid on to a bank counts only the leg that reached the bank's
+   * deposit address. The swap itself can be far larger than the payout, with
+   * the rest kept in the vault.
    *
    * A swap's own label can fail to save after it has been broadcast, so a
    * transaction that also paid the Account something back is left out too,
-   * unless it is known to pay someone: a sale paid on to a bank, or a checkout
-   * paid with a held token, which swaps into USDC on its way to the Merchant.
+   * unless it is a checkout paid with a held token, which swaps into USDC on
+   * its way to the Merchant.
+   *
+   * A transaction can carry several outgoing legs (a fee beside a send, the
+   * route and the Merchant in a checkout), so it counts once, at its largest
+   * leg.
    */
   private async spends(db: Reader, userId: string): Promise<PlusSpend[]> {
     const rows = await db
@@ -64,9 +70,25 @@ export class PlusService {
           eq(transfers.status, 'CONFIRMED'),
           isNotNull(transfers.signature),
           isNotNull(transfers.usdValue),
+          sql`not exists (select 1 from ${smartAccounts} as "own" where "own"."user_id" = ${userId} and "own"."wallet_address" = ${transfers.toAddress})`,
+          sql`not exists (select 1 from ${squadsAccounts} where ${squadsAccounts.userId} = ${userId} and ${squadsAccounts.vaultAddress} = ${transfers.toAddress})`,
           sql`not exists (select 1 from ${earnOperations} where ${earnOperations.signature} = ${transfers.signature})`,
-          sql`not exists (select 1 from ${swaps} where ${swaps.signature} = ${transfers.signature} and ${swaps.payoutOrderId} is null)`,
-          sql`(not exists (select 1 from ${transfers} as "received" where "received"."signature" = ${transfers.signature} and "received"."smart_account_id" = ${transfers.smartAccountId} and "received"."direction" = 'RECEIVE') or exists (select 1 from ${swaps} where ${swaps.signature} = ${transfers.signature} and ${swaps.payoutOrderId} is not null) or exists (select 1 from ${paymentAttempts} where ${paymentAttempts.txSignature} = ${transfers.signature}))`,
+          sql`(
+            exists (
+              select 1 from ${swaps}
+              join ${fiatOrders} on ${fiatOrders.id} = ${swaps.payoutOrderId}
+              where ${swaps.signature} = ${transfers.signature}
+                and ${fiatOrders.userId} = ${userId}
+                and ${fiatOrders.payload}->'instructions'->>'depositAddress' = ${transfers.toAddress}
+            )
+            or (
+              not exists (select 1 from ${swaps} where ${swaps.signature} = ${transfers.signature})
+              and (
+                not exists (select 1 from ${transfers} as "received" where "received"."signature" = ${transfers.signature} and "received"."smart_account_id" = ${transfers.smartAccountId} and "received"."direction" = 'RECEIVE')
+                or exists (select 1 from ${paymentAttempts} where ${paymentAttempts.txSignature} = ${transfers.signature})
+              )
+            )
+          )`,
         ),
       )
       .groupBy(transfers.signature);
