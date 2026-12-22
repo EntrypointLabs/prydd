@@ -27,6 +27,8 @@ interface AuthenticatedRequest extends Request {
 /**
  * Consumer-facing Session surface. The consumer JWT is the correct guard
  * here (this is an app surface); merchant auth primitives stay separate.
+ * Both routes work per Merchant: the list has one entry per Merchant, and
+ * DELETE revokes every Session with the named Session's Merchant.
  *
  * Error mapping:
  *   SessionNotFoundError -> 404 SESSION_NOT_FOUND

@@ -857,9 +857,9 @@ export const TransferListResponseSchema = z.object({
 export type TransferListResponse = z.infer<typeof TransferListResponseSchema>;
 
 /**
- * Merchant Sessions the Consumer has granted. Mirrors Phase 2's
- * SessionSummary (apps/backend/src/session, GET /consumers/me/sessions):
- * one row per active merchant Session, all timestamps ISO strings.
+ * Connected Merchants. Mirrors SessionSummary in apps/backend/src/session
+ * (GET /consumers/me/sessions): one row per Merchant, however many browsers
+ * hold a Session with it, all timestamps ISO strings.
  */
 export const SessionSummarySchema = z.object({
   id: z.string(),
@@ -2683,9 +2683,9 @@ class BackendClient {
     return ListSessionsResponseSchema.parse(raw);
   }
 
-  /** DELETE /consumers/me/sessions/:id — revoke a merchant Session. The
-   *  revoked Session fails validation server-side, forcing full ceremony at
-   *  the next checkout. */
+  /** DELETE /consumers/me/sessions/:id — disconnect the row's Merchant. The
+   *  server revokes every Session the Consumer holds with that Merchant, so
+   *  each browser needs the full ceremony at its next checkout. */
   async revokeSession(id: string): Promise<RevokeSessionResponse> {
     const raw = await this.request<unknown>(
       `/consumers/me/sessions/${encodeURIComponent(id)}`,
