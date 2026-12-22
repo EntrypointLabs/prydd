@@ -191,6 +191,8 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'POST /fiat/verification/code/resend',
   'GET /fiat/named-account',
   'POST /fiat/named-account',
+  'PATCH /fiat/named-account',
+  'POST /fiat/named-account/convert',
   // A fixed local development identity, never authenticated by an entry token.
   'GET /dev/fiat/balances',
   'GET /dev/fiat/banking/accounts',

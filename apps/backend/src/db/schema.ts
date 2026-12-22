@@ -196,6 +196,8 @@ export const fiatNamedAccounts = pgTable(
     availableMinor: bigint('available_minor', { mode: 'bigint' }),
     withdrawalFeeMinor: bigint('withdrawal_fee_minor', { mode: 'bigint' }),
     observedAt: timestamp('observed_at', { withTimezone: true }),
+    /** The Consumer's choice that naira paid in should become USDC by itself. */
+    autoConvert: boolean('auto_convert').notNull().default(false),
     /** Every payment PAJ recorded before this has been read. */
     entriesSyncedThrough: timestamp('entries_synced_through', {
       withTimezone: true,

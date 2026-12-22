@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, asc, eq, gt, inArray, min, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, min, sql } from 'drizzle-orm';
 import { DbService } from '../../db/db.service';
 import { fiatNamedAccountEntries, fiatNamedAccounts } from '../../db/schema';
 import {
@@ -12,9 +12,13 @@ import {
 } from '../../settlement/providers/paj/paj.client';
 import { FiatError } from '../fiat.errors';
 import { decimalToMinor } from '../fiat-money';
+import { bankLogoKeyForName } from '../providers/bank-logos';
 import { numberToDecimal } from '../rate-math';
 import { FiatVerificationService } from '../verification/verification.service';
-import type { NamedAccountView } from './named-accounts.types';
+import type {
+  NamedAccountEntryView,
+  NamedAccountView,
+} from './named-accounts.types';
 
 const PROVIDER = 'paj';
 const NAIRA_DECIMALS = 2;
@@ -31,8 +35,12 @@ const LOCATE_MS = 60_000;
 /** A balance read this recently is shown without asking PAJ again. */
 const BALANCE_FRESH_MS = 30_000;
 const CATCH_UP_BATCH = 500;
+const RECENT_ENTRIES = 20;
+/** PAJ holds what is paid in as naira and has no call that turns it into USDC. */
+const CONVERT_AVAILABLE = false;
 
 type AccountRow = typeof fiatNamedAccounts.$inferSelect;
+type EntryRow = typeof fiatNamedAccountEntries.$inferSelect;
 
 /**
  * A Consumer's own naira account at PAJ, in their verified name. PAJ holds
@@ -57,7 +65,13 @@ export class NamedAccountsService {
 
   async view(userId: string): Promise<NamedAccountView> {
     if (!this.enabled()) {
-      return { available: false, verified: false, account: null };
+      return {
+        available: false,
+        convertAvailable: false,
+        verified: false,
+        account: null,
+        entries: [],
+      };
     }
     const verified = (await this.verifiedExternalUserId(userId)) !== null;
     let row = await this.row(userId);
@@ -71,22 +85,16 @@ export class NamedAccountsService {
         return row!;
       });
     }
-    return {
-      available: true,
-      verified,
-      account: row ? accountView(row) : null,
-    };
+    return this.present(verified, row);
   }
 
-  /** Opens the Consumer's account, or returns the one they have. */
-  async open(userId: string): Promise<NamedAccountView> {
-    if (!this.enabled()) {
-      throw new FiatError(
-        'NAMED_ACCOUNTS_UNAVAILABLE',
-        'Naira accounts are not open yet.',
-        503,
-      );
-    }
+  /**
+   * Opens the Consumer's account, or returns the one they have. Only an
+   * account still opening takes the choice given here; an open one changes it
+   * through setAutoConvert.
+   */
+  async open(userId: string, autoConvert: boolean): Promise<NamedAccountView> {
+    this.assertEnabled();
     const externalUserId = await this.verifiedExternalUserId(userId);
     if (!externalUserId) {
       throw new FiatError(
@@ -97,13 +105,55 @@ export class NamedAccountsService {
     }
     await this.db.client
       .insert(fiatNamedAccounts)
-      .values({ userId, provider: PROVIDER, externalUserId, status: 'opening' })
-      .onConflictDoNothing({
+      .values({
+        userId,
+        provider: PROVIDER,
+        externalUserId,
+        status: 'opening',
+        autoConvert,
+      })
+      .onConflictDoUpdate({
         target: [fiatNamedAccounts.userId, fiatNamedAccounts.provider],
+        set: { autoConvert, updatedAt: new Date() },
+        setWhere: eq(fiatNamedAccounts.status, 'opening'),
       });
     let row = (await this.row(userId))!;
     if (row.status === 'opening') row = (await this.finishOpening(row, true))!;
-    return { available: true, verified: true, account: accountView(row) };
+    return this.present(true, row);
+  }
+
+  async setAutoConvert(
+    userId: string,
+    autoConvert: boolean,
+  ): Promise<NamedAccountView> {
+    this.assertEnabled();
+    const [row] = await this.db.client
+      .update(fiatNamedAccounts)
+      .set({ autoConvert, updatedAt: new Date() })
+      .where(
+        and(
+          eq(fiatNamedAccounts.userId, userId),
+          eq(fiatNamedAccounts.provider, PROVIDER),
+        ),
+      )
+      .returning();
+    if (!row) {
+      throw new FiatError(
+        'NAMED_ACCOUNT_NOT_FOUND',
+        "You don't have a naira account yet.",
+        404,
+      );
+    }
+    const verified = (await this.verifiedExternalUserId(userId)) !== null;
+    return this.present(verified, row);
+  }
+
+  convert(): never {
+    throw new FiatError(
+      'NAMED_ACCOUNT_CONVERT_UNAVAILABLE',
+      "Moving naira to dollars isn't available yet.",
+      503,
+    );
   }
 
   /**
@@ -444,6 +494,39 @@ export class NamedAccountsService {
     return row;
   }
 
+  private assertEnabled(): void {
+    if (this.enabled()) return;
+    throw new FiatError(
+      'NAMED_ACCOUNTS_UNAVAILABLE',
+      'Naira accounts are not open yet.',
+      503,
+    );
+  }
+
+  private async present(
+    verified: boolean,
+    row: AccountRow | null,
+  ): Promise<NamedAccountView> {
+    const entries = row
+      ? await this.db.client
+          .select()
+          .from(fiatNamedAccountEntries)
+          .where(eq(fiatNamedAccountEntries.accountId, row.id))
+          .orderBy(
+            desc(fiatNamedAccountEntries.occurredAt),
+            desc(fiatNamedAccountEntries.id),
+          )
+          .limit(RECENT_ENTRIES)
+      : [];
+    return {
+      available: true,
+      convertAvailable: CONVERT_AVAILABLE,
+      verified,
+      account: row ? accountView(row) : null,
+      entries: entries.map(entryView),
+    };
+  }
+
   private async row(userId: string): Promise<AccountRow | null> {
     const [row] = await this.db.client
       .select()
@@ -503,6 +586,24 @@ function accountView(
     availableMinor: row.availableMinor?.toString() ?? null,
     withdrawalFeeMinor: row.withdrawalFeeMinor?.toString() ?? null,
     observedAt: row.observedAt?.toISOString() ?? null,
+    autoConvert: row.autoConvert,
+  };
+}
+
+function entryView(entry: EntryRow): NamedAccountEntryView {
+  return {
+    id: entry.id,
+    direction: entry.direction,
+    status: entry.status,
+    amountMinor: entry.amountMinor.toString(),
+    feeMinor: entry.feeMinor.toString(),
+    counterpartyName: entry.counterpartyName,
+    counterpartyBank: entry.counterpartyBank,
+    logoKey: entry.counterpartyBank
+      ? bankLogoKeyForName(entry.counterpartyBank)
+      : null,
+    usdcMinor: null,
+    occurredAt: entry.occurredAt.toISOString(),
   };
 }
 

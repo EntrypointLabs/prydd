@@ -84,6 +84,43 @@ export function bankLogoKey(code: string): string | null {
   return BANK_LOGO_KEYS[code] ?? null;
 }
 
+const GENERIC_WORDS = new Set([
+  'bank',
+  'limited',
+  'ltd',
+  'mfb',
+  'microfinance',
+  'nigeria',
+  'of',
+  'plc',
+]);
+
+function distinctName(name: string): string {
+  return name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word && !GENERIC_WORDS.has(word))
+    .join(' ');
+}
+
+const LOGO_KEY_BY_NAME = new Map<string, string>([
+  ...Object.values(BANK_LOGO_KEYS).map((key): [string, string] => [
+    distinctName(key),
+    key,
+  ]),
+  ['first city monument', 'fcmb'],
+  ['guaranty trust', 'gtbank'],
+  ['opay digital services', 'opay'],
+  ['paycom', 'opay'],
+  ['paycom opay', 'opay'],
+  ['united for africa', 'uba'],
+]);
+
+/** For payments that name the bank but carry no code. */
+export function bankLogoKeyForName(name: string): string | null {
+  return LOGO_KEY_BY_NAME.get(distinctName(name)) ?? null;
+}
+
 /**
  * The bank codes the NUBAN check-digit guess uses (banking/nuban.ts), which
  * are CBN codes for deposit money banks, mapped to the NIP codes payouts use.
