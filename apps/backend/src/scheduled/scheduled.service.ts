@@ -1088,6 +1088,12 @@ export class ScheduledTransfersService {
       }
       return;
     }
+    // Failed rather than sent again. It is still watched, in case the
+    // broadcast before this one lands.
+    if (schedule.mint !== null && isJarReceipt(schedule.mint)) {
+      await this.moveRun(run, 'failed', { failureReason: 'refused' });
+      return;
+    }
     if (run.updatedAt.getTime() > now.getTime() - REBROADCAST_MS) return;
     const claimed = await this.touch(run, now);
     if (claimed) await this.sendRun(claimed, schedule);
