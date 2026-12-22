@@ -4475,12 +4475,11 @@
           "notNull": true,
           "default": "'active'"
         },
-        "held": {
-          "name": "held",
-          "type": "boolean",
+        "hold_seconds": {
+          "name": "hold_seconds",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
         "primary_signer": {
           "name": "primary_signer",

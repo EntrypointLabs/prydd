@@ -32,6 +32,8 @@ The rules:
 - What was sent in the last 24 hours counts toward the amount. A token with no price always waits.
 - A stricter setting applies at once. A weaker one, or turning it off, applies after 24 hours, and the Consumer gets a push when it is requested.
 - Bank sends at or above the amount are refused. Their deposit address lasts minutes, so they cannot wait.
+- The wait is counted from the approval, so a prompt left open does not use it up.
+- A lock needs an Account. Before one is set up, sends leave the login wallet directly and cannot be held.
 - A scheduled transfer that would start sooner than the wait is refused.
 - A held payment has no fee. The Consumer can also choose to hold a large first send with no time lock on.
 

@@ -138,7 +138,12 @@ export function SendReview({
             }}
           />
         ) : details.history.resembles ? (
-          <Lookalike {...details} resembles={details.history.resembles} />
+          <Lookalike
+            {...details}
+            resembles={details.history.resembles}
+            waiting={waiting}
+            onWaitingChange={setWaiting}
+          />
         ) : (
           <Details
             {...details}
@@ -211,16 +216,17 @@ function grouped(amount: string, decimals: number): string {
   });
 }
 
+interface WaitChoice {
+  waiting: boolean;
+  onWaitingChange: (waiting: boolean) => void;
+}
+
 function Details({
   waiting,
   onWaitingChange,
   ...details
-}: SendReviewDetails & {
-  waiting: boolean;
-  onWaitingChange: (waiting: boolean) => void;
-}) {
+}: SendReviewDetails & WaitChoice) {
   const { token, worth, recipient, name, history, fee, wait } = details;
-  const palette = usePalette();
   const amount = amountLabel(details);
   return (
     <View className="flex-1 px-5">
@@ -260,34 +266,11 @@ function Details({
         <FeeLine fee={waiting ? undefined : fee} />
       </View>
 
-      {wait ? (
-        <View className="mt-3 flex-row items-center gap-3 rounded-3xl bg-foreground/[0.04] px-5 py-4">
-          <View className="flex-1">
-            <Typography weight="600" className="text-[15px] text-foreground">
-              {wait.required
-                ? `Your time lock holds this ${waitLabel(wait.seconds)}`
-                : `Wait ${waitLabel(wait.seconds)} first`}
-            </Typography>
-            <Typography
-              weight="500"
-              className="mt-0.5 text-[13px] text-foreground/60"
-            >
-              You can cancel any time before it goes.
-            </Typography>
-          </View>
-          {wait.required ? null : (
-            <Switch
-              accessibilityLabel={`Wait ${waitLabel(wait.seconds)} before sending`}
-              value={waiting}
-              onValueChange={onWaitingChange}
-              trackColor={{ true: palette.ink, false: palette.fg(0.15) }}
-              // The knob has to stand off an ink track in either theme.
-              thumbColor={palette.dark && waiting ? "#000000" : "#FFFFFF"}
-              ios_backgroundColor={palette.fg(0.15)}
-            />
-          )}
-        </View>
-      ) : null}
+      <WaitRow
+        wait={wait}
+        waiting={waiting}
+        onWaitingChange={onWaitingChange}
+      />
 
       <View className="mt-4 flex-row items-start gap-2.5 px-2">
         <View className="pt-0.5">
@@ -317,7 +300,10 @@ function Lookalike({
   recipient,
   resembles,
   fee,
-}: SendReviewDetails & { resembles: string }) {
+  wait,
+  waiting,
+  onWaitingChange,
+}: SendReviewDetails & WaitChoice & { resembles: string }) {
   return (
     <View className="flex-1">
       <View className="px-5 pb-4 pt-2">
@@ -338,8 +324,52 @@ function Lookalike({
           address={resembles}
           other={recipient}
         />
-        <FeeLine fee={fee} />
+        <FeeLine fee={waiting ? undefined : fee} />
       </View>
+      <View className="px-5">
+        <WaitRow
+          wait={wait}
+          waiting={waiting}
+          onWaitingChange={onWaitingChange}
+        />
+      </View>
+    </View>
+  );
+}
+
+function WaitRow({
+  wait,
+  waiting,
+  onWaitingChange,
+}: Pick<SendReviewDetails, "wait"> & WaitChoice) {
+  const palette = usePalette();
+  if (!wait) return null;
+  return (
+    <View className="mt-3 flex-row items-center gap-3 rounded-3xl bg-foreground/[0.04] px-5 py-4">
+      <View className="flex-1">
+        <Typography weight="600" className="text-[15px] text-foreground">
+          {wait.required
+            ? `Your time lock holds this ${waitLabel(wait.seconds)}`
+            : `Wait ${waitLabel(wait.seconds)} first`}
+        </Typography>
+        <Typography
+          weight="500"
+          className="mt-0.5 text-[13px] text-foreground/60"
+        >
+          You can cancel any time before it goes.
+        </Typography>
+      </View>
+      {wait.required ? null : (
+        <Switch
+          accessibilityLabel={`Wait ${waitLabel(wait.seconds)} before sending`}
+          value={waiting}
+          onValueChange={onWaitingChange}
+          trackColor={{ true: palette.ink, false: palette.fg(0.15) }}
+          // The knob has to stand off an ink track in either theme.
+          thumbColor={palette.dark && waiting ? "#000000" : "#FFFFFF"}
+          ios_backgroundColor={palette.fg(0.15)}
+        />
+      )}
     </View>
   );
 }

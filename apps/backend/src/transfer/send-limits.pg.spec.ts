@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { AccountService } from '../account/account.service';
 import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { PlusService } from '../plus/plus.service';
@@ -19,6 +20,7 @@ describePg('SendLimitsService (Postgres)', () => {
   let n = 0;
   const members = new Set<string>();
   let client: unknown;
+  let carried: unknown[];
   const membershipReaders: unknown[] = [];
 
   beforeAll(async () => {
@@ -38,12 +40,29 @@ describePg('SendLimitsService (Postgres)', () => {
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
     await pool.query(`CREATE TABLE scheduled_transfers (id text)`);
+    await pool.query(
+      `CREATE TABLE transfers (intent_id text, usd_value numeric(24, 6))`,
+    );
+    await pool.query(`INSERT INTO users (id) VALUES ('early')`);
+    await pool.query(
+      `INSERT INTO sponsored_sends (intent_id, user_id, opens_account, bank_deposit, created_at) VALUES
+        ('recent', 'early', false, false, localtimestamp - interval '2 hours'),
+        ('old', 'early', false, false, localtimestamp - interval '2 days')`,
+    );
+    await pool.query(
+      `INSERT INTO transfers VALUES ('recent', 400), ('old', 900)`,
+    );
     const locks = readFileSync(
       join(__dirname, '../../drizzle/0086_time_locks.sql'),
       'utf8',
     ).replaceAll('"public".', '');
     for (const statement of locks.split('--> statement-breakpoint'))
       await pool.query(statement);
+    carried = (
+      await pool.query<{ intent_id: string; usd_value: string | null }>(
+        `SELECT intent_id, usd_value FROM sponsored_sends ORDER BY intent_id`,
+      )
+    ).rows;
     client = drizzle(pool, { schema });
     service = new SendLimitsService(
       { client } as unknown as DbService,
@@ -233,8 +252,11 @@ describePg('SendLimitsService (Postgres)', () => {
     const alerts: string[] = [];
     let locks: TimeLockService;
 
+    let hasAccount = true;
+
     beforeEach(() => {
       alerts.length = 0;
+      hasAccount = true;
       locks = new TimeLockService(
         { client } as unknown as DbService,
         {
@@ -243,6 +265,9 @@ describePg('SendLimitsService (Postgres)', () => {
             return Promise.resolve();
           },
         } as unknown as NotificationsService,
+        {
+          findByUserId: () => Promise.resolve(hasAccount ? {} : null),
+        } as unknown as AccountService,
       );
     });
 
@@ -259,6 +284,21 @@ describePg('SendLimitsService (Postgres)', () => {
       });
     const lockAt = (fromUsd: number, delaySeconds = 21_600) =>
       locks.set('ada', { fromUsd, delaySeconds });
+
+    it('counts what was sent in the day before locks existed', () => {
+      expect(carried).toEqual([
+        { intent_id: 'old', usd_value: null },
+        { intent_id: 'recent', usd_value: '400.000000' },
+      ]);
+    });
+
+    it('needs an Account, because nothing else can hold a send', async () => {
+      hasAccount = false;
+      await expect(lockAt(500)).rejects.toMatchObject({
+        response: { code: 'ACCOUNT_REQUIRED' },
+      });
+      await expect(service.timeLockAllowance('ada')).resolves.toBeNull();
+    });
 
     it('leaves sends alone until one is set', async () => {
       await expect(pay('50000')).resolves.toBeUndefined();

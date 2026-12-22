@@ -195,7 +195,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
     await pool.query(
-      `ALTER TABLE scheduled_transfers ADD COLUMN held boolean NOT NULL DEFAULT false`,
+      `ALTER TABLE scheduled_transfers ADD COLUMN hold_seconds integer`,
     );
   });
 
@@ -1117,6 +1117,18 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       await service.tick();
       await service.tick();
       expect(await statuses()).toEqual(['sent']);
+    });
+
+    it('counts the wait from the approval, however late that comes', async () => {
+      const created = await hold();
+      await makeDue();
+      await approveAll(created);
+      const { startsAt, runs } = await service.get('ada', created.scheduleId);
+      const wait = (Date.parse(runs[0].dueAt) - Date.now()) / 1000;
+      expect(wait).toBeCloseTo(3_600, -1);
+      expect(startsAt).toBe(runs[0].dueAt);
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(0);
     });
 
     it('can be stopped before it goes', async () => {

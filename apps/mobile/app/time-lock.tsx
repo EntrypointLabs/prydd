@@ -20,7 +20,7 @@ import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
 import { Footnote, PillButton } from "@/components/ui/kit";
 import { usePalette } from "@/hooks/usePalette";
-import { apiClient } from "@/utils/apiClient";
+import { apiClient, apiErrorCode } from "@/utils/apiClient";
 import { whenLabel } from "@/utils/scheduled";
 import {
   LOCK_AMOUNTS,
@@ -108,7 +108,9 @@ function TimeLockSettings({ state }: { state: TimeLockState }) {
         <View className="gap-3">
           {save.isError ? (
             <Footnote tone="error" className="text-center">
-              That did not save. Check your connection and try again.
+              {apiErrorCode(save.error) === "ACCOUNT_REQUIRED"
+                ? "Finish setting up your Account first."
+                : "That did not save. Check your connection and try again."}
             </Footnote>
           ) : null}
           {!lock ? (

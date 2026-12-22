@@ -208,7 +208,7 @@ export class ScheduledTransfersService {
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
     const startsAt = this.validStart(req.startsAt, req.timeZone);
     const feeRaw = await this.fee(req.mint, req.amountRaw);
-    return this.prepareWallet(userId, req, { startsAt, feeRaw, held: false });
+    return this.prepareWallet(userId, req, { startsAt, feeRaw });
   }
 
   /**
@@ -231,8 +231,7 @@ export class ScheduledTransfersService {
       {
         startsAt: new Date(Date.now() + seconds * 1000),
         feeRaw: '0',
-        held: true,
-        waitMs: seconds * 1000,
+        holdSeconds: seconds,
       },
     );
   }
@@ -240,9 +239,9 @@ export class ScheduledTransfersService {
   private async prepareWallet(
     userId: string,
     req: Omit<CreateWalletSchedule, 'startsAt'>,
-    terms: { startsAt: Date; feeRaw: string; held: boolean; waitMs?: number },
+    terms: { startsAt: Date; feeRaw: string; holdSeconds?: number },
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
-    const { startsAt, feeRaw, held } = terms;
+    const { startsAt, feeRaw, holdSeconds } = terms;
     try {
       new PublicKey(req.toAddress);
     } catch {
@@ -279,7 +278,10 @@ export class ScheduledTransfersService {
       opensAccount: built.opensAccount || req.repeat !== 'once',
       leaving: {
         usdValue: await this.valueOf(req.mint, amountRaw, decimals),
-        waitMs: terms.waitMs ?? startsAt.getTime() - Date.now(),
+        waitMs:
+          holdSeconds !== undefined
+            ? holdSeconds * 1000
+            : startsAt.getTime() - Date.now(),
       },
     });
     if (req.mint !== WRAPPED_SOL_MINT.toBase58() && BigInt(feeRaw) > 0n) {
@@ -304,7 +306,7 @@ export class ScheduledTransfersService {
             repeat: req.repeat,
             startsAt,
             timeZone: req.timeZone,
-            held,
+            holdSeconds,
           })
           .returning();
         const sequences = sequencesFrom(0, req.repeat);
@@ -604,7 +606,7 @@ export class ScheduledTransfersService {
     scheduleId: string,
     signed: { runId: string; signedTxBase64: string }[],
   ): Promise<{ approved: number }> {
-    const { held, startsAt, recipientLabel } = await this.owned(
+    const { holdSeconds, recipientLabel } = await this.owned(
       userId,
       scheduleId,
     );
@@ -621,6 +623,11 @@ export class ScheduledTransfersService {
           (await this.runsOf(scheduleId, tx)).map((r) => [r.id, r]),
         );
         const now = new Date();
+        // Counted from here: a prompt left open would otherwise use up the wait.
+        const goesOutAt =
+          holdSeconds === null
+            ? undefined
+            : new Date(now.getTime() + holdSeconds * 1000);
         const fresh: RunRow[] = [];
         for (const [runId, signedTxBase64] of byRun) {
           const run = runs.get(runId);
@@ -645,6 +652,7 @@ export class ScheduledTransfersService {
               status: 'approving',
               signedTxBase64,
               failureReason: null,
+              dueAt: goesOutAt,
               updatedAt: now,
             })
             .where(eq(scheduledTransferRuns.id, run.id));
@@ -657,6 +665,7 @@ export class ScheduledTransfersService {
               primarySigner: account.primarySigner,
               approvalSigner: account.approvalSigner,
               topUpRequestedAt: null,
+              startsAt: goesOutAt,
             })
             .where(eq(scheduledTransfers.id, scheduleId));
         }
@@ -672,11 +681,8 @@ export class ScheduledTransfersService {
         );
       }
     }
-    if (held && accepted.length > 0) {
-      const hours = Math.max(
-        1,
-        Math.round((startsAt.getTime() - Date.now()) / 3_600_000),
-      );
+    if (holdSeconds !== null && accepted.length > 0) {
+      const hours = Math.round(holdSeconds / 3_600);
       await this.notifications.notifyScheduled(userId, {
         scheduleId,
         title: `Your payment to ${recipientLabel} is waiting`,
@@ -2148,7 +2154,7 @@ function view(schedule: ScheduleRow, runs: RunRow[]) {
     startsAt: schedule.startsAt.toISOString(),
     timeZone: schedule.timeZone,
     status: schedule.status,
-    held: schedule.held,
+    held: schedule.holdSeconds !== null,
     approvedLeft: approvedLeft(runs),
     canApproveMore: needsTopUp(schedule, runs),
     needsReapproval: runs.some((r) => r.status === 'needs_reapproval'),

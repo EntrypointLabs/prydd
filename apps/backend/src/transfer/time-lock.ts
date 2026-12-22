@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
+import { AccountService } from '../account/account.service';
 import { DbService } from '../db/db.service';
 import { sendTimeLocks } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -83,6 +84,7 @@ export class TimeLockService {
   constructor(
     private readonly db: DbService,
     private readonly notifications: NotificationsService,
+    private readonly accounts: AccountService,
   ) {}
 
   async get(userId: string): Promise<TimeLockState> {
@@ -94,6 +96,13 @@ export class TimeLockService {
   }
 
   async set(userId: string, next: TimeLock | null): Promise<TimeLockState> {
+    // Without one, sends leave the login wallet directly and cannot be held.
+    if (next && !(await this.accounts.findByUserId(userId))) {
+      throw new ConflictException({
+        code: 'ACCOUNT_REQUIRED',
+        message: 'Finish setting up your Account first.',
+      });
+    }
     const now = new Date();
     const { state, loosened } = await this.db.client.transaction(async (tx) => {
       await tx.insert(sendTimeLocks).values({ userId }).onConflictDoNothing();

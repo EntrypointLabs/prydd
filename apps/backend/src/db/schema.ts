@@ -2374,8 +2374,11 @@ export const scheduledTransfers = pgTable(
     })
       .notNull()
       .default('active'),
-    /** A single send made to wait so it can be stopped, not a planned payment. */
-    held: boolean('held').notNull().default(false),
+    /**
+     * Set on a single send made to wait so it can be stopped, not a planned
+     * payment. The wait is counted from its approval.
+     */
+    holdSeconds: integer('hold_seconds'),
     /**
      * The signers the approved runs were signed by. A run signed by a key the
      * Account no longer has can never execute, so a mismatch asks the
