@@ -86,12 +86,16 @@ function noticeScreen(
  * announces it as it arrives, the home banner and the Activity row only appear
  * on the next poll, and the person it is about is standing at a checkout. That
  * one gets the banner and a sound.
+ *
+ * A campaign has no toast either, so it keeps its banner, but without the
+ * sound: a greeting is not worth interrupting someone already in the app.
  */
 Notifications.setNotificationHandler({
   handleNotification: (notification) => {
-    const needsApproval = noticeKind(notification) === PAYMENT_APPROVAL_KIND;
+    const kind = noticeKind(notification);
+    const needsApproval = kind === PAYMENT_APPROVAL_KIND;
     return Promise.resolve({
-      shouldShowBanner: needsApproval,
+      shouldShowBanner: needsApproval || kind === CAMPAIGN_KIND,
       shouldShowList: true,
       shouldPlaySound: needsApproval,
       shouldSetBadge: false,
@@ -104,7 +108,9 @@ Notifications.setNotificationHandler({
  *
  * `useLastNotificationResponse` rather than a listener, because the tap that
  * matters most is the one that launched the app from cold: a listener
- * registered during that launch has already missed it.
+ * registered during that launch has already missed it. The hook keeps
+ * returning that tap until it is cleared, so it is cleared once handled: left
+ * in place, a remount or a later launch would open it and count it again.
  */
 export function useNotificationRouting() {
   const response = Notifications.useLastNotificationResponse();
@@ -112,6 +118,7 @@ export function useNotificationRouting() {
 
   useEffect(() => {
     if (!response) return;
+    Notifications.clearLastNotificationResponse();
     const kind = noticeKind(response.notification);
     const campaign =
       kind === CAMPAIGN_KIND
