@@ -1,5 +1,7 @@
+import { createId } from '@paralleldrive/cuid2';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -13,15 +15,26 @@ import {
   scheduledTransferFee,
   WRAPPED_SOL_MINT,
 } from '@prydd/smart-account';
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm';
 
 import {
   SQUADS_ACCOUNT_STORE,
   type SquadsAccountStore,
 } from '../account/account.interface';
-import { SpendService } from '../account/spend.service';
+import { type BuiltSpend, SpendService } from '../account/spend.service';
 import { ReconcilerService } from '../activity/reconciler.service';
 import { DbService } from '../db/db.service';
+import type { JobPass } from '../db/idle-job-gate';
 import {
   scheduledTransferRuns,
   scheduledTransfers,
@@ -38,8 +51,8 @@ import { SendLimitsService } from '../transfer/send-limits';
 import { isValidTimeZone, runDueAt, type Repeat } from './schedule-dates';
 import {
   SCHEDULED_CHAIN,
+  type OpenedNonce,
   type ScheduledChain,
-  type SendOutcome,
 } from './scheduled.interface';
 
 /**
@@ -75,6 +88,24 @@ const BANK_DUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** A run claimed for sending this long ago without a signature is retried. */
 const SENDING_STALE_MS = 5 * 60 * 1000;
+
+/** A broadcast the chain has not seen is broadcast again this often. */
+const REBROADCAST_MS = 45 * 1000;
+
+/** How long one preparation of runs is left alone before another may take over. */
+const PREPARING_LEASE_MS = 3 * 60 * 1000;
+
+/** How long an approval has to hand its nonces over before the job does it. */
+const HAND_OVER_LEASE_MS = 60 * 1000;
+
+const LIVE_STATUSES: RunRow['status'][] = [
+  'awaiting_approval',
+  'approving',
+  'approved',
+  'needs_reapproval',
+  'due',
+  'failed',
+];
 
 const SOL_DECIMALS = 9;
 
@@ -112,6 +143,8 @@ export interface UnsignedRun {
 
 type ScheduleRow = typeof scheduledTransfers.$inferSelect;
 type RunRow = typeof scheduledTransferRuns.$inferSelect;
+type Tx = Parameters<Parameters<DbService['client']['transaction']>[0]>[0];
+type Signers = { primarySigner: string; approvalSigner: string };
 
 /**
  * Scheduled payments.
@@ -183,35 +216,56 @@ export class ScheduledTransfersService {
     const smartAccountId = await this.smartAccountId(userId);
     const decimals = await this.decimalsOf(req.mint);
     const feeRaw = await this.fee(req.mint, req.amountRaw);
-    await this.limits.assertAllowed(userId, {
+    const amountRaw = parseAmount(req.amountRaw).toString();
+    const built = await this.buildSpend({
+      userId,
+      toAddress: req.toAddress,
+      mint: req.mint,
+      amountRaw,
+      decimals,
+      feeRaw,
+    });
+    const scheduleId = createId();
+    // A repeat counts as the costly kind: its run of nonces ties up as much
+    // rent as the token accounts that limit is there to bound.
+    await this.limits.reserve(userId, {
+      intentId: `scheduled:${scheduleId}`,
       destination: req.toAddress,
-      opensAccount: true,
-      feePaid: false,
+      opensAccount: built.opensAccount || req.repeat !== 'once',
     });
     if (req.mint !== WRAPPED_SOL_MINT.toBase58() && BigInt(feeRaw) > 0n) {
       await this.chain.ensureFeeAccount(req.mint);
     }
 
-    const [schedule] = await this.db.client
-      .insert(scheduledTransfers)
-      .values({
-        userId,
-        smartAccountId,
-        rail: 'wallet',
-        recipientLabel: req.recipientLabel,
-        toAddress: req.toAddress,
-        mint: req.mint,
-        decimals,
-        amountRaw: parseAmount(req.amountRaw).toString(),
-        feeRaw,
-        repeat: req.repeat,
-        startsAt,
-        timeZone: req.timeZone,
-      })
-      .returning();
-
-    const runs = await this.prepareRuns(schedule, 0);
-    return { scheduleId: schedule.id, feeRaw, runs };
+    const { schedule, claimed } = await this.db.client.transaction(
+      async (tx) => {
+        const [schedule] = await tx
+          .insert(scheduledTransfers)
+          .values({
+            id: scheduleId,
+            userId,
+            smartAccountId,
+            rail: 'wallet',
+            recipientLabel: req.recipientLabel,
+            toAddress: req.toAddress,
+            mint: req.mint,
+            decimals,
+            amountRaw,
+            feeRaw,
+            repeat: req.repeat,
+            startsAt,
+            timeZone: req.timeZone,
+          })
+          .returning();
+        const sequences = sequencesFrom(0, req.repeat);
+        return {
+          schedule,
+          claimed: await this.claimForPreparation(tx, schedule, sequences, []),
+        };
+      },
+    );
+    const runs = await this.prepareRuns(schedule, built, claimed);
+    return { scheduleId, feeRaw, runs };
   }
 
   async createBank(
@@ -255,124 +309,200 @@ export class ScheduledTransfersService {
     scheduleId: string,
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
     const schedule = await this.owned(userId, scheduleId);
-    if (schedule.rail !== 'wallet' || schedule.status !== 'active') {
-      throw new BadRequestException({
-        code: 'NOT_EXTENDABLE',
-        message: 'only an active wallet schedule takes more runs',
-      });
-    }
-    const runs = await this.runsOf(schedule.id);
-    // Runs signed by a key the Account has since replaced are re-signed in
-    // place, under fresh nonces.
-    const stale = runs.filter((r) => r.status === 'needs_reapproval');
-    for (const run of stale) {
-      await this.db.client
-        .update(scheduledTransferRuns)
-        .set({ status: 'cancelled', updatedAt: new Date() })
-        .where(eq(scheduledTransferRuns.id, run.id));
-    }
-    const pending = runs.filter((r) => r.status === 'awaiting_approval');
-    if (pending.length > 0) {
-      return {
-        scheduleId,
-        feeRaw: schedule.feeRaw ?? '0',
-        runs: pending.map(toUnsigned),
-      };
-    }
-    if (schedule.repeat === 'once' && stale.length === 0) {
-      throw new BadRequestException({
-        code: 'NOT_EXTENDABLE',
-        message: 'a one-off payment has nothing more to approve',
-      });
-    }
-    const next = Math.max(-1, ...runs.map((r) => r.sequence)) + 1;
-    const reapprove = stale.map((r) => r.sequence);
-    const prepared = await this.prepareRuns(
-      schedule,
-      schedule.repeat === 'once' ? 0 : next,
-      reapprove,
-    );
-    return { scheduleId, feeRaw: schedule.feeRaw ?? '0', runs: prepared };
-  }
+    assertExtendable(schedule);
+    const account = await this.accounts.findByUserId(userId);
+    if (!account) throw new NotFoundException('Account not found');
+    await this.flagUnsendable(schedule, account);
+    await this.settleBeforeReapproval(schedule);
 
-  /**
-   * Opens a nonce per run and compiles each run's Spend against it. Nothing
-   * here is signed by the Consumer yet, and the nonces stay the fee payer's
-   * until they are.
-   */
-  private async prepareRuns(
-    schedule: ScheduleRow,
-    firstSequence: number,
-    resign: number[] = [],
-  ): Promise<UnsignedRun[]> {
-    const repeat = schedule.repeat;
-    const sequences = resign.length
-      ? resign
-      : Array.from(
-          { length: RUNS_PER_APPROVAL[repeat] },
-          (_, i) => firstSequence + i,
-        );
-    const native = schedule.mint === WRAPPED_SOL_MINT.toBase58();
-    const fee = BigInt(schedule.feeRaw ?? '0');
-    const built = await this.spends.buildInstructions({
-      userId: schedule.userId,
-      destination: schedule.toAddress!,
-      mint: native ? PublicKey.default.toBase58() : schedule.mint!,
+    const feeRaw = schedule.feeRaw ?? '0';
+    const runs = await this.runsOf(schedule.id);
+    const plan = planExtension(schedule, runs, new Date());
+    if (plan.waiting) {
+      return { scheduleId, feeRaw, runs: plan.waiting.map(toUnsigned) };
+    }
+
+    const built = await this.buildSpend({
+      userId,
+      toAddress: schedule.toAddress!,
+      mint: schedule.mint!,
       amountRaw: schedule.amountRaw!,
       decimals: schedule.decimals!,
+      feeRaw,
+    });
+    await this.limits.reserve(userId, {
+      intentId: `scheduled:${schedule.id}:${createId()}`,
+      destination: schedule.toAddress!,
+      opensAccount: false,
+    });
+    // A run abandoned before it was signed is about to get another nonce, so
+    // the rent in its first one has to come back while its address is known.
+    for (const run of runs) {
+      if (
+        run.status === 'cancelled' &&
+        plan.sequences.includes(run.sequence) &&
+        run.nonceAddress &&
+        !run.rentReclaimedAt &&
+        (await this.chain.reclaim(run.nonceAddress)) !== 'held'
+      ) {
+        await this.markReclaimed(run);
+      }
+    }
+
+    const claimed = await this.withSchedule(schedule.id, async (tx, locked) => {
+      assertExtendable(locked);
+      const now = await this.runsOf(schedule.id, tx);
+      const again = planExtension(locked, now, new Date());
+      if (again.waiting || again.sequences.join() !== plan.sequences.join()) {
+        throw stillPreparing();
+      }
+      return this.claimForPreparation(tx, locked, plan.sequences, now);
+    });
+    const prepared = await this.prepareRuns(schedule, built, claimed);
+    return { scheduleId, feeRaw, runs: prepared };
+  }
+
+  /** A run broadcast before it needed approval again may have been paid. */
+  private async settleBeforeReapproval(schedule: ScheduleRow): Promise<void> {
+    for (const run of await this.runsOf(schedule.id)) {
+      if (run.status !== 'needs_reapproval' || !run.signature) continue;
+      const outcome = await this.outcomeOf(run);
+      if (outcome === 'landing') throw stillPreparing();
+      if (outcome === 'landed') await this.markSent(run, schedule);
+    }
+  }
+
+  private buildSpend(params: {
+    userId: string;
+    toAddress: string;
+    mint: string;
+    amountRaw: string;
+    decimals: number;
+    feeRaw: string;
+  }): Promise<BuiltSpend> {
+    const native = params.mint === WRAPPED_SOL_MINT.toBase58();
+    return this.spends.buildInstructions({
+      userId: params.userId,
+      destination: params.toAddress,
+      mint: native ? PublicKey.default.toBase58() : params.mint,
+      amountRaw: params.amountRaw,
+      decimals: params.decimals,
       // Always both keys. A run signed under the one-key limit could fail on
       // a day the Consumer had already used the limit.
       bothKeys: true,
-      ...(fee > 0n ? { feeRaw: fee.toString() } : {}),
+      ...(BigInt(params.feeRaw) > 0n ? { feeRaw: params.feeRaw } : {}),
     });
+  }
 
-    const nonces = await this.chain.openNonces(sequences.length);
+  /**
+   * Writes the runs down before anything is spent on them. `failureReason` is
+   * left as it was: it is what says, if this is never signed, that the run was
+   * approved once and still needs to be.
+   */
+  private async claimForPreparation(
+    tx: Tx,
+    schedule: ScheduleRow,
+    sequences: number[],
+    existing: RunRow[],
+  ): Promise<RunRow[]> {
     const now = new Date();
-    const out: UnsignedRun[] = [];
-    for (const [i, sequence] of sequences.entries()) {
-      const compiled = await this.chain.compileOnNonce({
-        instructions: built.instructions,
-        nonce: nonces[i],
-        primarySigner: built.primarySigner,
-      });
-      const dueAt = runDueAt(
-        schedule.startsAt,
-        schedule.timeZone,
-        repeat,
-        sequence,
-      );
-      const [run] = await this.db.client
+    const bySequence = new Map(existing.map((run) => [run.sequence, run]));
+    const claimed: RunRow[] = [];
+    for (const sequence of sequences) {
+      const before = bySequence.get(sequence);
+      const fields = {
+        dueAt: runDueAt(
+          schedule.startsAt,
+          schedule.timeZone,
+          schedule.repeat,
+          sequence,
+        ),
+        status: 'awaiting_approval' as const,
+        nonceAddress: before?.rentReclaimedAt
+          ? null
+          : (before?.nonceAddress ?? null),
+        messageBase64: null,
+        unsignedTxBase64: null,
+        signedTxBase64: null,
+        signature: null,
+        rentReclaimedAt: null,
+        updatedAt: now,
+      };
+      const [run] = await tx
         .insert(scheduledTransferRuns)
         .values({
+          ...fields,
           scheduleId: schedule.id,
           sequence,
-          dueAt,
-          status: 'awaiting_approval',
-          nonceAddress: nonces[i].address,
-          messageBase64: compiled.messageBase64,
-          unsignedTxBase64: compiled.unsignedTxBase64,
           createdAt: now,
-          updatedAt: now,
         })
         .onConflictDoUpdate({
           target: [
             scheduledTransferRuns.scheduleId,
             scheduledTransferRuns.sequence,
           ],
-          set: {
-            dueAt,
-            status: 'awaiting_approval',
-            nonceAddress: nonces[i].address,
-            messageBase64: compiled.messageBase64,
-            unsignedTxBase64: compiled.unsignedTxBase64,
-            signedTxBase64: null,
-            failureReason: null,
-            rentReclaimedAt: null,
-            updatedAt: now,
-          },
+          set: fields,
         })
         .returning();
-      out.push(toUnsigned(run));
+      claimed.push(run);
+    }
+    return claimed;
+  }
+
+  /**
+   * Pins each run's Spend to a nonce. Nothing here is signed by the Consumer
+   * yet, and a new nonce stays the fee payer's until it is.
+   *
+   * A run that already has a usable nonce keeps it. Whatever was signed on it
+   * before then shares one nonce with what is signed now, so at most one of
+   * the two can ever land.
+   */
+  private async prepareRuns(
+    schedule: ScheduleRow,
+    built: BuiltSpend,
+    claimed: RunRow[],
+  ): Promise<UnsignedRun[]> {
+    const nonces = new Map<string, OpenedNonce>();
+    const known = claimed.filter((run) => run.nonceAddress);
+    if (known.length > 0) {
+      const usable = await this.chain.usableNonces(
+        known.map((run) => run.nonceAddress!),
+        built.primarySigner,
+      );
+      for (const run of known) {
+        const nonce = usable.find((n) => n.address === run.nonceAddress);
+        if (nonce) nonces.set(run.id, nonce);
+      }
+    }
+    const without = claimed.filter((run) => !nonces.has(run.id));
+    if (without.length > 0) {
+      const opened = await this.chain.openNonces(
+        without.length,
+        async (addresses) => {
+          for (const [i, run] of without.entries()) {
+            await this.updatePreparing(run, { nonceAddress: addresses[i] });
+          }
+        },
+      );
+      without.forEach((run, i) => nonces.set(run.id, opened[i]));
+    }
+
+    const out: UnsignedRun[] = [];
+    for (const run of claimed) {
+      const nonce = nonces.get(run.id)!;
+      const compiled = await this.chain.compileOnNonce({
+        instructions: built.instructions,
+        nonce,
+        primarySigner: built.primarySigner,
+      });
+      const written = await this.updatePreparing(
+        { id: run.id, nonceAddress: nonce.address },
+        {
+          messageBase64: compiled.messageBase64,
+          unsignedTxBase64: compiled.unsignedTxBase64,
+        },
+      );
+      out.push(toUnsigned(written));
     }
     this.logger.log(
       `scheduled.prepared schedule=${schedule.id} runs=${out.length}`,
@@ -380,141 +510,261 @@ export class ScheduledTransfersService {
     return out;
   }
 
+  /** Refuses once the run was cancelled, or taken over by a later preparation. */
+  private async updatePreparing(
+    run: Pick<RunRow, 'id' | 'nonceAddress'>,
+    set: Partial<RunRow>,
+  ): Promise<RunRow> {
+    const [written] = await this.db.client
+      .update(scheduledTransferRuns)
+      .set({ ...set, updatedAt: new Date() })
+      .where(
+        and(
+          eq(scheduledTransferRuns.id, run.id),
+          eq(scheduledTransferRuns.status, 'awaiting_approval'),
+          isNull(scheduledTransferRuns.unsignedTxBase64),
+          run.nonceAddress
+            ? eq(scheduledTransferRuns.nonceAddress, run.nonceAddress)
+            : isNull(scheduledTransferRuns.nonceAddress),
+        ),
+      )
+      .returning();
+    if (!written) {
+      throw new ConflictException({
+        code: 'SCHEDULE_CHANGED',
+        message: 'the schedule changed while its payments were being prepared',
+      });
+    }
+    return written;
+  }
+
   // ── approve ────────────────────────────────────────────────────────
 
   /**
    * Takes back the runs the phone signed. Each must be the exact message that
-   * was prepared, carrying both of the Account's signatures; only then are the
-   * nonces handed to the primary signer, which is what makes them cancellable
-   * by the Consumer alone.
+   * was prepared, carrying both of the Account's signatures.
+   *
+   * They are written down before their nonces are handed to the primary signer,
+   * so a hand-over that stops part-way is finished by the job rather than lost.
+   * Approving the same runs again changes nothing, which is what lets a phone
+   * that never heard the answer ask again.
    */
   async approve(
     userId: string,
     scheduleId: string,
     signed: { runId: string; signedTxBase64: string }[],
   ): Promise<{ approved: number }> {
-    const schedule = await this.owned(userId, scheduleId);
+    await this.owned(userId, scheduleId);
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
-    const runs = await this.runsOf(schedule.id);
-    const byId = new Map(runs.map((r) => [r.id, r]));
+    const byRun = new Map(signed.map((s) => [s.runId, s.signedTxBase64]));
+    if (byRun.size === 0) return { approved: 0 };
 
-    const accepted: { run: RunRow; signedTxBase64: string }[] = [];
-    for (const entry of signed) {
-      const run = byId.get(entry.runId);
-      if (!run || run.status !== 'awaiting_approval') {
-        throw new BadRequestException({
-          code: 'RUN_NOT_PENDING',
-          message: `run ${entry.runId} is not waiting for approval`,
-        });
-      }
-      assertSignedBy(entry.signedTxBase64, run.messageBase64!, [
-        account.primarySigner,
-        account.approvalSigner,
-      ]);
-      accepted.push({ run, signedTxBase64: entry.signedTxBase64 });
-    }
-    if (accepted.length === 0) return { approved: 0 };
-
-    await this.chain.handOver(
-      accepted.map((a) => a.run.nonceAddress!),
-      account.primarySigner,
+    const accepted = await this.withSchedule(
+      scheduleId,
+      async (tx, schedule) => {
+        assertActive(schedule);
+        const runs = new Map(
+          (await this.runsOf(scheduleId, tx)).map((r) => [r.id, r]),
+        );
+        const now = new Date();
+        const fresh: RunRow[] = [];
+        for (const [runId, signedTxBase64] of byRun) {
+          const run = runs.get(runId);
+          const waiting = run?.status === 'awaiting_approval';
+          const taken =
+            run !== undefined &&
+            ['approving', 'approved', 'sending', 'sent'].includes(run.status);
+          if (!run?.messageBase64 || (!waiting && !taken)) {
+            throw new BadRequestException({
+              code: 'RUN_NOT_PENDING',
+              message: `run ${runId} is not waiting for approval`,
+            });
+          }
+          assertSignedBy(signedTxBase64, run.messageBase64, [
+            account.primarySigner,
+            account.approvalSigner,
+          ]);
+          if (!waiting) continue;
+          await tx
+            .update(scheduledTransferRuns)
+            .set({
+              status: 'approving',
+              signedTxBase64,
+              failureReason: null,
+              updatedAt: now,
+            })
+            .where(eq(scheduledTransferRuns.id, run.id));
+          fresh.push(run);
+        }
+        if (fresh.length > 0) {
+          await tx
+            .update(scheduledTransfers)
+            .set({
+              primarySigner: account.primarySigner,
+              approvalSigner: account.approvalSigner,
+              topUpRequestedAt: null,
+            })
+            .where(eq(scheduledTransfers.id, scheduleId));
+        }
+        return fresh;
+      },
     );
-    const now = new Date();
-    for (const { run, signedTxBase64 } of accepted) {
+    if (accepted.length > 0) {
+      try {
+        await this.handOver(accepted, account.primarySigner);
+      } catch (err) {
+        this.logger.warn(
+          `scheduled.hand_over_deferred schedule=${scheduleId}: ${messageOf(err)}`,
+        );
+      }
+    }
+    this.logger.log(
+      `scheduled.approved schedule=${scheduleId} runs=${accepted.length}`,
+    );
+    return { approved: byRun.size };
+  }
+
+  /** Approves each run whose nonce the primary signer now holds. */
+  private async handOver(
+    runs: RunRow[],
+    primarySigner: string,
+  ): Promise<{ lost: string[] }> {
+    const { held, lost } = await this.chain.handOver(
+      runs.map((r) => r.nonceAddress!),
+      primarySigner,
+    );
+    if (held.length > 0) {
       await this.db.client
         .update(scheduledTransferRuns)
-        .set({ status: 'approved', signedTxBase64, updatedAt: now })
-        .where(eq(scheduledTransferRuns.id, run.id));
+        .set({ status: 'approved', updatedAt: new Date() })
+        .where(
+          and(
+            inArray(
+              scheduledTransferRuns.id,
+              runs.map((r) => r.id),
+            ),
+            inArray(scheduledTransferRuns.nonceAddress, held),
+            eq(scheduledTransferRuns.status, 'approving'),
+          ),
+        );
     }
-    await this.db.client
-      .update(scheduledTransfers)
-      .set({
-        primarySigner: account.primarySigner,
-        approvalSigner: account.approvalSigner,
-        topUpRequestedAt: null,
-      })
-      .where(eq(scheduledTransfers.id, schedule.id));
-    this.logger.log(
-      `scheduled.approved schedule=${schedule.id} runs=${accepted.length}`,
-    );
-    return { approved: accepted.length };
+    return { lost };
   }
 
   // ── cancel ─────────────────────────────────────────────────────────
 
   /**
    * Stops the schedule here at once, and returns a close for every nonce the
-   * primary signer holds. Signing those (silently, on the phone) is what makes
-   * the cancellation final on chain, and returns the rent.
+   * primary signer still holds. Signing those (silently, on the phone) is what
+   * makes the cancellation final on chain, and returns the rent. Asking again
+   * returns the closes that have not happened yet.
+   *
+   * A run already on its way to the network keeps its status: whether it or
+   * its close lands first is for the chain to say.
    */
   async cancel(
     userId: string,
     scheduleId: string,
   ): Promise<{ closes: { runId: string; unsignedTxBase64: string }[] }> {
-    const schedule = await this.owned(userId, scheduleId);
+    await this.owned(userId, scheduleId);
     const account = await this.accounts.findByUserId(userId);
-    const now = new Date();
-    await this.db.client
-      .update(scheduledTransfers)
-      .set({ status: 'cancelled', cancelledAt: now })
-      .where(eq(scheduledTransfers.id, schedule.id));
-
-    const open = (await this.runsOf(schedule.id)).filter((r) =>
-      ['awaiting_approval', 'approved', 'needs_reapproval', 'due'].includes(
-        r.status,
-      ),
-    );
-    await this.markCancelled(open.map((r) => r.id));
+    const runs = await this.withSchedule(scheduleId, async (tx, schedule) => {
+      if (schedule.status === 'ended') return [];
+      const now = new Date();
+      if (schedule.status === 'active') {
+        await tx
+          .update(scheduledTransfers)
+          .set({ status: 'cancelled', cancelledAt: now })
+          .where(eq(scheduledTransfers.id, scheduleId));
+      }
+      await tx
+        .update(scheduledTransferRuns)
+        .set({ status: 'cancelled', updatedAt: now })
+        .where(
+          and(
+            eq(scheduledTransferRuns.scheduleId, scheduleId),
+            inArray(scheduledTransferRuns.status, LIVE_STATUSES),
+          ),
+        );
+      return this.runsOf(scheduleId, tx);
+    });
+    if (!account) return { closes: [] };
 
     const closes: { runId: string; unsignedTxBase64: string }[] = [];
-    for (const run of open) {
-      if (!run.nonceAddress) continue;
-      if (await this.chain.reclaim(run.nonceAddress)) {
-        await this.markReclaimed(run.id);
+    for (const run of runs) {
+      if (
+        !run.nonceAddress ||
+        run.rentReclaimedAt ||
+        !['cancelled', 'sending'].includes(run.status)
+      ) {
         continue;
       }
-      if (!account) continue;
-      const close = await this.chain.prepareClose(
-        run.nonceAddress,
-        account.primarySigner,
-      );
-      if (close) {
-        closes.push({
-          runId: run.id,
-          unsignedTxBase64: close.unsignedTxBase64,
-        });
+      try {
+        const close = await this.chain.prepareClose(
+          run.nonceAddress,
+          account.primarySigner,
+        );
+        if (close) {
+          closes.push({
+            runId: run.id,
+            unsignedTxBase64: close.unsignedTxBase64,
+          });
+        }
+      } catch (err) {
+        this.logger.warn(
+          `scheduled.close_unprepared run=${run.id}: ${messageOf(err)}`,
+        );
       }
     }
     return { closes };
   }
 
-  /** Broadcasts the closes the phone signed, after checking each is one. */
+  /**
+   * Broadcasts the closes the phone signed, after checking each is one.
+   * `closed` counts those the chain confirmed.
+   */
   async confirmCancel(
     userId: string,
     scheduleId: string,
     signed: { runId: string; signedTxBase64: string }[],
   ): Promise<{ closed: number }> {
     const schedule = await this.owned(userId, scheduleId);
+    if (schedule.status !== 'cancelled') return { closed: 0 };
     const runs = new Map(
       (await this.runsOf(schedule.id)).map((r) => [r.id, r]),
     );
-    let closed = 0;
-    for (const entry of signed) {
+    const closing = signed.flatMap((entry) => {
       const run = runs.get(entry.runId);
-      if (!run?.nonceAddress || run.status !== 'cancelled') continue;
+      if (
+        !run?.nonceAddress ||
+        run.rentReclaimedAt ||
+        !['cancelled', 'sending'].includes(run.status)
+      ) {
+        return [];
+      }
       assertIsClose(
         entry.signedTxBase64,
         run.nonceAddress,
         this.chain.feePayer,
       );
-      const outcome = await this.chain.send(entry.signedTxBase64);
-      if (outcome.kind === 'sent') {
-        await this.markReclaimed(run.id);
-        closed++;
-      }
-    }
-    return { closed };
+      return [{ run, signedTxBase64: entry.signedTxBase64 }];
+    });
+    const closed = await Promise.all(
+      closing.map(async ({ run, signedTxBase64 }) => {
+        try {
+          if (!(await this.chain.close(signedTxBase64))) return false;
+          await this.markReclaimed(run);
+          return true;
+        } catch (err) {
+          this.logger.warn(
+            `scheduled.close_failed run=${run.id}: ${messageOf(err)}`,
+          );
+          return false;
+        }
+      }),
+    );
+    return { closed: closed.filter(Boolean).length };
   }
 
   // ── bank ───────────────────────────────────────────────────────────
@@ -537,16 +787,34 @@ export class ScheduledTransfersService {
     if (!row || row.schedule.userId !== userId) {
       throw new NotFoundException('Run not found');
     }
-    if (row.run.status !== 'due') {
+    if (row.run.status === 'sent' && row.run.fiatOrderId === fiatOrderId) {
+      return;
+    }
+    // The money has already gone by the time this is called, so a run that was
+    // marked missed or cancelled in the meantime was still paid.
+    const [paid] =
+      row.schedule.rail === 'bank'
+        ? await this.db.client
+            .update(scheduledTransferRuns)
+            .set({ status: 'sent', fiatOrderId, updatedAt: new Date() })
+            .where(
+              and(
+                eq(scheduledTransferRuns.id, runId),
+                inArray(scheduledTransferRuns.status, [
+                  'due',
+                  'missed',
+                  'cancelled',
+                ]),
+              ),
+            )
+            .returning({ id: scheduledTransferRuns.id })
+        : [];
+    if (!paid) {
       throw new BadRequestException({
         code: 'RUN_NOT_DUE',
         message: 'this run is not waiting to be sent',
       });
     }
-    await this.db.client
-      .update(scheduledTransferRuns)
-      .set({ status: 'sent', fiatOrderId, updatedAt: new Date() })
-      .where(eq(scheduledTransferRuns.id, runId));
     await this.queueBankRuns(row.schedule);
   }
 
@@ -577,14 +845,14 @@ export class ScheduledTransfersService {
       : [];
     return {
       schedules: schedules
+        // Abandoned before approval: nothing the Consumer set up.
+        .filter((s) => s.rail === 'bank' || s.primarySigner !== null)
         .map((s) =>
           view(
             s,
             runs.filter((r) => r.scheduleId === s.id),
           ),
-        )
-        // Abandoned before approval: nothing the Consumer set up.
-        .filter((s) => s.runs.some((r) => r.status !== 'awaiting_approval')),
+        ),
     };
   }
 
@@ -596,8 +864,12 @@ export class ScheduledTransfersService {
   // ── the job ────────────────────────────────────────────────────────
 
   /** One pass of everything time moves forward. Each step stands alone. */
-  async tick(now = new Date()): Promise<void> {
+  async tick(now = new Date()): Promise<JobPass> {
+    const dueBefore = await this.nextDueAt();
+    let failed = false;
     const steps: [string, () => Promise<void>][] = [
+      ['settle', () => this.settleBroadcasts(now)],
+      ['hand_over', () => this.finishHandOvers(now)],
       ['send_due', () => this.sendDue(now)],
       ['bank_due', () => this.openBankDue(now)],
       ['reclaim', () => this.reclaimRent(now)],
@@ -608,32 +880,180 @@ export class ScheduledTransfersService {
       try {
         await step();
       } catch (err) {
+        failed = true;
         this.logger.error(
           `scheduled.tick_failed step=${name}`,
           err instanceof Error ? err.stack : String(err),
         );
       }
     }
+    return {
+      acted: failed || (dueBefore !== null && dueBefore <= now),
+      nextDueAt: failed ? now : await this.nextDueAt(),
+    };
   }
 
-  private async sendDue(now: Date): Promise<void> {
-    // A run claimed by a pass that died before broadcasting. Retrying it is
-    // safe: the nonce lets the signed transaction land at most once.
-    await this.db.client
-      .update(scheduledTransferRuns)
-      .set({ status: 'approved', updatedAt: now })
+  /**
+   * When a run next has to move on. Reclaiming rent is left out: it waits a
+   * minute behind a run that just moved, and nobody is kept waiting by it.
+   */
+  private async nextDueAt(): Promise<Date | null> {
+    const { status, dueAt, updatedAt } = scheduledTransferRuns;
+    const [row] = await this.db.client
+      .select({
+        at: sql<Date | null>`min(CASE ${status}
+          WHEN 'sending' THEN ${updatedAt}
+          WHEN 'approved' THEN ${dueAt}
+          WHEN 'due' THEN ${dueAt} + make_interval(secs => ${BANK_DUE_WINDOW_MS / 1000})
+          WHEN 'approving' THEN ${updatedAt} + make_interval(secs => ${HAND_OVER_LEASE_MS / 1000})
+          WHEN 'awaiting_approval' THEN ${updatedAt} + make_interval(secs => ${UNAPPROVED_TTL_MS / 1000})
+        END)`.mapWith(dueAt),
+      })
+      .from(scheduledTransferRuns)
+      .innerJoin(
+        scheduledTransfers,
+        eq(scheduledTransfers.id, scheduledTransferRuns.scheduleId),
+      )
+      .where(
+        or(eq(scheduledTransfers.status, 'active'), eq(status, 'sending')),
+      );
+    return row?.at ?? null;
+  }
+
+  /**
+   * Asks the chain what became of each run that was broadcast. Only its answer
+   * makes a run sent; until then the same signed transaction is broadcast
+   * again, which is safe because its nonce lets it land at most once.
+   */
+  private async settleBroadcasts(now: Date): Promise<void> {
+    const stale = new Date(now.getTime() - SENDING_STALE_MS);
+    const unsigned = await this.db.client
+      .select()
+      .from(scheduledTransferRuns)
       .where(
         and(
           eq(scheduledTransferRuns.status, 'sending'),
+          isNull(scheduledTransferRuns.signature),
+          lte(scheduledTransferRuns.updatedAt, stale),
+        ),
+      )
+      .limit(50);
+    for (const run of unsigned) {
+      // Claimed by a pass that died before it broadcast anything.
+      await this.moveRun(run, 'approved');
+    }
+
+    const broadcast = await this.db.client
+      .select({ run: scheduledTransferRuns, schedule: scheduledTransfers })
+      .from(scheduledTransferRuns)
+      .innerJoin(
+        scheduledTransfers,
+        eq(scheduledTransfers.id, scheduledTransferRuns.scheduleId),
+      )
+      .where(
+        and(
+          inArray(scheduledTransferRuns.status, ['sending', 'failed']),
+          isNotNull(scheduledTransferRuns.signature),
+        ),
+      )
+      .orderBy(asc(scheduledTransferRuns.updatedAt))
+      .limit(100);
+    for (const { run, schedule } of broadcast) {
+      try {
+        await this.settle(run, schedule, now);
+      } catch (err) {
+        this.logger.warn(
+          `scheduled.settle_failed run=${run.id}: ${messageOf(err)}`,
+        );
+      }
+    }
+  }
+
+  private async settle(
+    run: RunRow,
+    schedule: ScheduleRow,
+    now: Date,
+  ): Promise<void> {
+    const outcome = await this.outcomeOf(run);
+    if (outcome === 'landed') return this.markSent(run, schedule);
+    if (run.status !== 'sending') {
+      await this.touch(run, now);
+      return;
+    }
+    if (outcome === 'dead') return this.markDead(run, schedule);
+    if (outcome === 'landing') return;
+
+    if (schedule.status !== 'active') {
+      if (run.updatedAt.getTime() <= now.getTime() - SENDING_STALE_MS) {
+        await this.moveRun(run, 'cancelled');
+      }
+      return;
+    }
+    if (run.updatedAt.getTime() > now.getTime() - REBROADCAST_MS) return;
+    const claimed = await this.touch(run, now);
+    if (claimed) await this.sendRun(claimed, schedule);
+  }
+
+  private outcomeOf(run: RunRow) {
+    return this.chain.outcome({
+      signedTxBase64: run.signedTxBase64!,
+      signature: run.signature!,
+      nonce: run.nonceAddress!,
+    });
+  }
+
+  private async finishHandOvers(now: Date): Promise<void> {
+    const rows = await this.db.client
+      .select({ run: scheduledTransferRuns, schedule: scheduledTransfers })
+      .from(scheduledTransferRuns)
+      .innerJoin(
+        scheduledTransfers,
+        eq(scheduledTransfers.id, scheduledTransferRuns.scheduleId),
+      )
+      .where(
+        and(
+          eq(scheduledTransferRuns.status, 'approving'),
+          eq(scheduledTransfers.status, 'active'),
           lte(
             scheduledTransferRuns.updatedAt,
-            new Date(now.getTime() - SENDING_STALE_MS),
+            new Date(now.getTime() - HAND_OVER_LEASE_MS),
           ),
         ),
-      );
+      )
+      .orderBy(asc(scheduledTransferRuns.updatedAt))
+      .limit(100);
+    const bySchedule = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = bySchedule.get(row.schedule.id) ?? [];
+      bySchedule.set(row.schedule.id, [...group, row]);
+    }
+    for (const group of bySchedule.values()) {
+      const { schedule } = group[0];
+      try {
+        const account = await this.accounts.findByUserId(schedule.userId);
+        const runs = group.map((row) => row.run);
+        if (!account || !runs.every((r) => isSignedBy(r, account))) {
+          await this.askToReapprove(schedule, account);
+          continue;
+        }
+        for (const run of runs) await this.touch(run, now);
+        const { lost } = await this.handOver(runs, account.primarySigner);
+        for (const run of runs) {
+          if (lost.includes(run.nonceAddress!)) {
+            await this.markDead(run, schedule);
+          }
+        }
+      } catch (err) {
+        this.logger.warn(
+          `scheduled.hand_over_failed schedule=${schedule.id}: ${messageOf(err)}`,
+        );
+      }
+    }
+  }
 
+  private async sendDue(now: Date): Promise<void> {
     const due = await this.db.client
-      .select({ run: scheduledTransferRuns, schedule: scheduledTransfers })
+      .select({ run: scheduledTransferRuns })
       .from(scheduledTransferRuns)
       .innerJoin(
         scheduledTransfers,
@@ -650,90 +1070,135 @@ export class ScheduledTransfersService {
       .orderBy(asc(scheduledTransferRuns.dueAt))
       .limit(50);
 
-    for (const { run, schedule } of due) {
-      const [claimed] = await this.db.client
-        .update(scheduledTransferRuns)
-        .set({ status: 'sending', updatedAt: now })
-        .where(
-          and(
-            eq(scheduledTransferRuns.id, run.id),
-            eq(scheduledTransferRuns.status, 'approved'),
-          ),
-        )
-        .returning();
-      if (!claimed) continue;
-      await this.sendRun(claimed, schedule, now);
+    for (const { run } of due) {
+      try {
+        const claimed = await this.claimForSending(run, 'approved');
+        if (claimed) await this.sendRun(claimed.run, claimed.schedule);
+      } catch (err) {
+        this.logger.warn(
+          `scheduled.send_interrupted run=${run.id}: ${messageOf(err)}`,
+        );
+      }
     }
   }
 
-  private async sendRun(
-    run: RunRow,
-    schedule: ScheduleRow,
-    now: Date,
-  ): Promise<void> {
+  /** Null when the run or its schedule moved on before it could be claimed. */
+  private claimForSending(
+    run: Pick<RunRow, 'id' | 'scheduleId'>,
+    from: 'approved' | 'failed',
+  ): Promise<{ run: RunRow; schedule: ScheduleRow } | null> {
+    return this.withSchedule(run.scheduleId, async (tx, schedule) => {
+      if (schedule.status !== 'active') return null;
+      const [claimed] = await tx
+        .update(scheduledTransferRuns)
+        .set({ status: 'sending', updatedAt: new Date() })
+        .where(
+          and(
+            eq(scheduledTransferRuns.id, run.id),
+            eq(scheduledTransferRuns.status, from),
+          ),
+        )
+        .returning();
+      return claimed ? { run: claimed, schedule } : null;
+    });
+  }
+
+  /**
+   * Broadcasts a claimed run. Its signature is written down first, so whatever
+   * happens after this point the chain can be asked about it. An error leaves
+   * the run claimed for {@link settleBroadcasts} to pick up.
+   */
+  private async sendRun(run: RunRow, schedule: ScheduleRow): Promise<void> {
     const account = await this.accounts.findByUserId(schedule.userId);
-    if (
-      !account ||
-      account.primarySigner !== schedule.primarySigner ||
-      account.approvalSigner !== schedule.approvalSigner
-    ) {
-      await this.markNeedsReapproval(schedule);
+    if (!account || !isSignedBy(run, account)) {
+      await this.askToReapprove(schedule, account, run);
       return;
     }
 
-    let outcome: SendOutcome;
-    try {
-      outcome = await this.chain.send(run.signedTxBase64!);
-    } catch (err) {
-      // The network, not the payment. Back in the queue for the next pass.
-      this.logger.warn(
-        `scheduled.send_unreachable run=${run.id}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      await this.db.client
+    const complete = await this.chain.complete(run.signedTxBase64!);
+    const sending = await this.withSchedule(schedule.id, async (tx, locked) => {
+      const live = locked.status === 'active';
+      const [written] = await tx
         .update(scheduledTransferRuns)
-        .set({ status: 'approved', updatedAt: now })
-        .where(eq(scheduledTransferRuns.id, run.id));
-      return;
-    }
+        .set(
+          live
+            ? { ...complete, updatedAt: new Date() }
+            : {
+                status: run.signature ? 'sending' : 'cancelled',
+                updatedAt: new Date(),
+              },
+        )
+        .where(
+          and(
+            eq(scheduledTransferRuns.id, run.id),
+            eq(scheduledTransferRuns.status, 'sending'),
+          ),
+        )
+        .returning();
+      return live ? written : undefined;
+    });
+    if (!sending) return;
 
-    if (outcome.kind === 'refused') {
-      // Not retried: a short balance on the day is the Consumer's to fix, and
-      // trying again until it fits would send the payment at a time they did
-      // not choose. The signed run stays valid if they want to send it.
-      await this.db.client
-        .update(scheduledTransferRuns)
-        .set({
-          status: 'failed',
-          failureReason: outcome.reason,
-          updatedAt: now,
-        })
-        .where(eq(scheduledTransferRuns.id, run.id));
-      await this.notifications.notifyScheduled(schedule.userId, {
-        scheduleId: schedule.id,
-        title: `Your payment to ${schedule.recipientLabel} did not go out`,
-        body:
-          outcome.reason === 'insufficient_balance'
-            ? 'There was not enough in your account. Add money, then send it from Scheduled transfers.'
-            : 'Open Scheduled transfers to see what happened.',
-      });
-      this.logger.warn(
-        `scheduled.run_failed run=${run.id} reason=${outcome.reason}`,
+    const result = await this.chain.broadcast(sending.signedTxBase64!);
+    if (result.kind === 'broadcast') {
+      this.logger.log(
+        `scheduled.run_broadcast run=${run.id} signature=${sending.signature}`,
       );
       return;
     }
 
-    // Recorded as sent before anything else can fail. A run left claimed
-    // would be retried, and a retry of a Spend that already landed is refused
-    // on its spent nonce, which would read as a failed payment.
-    await this.db.client
+    // A refusal can also mean an earlier broadcast of it already went through.
+    const outcome = await this.outcomeOf(sending);
+    if (outcome === 'landed') return this.markSent(sending, schedule);
+    if (outcome === 'dead') return this.markDead(sending, schedule);
+    if (outcome === 'landing') return;
+
+    // Not retried: a short balance on the day is the Consumer's to fix, and
+    // trying again until it fits would send the payment at a time they did
+    // not choose. The signed run stays valid if they want to send it.
+    const failed = await this.moveRun(sending, 'failed', {
+      failureReason: result.reason,
+      // Kept only when something was broadcast that could still land.
+      signature: run.signature,
+    });
+    if (failed !== 'failed') return;
+    await this.notifications.notifyScheduled(schedule.userId, {
+      scheduleId: schedule.id,
+      title: `Your payment to ${schedule.recipientLabel} did not go out`,
+      body:
+        result.reason === 'insufficient_balance'
+          ? 'There was not enough in your account. Add money, then send it from Scheduled transfers.'
+          : 'Open Scheduled transfers to see what happened.',
+    });
+    this.logger.warn(
+      `scheduled.run_failed run=${run.id} reason=${result.reason}`,
+    );
+  }
+
+  /** The chain says it landed, whatever was thought of it here. */
+  private async markSent(run: RunRow, schedule: ScheduleRow): Promise<void> {
+    const [sent] = await this.db.client
       .update(scheduledTransferRuns)
-      .set({ status: 'sent', signature: outcome.signature, updatedAt: now })
-      .where(eq(scheduledTransferRuns.id, run.id));
+      .set({ status: 'sent', failureReason: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(scheduledTransferRuns.id, run.id),
+          eq(scheduledTransferRuns.signature, run.signature!),
+          inArray(scheduledTransferRuns.status, [
+            'sending',
+            'failed',
+            'needs_reapproval',
+            'cancelled',
+          ]),
+        ),
+      )
+      .returning({ id: scheduledTransferRuns.id });
+    if (!sent) return;
     try {
       const transferId = await this.recordTransfer(
         run,
         schedule,
-        outcome.signature,
+        run.signature!,
       );
       await this.db.client
         .update(scheduledTransferRuns)
@@ -743,18 +1208,78 @@ export class ScheduledTransfersService {
       // The webhook writes the row from the chain anyway; this one only
       // gets there first.
       this.logger.warn(
-        `scheduled.record_failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`,
+        `scheduled.record_failed run=${run.id}: ${messageOf(err)}`,
       );
     }
     this.reconciler?.armPendingCheck();
     this.logger.log(
-      `scheduled.run_sent run=${run.id} signature=${outcome.signature}`,
+      `scheduled.run_sent run=${run.id} signature=${run.signature}`,
     );
   }
 
+  /** What was signed can never land now, so only a new signature can pay it. */
+  private async markDead(run: RunRow, schedule: ScheduleRow): Promise<void> {
+    const status = await this.moveRun(run, 'needs_reapproval', {
+      failureReason: 'refused',
+    });
+    if (status !== 'needs_reapproval') return;
+    await this.notifications.notifyScheduled(schedule.userId, {
+      scheduleId: schedule.id,
+      title: `Your payment to ${schedule.recipientLabel} did not go out`,
+      body: 'No money moved. Open Scheduled transfers to approve it again.',
+    });
+    this.logger.warn(`scheduled.run_dead run=${run.id}`);
+  }
+
   /**
-   * Retries a failed run now, at the Consumer's request: the same signed
-   * Spend, which is still valid because a refused simulation moved nothing.
+   * Moves a run out of the state it was read in, to `next` while its schedule
+   * is active and to cancelled once it is not.
+   */
+  private moveRun(
+    run: RunRow,
+    next: RunRow['status'],
+    set: Partial<RunRow> = {},
+  ): Promise<RunRow['status'] | null> {
+    return this.withSchedule(run.scheduleId, async (tx, schedule) => {
+      const status = schedule.status === 'active' ? next : 'cancelled';
+      const [moved] = await tx
+        .update(scheduledTransferRuns)
+        .set({
+          ...(status === next ? set : {}),
+          status,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(scheduledTransferRuns.id, run.id),
+            eq(scheduledTransferRuns.status, run.status),
+          ),
+        )
+        .returning({ id: scheduledTransferRuns.id });
+      return moved ? status : null;
+    });
+  }
+
+  /** Null when another pass got to the run first. */
+  private async touch(run: RunRow, now: Date): Promise<RunRow | null> {
+    const [touched] = await this.db.client
+      .update(scheduledTransferRuns)
+      .set({ updatedAt: now })
+      .where(
+        and(
+          eq(scheduledTransferRuns.id, run.id),
+          eq(scheduledTransferRuns.status, run.status),
+          eq(scheduledTransferRuns.updatedAt, run.updatedAt),
+        ),
+      )
+      .returning();
+    return touched ?? null;
+  }
+
+  /**
+   * Sends a failed run now, at the Consumer's request: the same signed Spend,
+   * which is still valid because a refused simulation moved nothing. The
+   * status is `sending` until the chain confirms it.
    */
   async retry(userId: string, runId: string): Promise<{ status: string }> {
     const [row] = await this.db.client
@@ -769,24 +1294,23 @@ export class ScheduledTransfersService {
     if (!row || row.schedule.userId !== userId) {
       throw new NotFoundException('Run not found');
     }
+    assertActive(row.schedule);
     if (row.run.status !== 'failed' || !row.run.signedTxBase64) {
       throw new BadRequestException({
         code: 'RUN_NOT_FAILED',
         message: 'only a failed run can be sent again',
       });
     }
-    const now = new Date();
-    const [claimed] = await this.db.client
-      .update(scheduledTransferRuns)
-      .set({ status: 'sending', updatedAt: now })
-      .where(
-        and(
-          eq(scheduledTransferRuns.id, runId),
-          eq(scheduledTransferRuns.status, 'failed'),
-        ),
-      )
-      .returning();
-    if (claimed) await this.sendRun(claimed, row.schedule, now);
+    const claimed = await this.claimForSending(row.run, 'failed');
+    if (claimed) {
+      try {
+        await this.sendRun(claimed.run, claimed.schedule);
+      } catch (err) {
+        this.logger.warn(
+          `scheduled.send_interrupted run=${runId}: ${messageOf(err)}`,
+        );
+      }
+    }
     const [after] = await this.db.client
       .select({ status: scheduledTransferRuns.status })
       .from(scheduledTransferRuns)
@@ -849,30 +1373,65 @@ export class ScheduledTransfersService {
     return row?.id ?? null;
   }
 
-  private async markNeedsReapproval(schedule: ScheduleRow): Promise<void> {
-    const now = new Date();
-    const flipped = await this.db.client
-      .update(scheduledTransferRuns)
-      .set({
-        status: 'needs_reapproval',
-        failureReason: 'signer_changed',
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(scheduledTransferRuns.scheduleId, schedule.id),
-          inArray(scheduledTransferRuns.status, ['approved', 'sending']),
-        ),
-      )
-      .returning({ id: scheduledTransferRuns.id });
-    if (flipped.length === 0) return;
+  /**
+   * Marks every run waiting on a signature the Account can no longer use, and
+   * `claimed` with them. A run already broadcast is left alone: the chain
+   * decides that one.
+   */
+  private async flagUnsendable(
+    schedule: ScheduleRow,
+    account: Signers | null,
+    claimed?: RunRow,
+  ): Promise<number> {
+    const unsendable = (await this.runsOf(schedule.id)).filter(
+      (run) =>
+        ['approving', 'approved'].includes(run.status) &&
+        !(account && isSignedBy(run, account)),
+    );
+    const ids = unsendable.map((run) => run.id);
+    if (claimed) ids.push(claimed.id);
+    if (ids.length === 0) return 0;
+    const flagged = await this.withSchedule(schedule.id, (tx, locked) =>
+      tx
+        .update(scheduledTransferRuns)
+        .set({
+          status: locked.status === 'active' ? 'needs_reapproval' : 'cancelled',
+          failureReason: 'signer_changed',
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            inArray(scheduledTransferRuns.id, ids),
+            or(
+              inArray(scheduledTransferRuns.status, ['approving', 'approved']),
+              claimed
+                ? and(
+                    eq(scheduledTransferRuns.id, claimed.id),
+                    eq(scheduledTransferRuns.status, 'sending'),
+                  )
+                : undefined,
+            ),
+          ),
+        )
+        .returning({ id: scheduledTransferRuns.id }),
+    );
+    return flagged.length;
+  }
+
+  private async askToReapprove(
+    schedule: ScheduleRow,
+    account: Signers | null,
+    claimed?: RunRow,
+  ): Promise<void> {
+    const flagged = await this.flagUnsendable(schedule, account, claimed);
+    if (flagged === 0) return;
     await this.notifications.notifyScheduled(schedule.userId, {
       scheduleId: schedule.id,
       title: `Approve your payments to ${schedule.recipientLabel} again`,
       body: 'Your keys changed, so the payments you set up need approving once more.',
     });
     this.logger.warn(
-      `scheduled.needs_reapproval schedule=${schedule.id} runs=${flipped.length}`,
+      `scheduled.needs_reapproval schedule=${schedule.id} runs=${flagged}`,
     );
   }
 
@@ -894,10 +1453,7 @@ export class ScheduledTransfersService {
       )
       .limit(100);
     for (const { run, schedule } of due) {
-      await this.db.client
-        .update(scheduledTransferRuns)
-        .set({ status: 'due', updatedAt: now })
-        .where(eq(scheduledTransferRuns.id, run.id));
+      if ((await this.moveRun(run, 'due')) !== 'due') continue;
       await this.notifications.notifyScheduled(schedule.userId, {
         scheduleId: schedule.id,
         title: `Your bank send to ${schedule.recipientLabel} is due today`,
@@ -933,14 +1489,21 @@ export class ScheduledTransfersService {
    * that was cancelled before it was handed over.
    */
   private async reclaimRent(now: Date): Promise<void> {
-    const abandonedBefore = new Date(now.getTime() - UNAPPROVED_TTL_MS);
     const abandoned = await this.db.client
       .update(scheduledTransferRuns)
-      .set({ status: 'cancelled', updatedAt: now })
+      .set({
+        // Approved once under keys that changed, so still owed an approval.
+        status: sql`CASE WHEN ${scheduledTransferRuns.failureReason} IS NULL
+          THEN 'cancelled' ELSE 'needs_reapproval' END`,
+        updatedAt: now,
+      })
       .where(
         and(
           eq(scheduledTransferRuns.status, 'awaiting_approval'),
-          lte(scheduledTransferRuns.createdAt, abandonedBefore),
+          lte(
+            scheduledTransferRuns.updatedAt,
+            new Date(now.getTime() - UNAPPROVED_TTL_MS),
+          ),
         ),
       )
       .returning({ id: scheduledTransferRuns.id });
@@ -949,13 +1512,17 @@ export class ScheduledTransfersService {
     }
 
     const done = await this.db.client
-      .select()
+      .select({ run: scheduledTransferRuns, schedule: scheduledTransfers })
       .from(scheduledTransferRuns)
+      .innerJoin(
+        scheduledTransfers,
+        eq(scheduledTransfers.id, scheduledTransferRuns.scheduleId),
+      )
       .where(
         and(
           inArray(scheduledTransferRuns.status, ['sent', 'cancelled']),
-          sql`${scheduledTransferRuns.nonceAddress} IS NOT NULL`,
-          sql`${scheduledTransferRuns.rentReclaimedAt} IS NULL`,
+          isNotNull(scheduledTransferRuns.nonceAddress),
+          isNull(scheduledTransferRuns.rentReclaimedAt),
           // Not in the blockhash the nonce last moved under, which the runtime
           // refuses to close.
           lte(
@@ -964,17 +1531,31 @@ export class ScheduledTransfersService {
           ),
         ),
       )
+      .orderBy(asc(scheduledTransferRuns.updatedAt))
       .limit(50);
-    for (const run of done) {
+    for (const { run, schedule } of done) {
       try {
-        if (await this.chain.reclaim(run.nonceAddress!)) {
-          await this.markReclaimed(run.id);
+        // Cancelled while it was in flight, so it may have been paid after all.
+        if (
+          run.status === 'cancelled' &&
+          run.signature &&
+          (await this.outcomeOf(run)) === 'landed'
+        ) {
+          await this.markSent(run, schedule);
+          continue;
+        }
+        if ((await this.chain.reclaim(run.nonceAddress!)) !== 'held') {
+          await this.markReclaimed(run);
+          continue;
         }
       } catch (err) {
         this.logger.warn(
-          `scheduled.reclaim_failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`,
+          `scheduled.reclaim_failed run=${run.id}: ${messageOf(err)}`,
         );
       }
+      // To the back of the queue, so one that cannot be closed yet does not
+      // hold up the rest.
+      await this.touch(run, now);
     }
   }
 
@@ -987,14 +1568,14 @@ export class ScheduledTransfersService {
           eq(scheduledTransfers.rail, 'wallet'),
           eq(scheduledTransfers.status, 'active'),
           sql`${scheduledTransfers.repeat} <> 'once'`,
-          sql`${scheduledTransfers.topUpRequestedAt} IS NULL`,
+          isNull(scheduledTransfers.topUpRequestedAt),
+          isNotNull(scheduledTransfers.primarySigner),
         ),
       );
     for (const schedule of schedules) {
       const runs = await this.runsOf(schedule.id);
-      if (!runs.some((r) => r.status === 'sent')) continue;
-      const left = runs.filter((r) => r.status === 'approved').length;
-      if (left > TOP_UP_WHEN_LEFT[schedule.repeat]) continue;
+      if (!needsTopUp(schedule, runs)) continue;
+      const left = approvedLeft(runs);
       await this.db.client
         .update(scheduledTransfers)
         .set({ topUpRequestedAt: new Date() })
@@ -1015,6 +1596,10 @@ export class ScheduledTransfersService {
       UPDATE ${scheduledTransfers} SET status = 'ended'
       WHERE ${scheduledTransfers.status} = 'active'
         AND ${scheduledTransfers.repeat} = 'once'
+        AND EXISTS (
+          SELECT 1 FROM ${scheduledTransferRuns}
+          WHERE ${scheduledTransferRuns.scheduleId} = ${scheduledTransfers.id}
+        )
         AND NOT EXISTS (
           SELECT 1 FROM ${scheduledTransferRuns}
           WHERE ${scheduledTransferRuns.scheduleId} = ${scheduledTransfers.id}
@@ -1073,8 +1658,26 @@ export class ScheduledTransfersService {
     return schedule;
   }
 
-  private runsOf(scheduleId: string): Promise<RunRow[]> {
-    return this.db.client
+  /** Every change of a run that depends on its schedule goes through here. */
+  private withSchedule<T>(
+    scheduleId: string,
+    work: (tx: Tx, schedule: ScheduleRow) => Promise<T>,
+  ): Promise<T> {
+    return this.db.client.transaction(async (tx) => {
+      const [schedule] = await tx
+        .select()
+        .from(scheduledTransfers)
+        .where(eq(scheduledTransfers.id, scheduleId))
+        .for('update');
+      return work(tx, schedule);
+    });
+  }
+
+  private runsOf(
+    scheduleId: string,
+    db: Tx | DbService['client'] = this.db.client,
+  ): Promise<RunRow[]> {
+    return db
       .select()
       .from(scheduledTransferRuns)
       .where(eq(scheduledTransferRuns.scheduleId, scheduleId))
@@ -1123,20 +1726,121 @@ export class ScheduledTransfersService {
     return start;
   }
 
-  private async markCancelled(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.db.client
-      .update(scheduledTransferRuns)
-      .set({ status: 'cancelled', updatedAt: new Date() })
-      .where(inArray(scheduledTransferRuns.id, ids));
-  }
-
-  private async markReclaimed(id: string): Promise<void> {
+  /** Only for the nonce that was closed: the run may have moved to another. */
+  private async markReclaimed(run: RunRow): Promise<void> {
     await this.db.client
       .update(scheduledTransferRuns)
       .set({ rentReclaimedAt: new Date() })
-      .where(eq(scheduledTransferRuns.id, id));
+      .where(
+        and(
+          eq(scheduledTransferRuns.id, run.id),
+          eq(scheduledTransferRuns.nonceAddress, run.nonceAddress!),
+        ),
+      );
   }
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function assertActive(schedule: ScheduleRow): void {
+  if (schedule.status !== 'active') {
+    throw new BadRequestException({
+      code: 'SCHEDULE_NOT_ACTIVE',
+      message: `this schedule is ${schedule.status}`,
+    });
+  }
+}
+
+function assertExtendable(schedule: ScheduleRow): void {
+  if (schedule.rail !== 'wallet' || schedule.status !== 'active') {
+    throw notExtendable('only an active wallet schedule takes more runs');
+  }
+}
+
+function notExtendable(message: string): BadRequestException {
+  return new BadRequestException({ code: 'NOT_EXTENDABLE', message });
+}
+
+function stillPreparing(): ConflictException {
+  return new ConflictException({
+    code: 'STILL_PREPARING',
+    message: 'these payments are still being prepared',
+  });
+}
+
+function sequencesFrom(first: number, repeat: Repeat): number[] {
+  return Array.from({ length: RUNS_PER_APPROVAL[repeat] }, (_, i) => first + i);
+}
+
+function approvedLeft(runs: RunRow[]): number {
+  return runs.filter((r) => ['approving', 'approved'].includes(r.status))
+    .length;
+}
+
+/** Whether few enough approved runs are left to ask the Consumer for more. */
+function needsTopUp(schedule: ScheduleRow, runs: RunRow[]): boolean {
+  return (
+    schedule.rail === 'wallet' &&
+    schedule.status === 'active' &&
+    schedule.repeat !== 'once' &&
+    !runs.some((r) => r.status === 'needs_reapproval') &&
+    approvedLeft(runs) <= TOP_UP_WHEN_LEFT[schedule.repeat]
+  );
+}
+
+/**
+ * What the next approval covers: runs already waiting for it, or the sequences
+ * to prepare. In order: a preparation that did not finish, runs whose
+ * signatures died, then the dates after the last one set up.
+ */
+function planExtension(
+  schedule: ScheduleRow,
+  runs: RunRow[],
+  now: Date,
+):
+  | { waiting: RunRow[]; sequences?: undefined }
+  | {
+      waiting?: undefined;
+      sequences: number[];
+    } {
+  const awaiting = runs.filter((r) => r.status === 'awaiting_approval');
+  const unfinished = awaiting.filter((r) => !r.unsignedTxBase64);
+  if (unfinished.length > 0) {
+    const leaseFrom = now.getTime() - PREPARING_LEASE_MS;
+    if (unfinished.some((r) => r.updatedAt.getTime() > leaseFrom)) {
+      throw stillPreparing();
+    }
+    return { sequences: unfinished.map((r) => r.sequence) };
+  }
+  if (awaiting.length > 0) return { waiting: awaiting };
+
+  const batch = RUNS_PER_APPROVAL[schedule.repeat];
+  const dead = runs.filter((r) => r.status === 'needs_reapproval');
+  if (dead.length > 0) {
+    return { sequences: dead.slice(0, batch).map((r) => r.sequence) };
+  }
+  if (schedule.repeat === 'once') {
+    throw notExtendable('a one-off payment has nothing more to approve');
+  }
+  if (!needsTopUp(schedule, runs)) {
+    throw notExtendable('enough payments are approved already');
+  }
+  // While a schedule is active, a cancelled run is one nobody signed, so its
+  // date is still open.
+  let next =
+    Math.max(
+      -1,
+      ...runs.filter((r) => r.status !== 'cancelled').map((r) => r.sequence),
+    ) + 1;
+  // A date that passed with nothing approved for it is not paid late.
+  while (
+    runDueAt(schedule.startsAt, schedule.timeZone, schedule.repeat, next) <= now
+  ) {
+    next++;
+  }
+  return { sequences: sequencesFrom(next, schedule.repeat) };
 }
 
 function parseAmount(raw: string): bigint {
@@ -1193,22 +1897,36 @@ export function assertSignedBy(
       message: 'signed transaction does not match the prepared run',
     });
   }
-  const keys = tx.message.staticAccountKeys;
-  for (const signer of signers) {
-    const index = keys.findIndex((k) => k.toBase58() === signer);
-    const signature = index >= 0 ? tx.signatures[index] : undefined;
-    if (
-      index < 0 ||
-      index >= tx.message.header.numRequiredSignatures ||
-      !signature ||
-      signature.every((b) => b === 0)
-    ) {
-      throw new BadRequestException({
-        code: 'INTENT_MISMATCH',
-        message: 'a run is missing one of the Account’s signatures',
-      });
-    }
+  if (!carriesSignatures(tx, signers)) {
+    throw new BadRequestException({
+      code: 'INTENT_MISMATCH',
+      message: 'a run is missing one of the Account’s signatures',
+    });
   }
+}
+
+function carriesSignatures(
+  tx: VersionedTransaction,
+  signers: string[],
+): boolean {
+  const required = tx.message.staticAccountKeys
+    .slice(0, tx.message.header.numRequiredSignatures)
+    .map((key) => key.toBase58());
+  return signers.every((signer) => {
+    const index = required.indexOf(signer);
+    return index >= 0 && tx.signatures[index].some((byte) => byte !== 0);
+  });
+}
+
+/** Whether the Account's present keys are the ones that signed the run. */
+function isSignedBy(run: RunRow, account: Signers): boolean {
+  return (
+    run.signedTxBase64 !== null &&
+    carriesSignatures(
+      readTransaction(Buffer.from(run.signedTxBase64, 'base64')),
+      [account.primarySigner, account.approvalSigner],
+    )
+  );
 }
 
 /** A cancellation is one instruction: this nonce closed into the fee payer. */
@@ -1241,9 +1959,6 @@ export function assertIsClose(
 }
 
 function view(schedule: ScheduleRow, runs: RunRow[]) {
-  const upcoming = runs.filter((r) =>
-    ['approved', 'due', 'failed', 'needs_reapproval'].includes(r.status),
-  );
   return {
     id: schedule.id,
     rail: schedule.rail,
@@ -1269,20 +1984,26 @@ function view(schedule: ScheduleRow, runs: RunRow[]) {
     startsAt: schedule.startsAt.toISOString(),
     timeZone: schedule.timeZone,
     status: schedule.status,
-    approvedLeft: runs.filter((r) => r.status === 'approved').length,
+    approvedLeft: approvedLeft(runs),
+    canApproveMore: needsTopUp(schedule, runs),
     needsReapproval: runs.some((r) => r.status === 'needs_reapproval'),
     nextRunAt:
-      upcoming
-        .filter((r) => r.status === 'approved' || r.status === 'due')
+      runs
+        .filter((r) => ['approving', 'approved', 'due'].includes(r.status))
         .map((r) => r.dueAt.toISOString())
         .sort()[0] ?? null,
     runs: runs
-      .filter((r) => r.status !== 'awaiting_approval')
+      .filter(
+        (r) =>
+          r.status !== 'awaiting_approval' &&
+          // Nobody signed it, so there is nothing to show as cancelled.
+          !(r.status === 'cancelled' && schedule.status !== 'cancelled'),
+      )
       .map((r) => ({
         id: r.id,
         sequence: r.sequence,
         dueAt: r.dueAt.toISOString(),
-        status: r.status === 'sending' ? 'approved' : r.status,
+        status: r.status === 'approving' ? 'approved' : r.status,
         failureReason: r.failureReason,
         signature: r.signature,
         transferId: r.transferId,

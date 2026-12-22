@@ -27,6 +27,7 @@ const GATED: readonly string[] = [
   'WebhookRetryService.scheduledTick',
   'SettlementConfirmationService.scheduledReconcileSettling',
   'OfframpReconcilerService.scheduledTick',
+  'ScheduledTransfersRunner.tick',
 ];
 
 /** Frequent, but with no database query in production. Grouped by why. */
