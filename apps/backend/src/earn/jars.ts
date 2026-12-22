@@ -118,6 +118,24 @@ export function redeemableShares(
   return held > taken ? held - taken : 0n;
 }
 
+/**
+ * A withdrawal that was still unconfirmed in the ledger when the balance was
+ * read may not be in that balance, even if it has confirmed since. It keeps
+ * its shares until a balance read after it confirmed.
+ */
+export function asOfBalance<T extends EarnMove & { signature: string }>(
+  moves: T[],
+  settledBefore: ReadonlySet<string>,
+): T[] {
+  return moves.map((m) =>
+    m.action === 'redeem' &&
+    m.status === 'confirmed' &&
+    !settledBefore.has(m.signature)
+      ? { ...m, status: 'pending' as const }
+      : m,
+  );
+}
+
 export function jarValue(holdings: JarHoldings, price: EarnExchangeRate) {
   return sharesValue(holdings.shares, price);
 }

@@ -212,13 +212,7 @@ export class ScheduledTransfersService {
         message: 'toAddress is not a valid Solana address',
       });
     }
-    // A signed run goes out weeks later, when these shares may be a Jar's.
-    if (isJarReceipt(req.mint)) {
-      throw new BadRequestException({
-        code: 'UNSUPPORTED_MINT',
-        message: 'This token cannot be scheduled',
-      });
-    }
+    assertSchedulable(req.mint);
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
     if (account.vaultAddress === req.toAddress) {
@@ -1194,9 +1188,15 @@ export class ScheduledTransfersService {
   ): Promise<{ run: RunRow; schedule: ScheduleRow } | null> {
     return this.withSchedule(run.scheduleId, async (tx, schedule) => {
       if (schedule.status !== 'active') return null;
+      const refused = schedule.mint !== null && isJarReceipt(schedule.mint);
       const [claimed] = await tx
         .update(scheduledTransferRuns)
-        .set({ status: 'sending', updatedAt: new Date() })
+        .set({
+          ...(refused
+            ? { status: 'failed', failureReason: 'refused' }
+            : { status: 'sending' }),
+          updatedAt: new Date(),
+        })
         .where(
           and(
             eq(scheduledTransferRuns.id, run.id),
@@ -1204,7 +1204,7 @@ export class ScheduledTransfersService {
           ),
         )
         .returning();
-      return claimed ? { run: claimed, schedule } : null;
+      return claimed && !refused ? { run: claimed, schedule } : null;
     });
   }
 
@@ -1859,9 +1859,21 @@ function assertActive(schedule: ScheduleRow): void {
       message: `this schedule is ${schedule.status}`,
     });
   }
+  assertSchedulable(schedule.mint);
+}
+
+/** A signed run goes out weeks later, when these shares may be a Jar's. */
+function assertSchedulable(mint: string | null): void {
+  if (mint && isJarReceipt(mint)) {
+    throw new BadRequestException({
+      code: 'UNSUPPORTED_MINT',
+      message: 'This token cannot be scheduled',
+    });
+  }
 }
 
 function assertExtendable(schedule: ScheduleRow): void {
+  assertSchedulable(schedule.mint);
   if (schedule.rail !== 'wallet' || schedule.status !== 'active') {
     throw notExtendable('only an active wallet schedule takes more runs');
   }
