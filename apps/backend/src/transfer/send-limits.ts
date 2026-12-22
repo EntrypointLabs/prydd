@@ -13,12 +13,14 @@ import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
 import { PlusService } from '../plus/plus.service';
+import { activeTimeLock, type TimeLock } from './time-lock';
 
 const REFUSAL_STATUS = {
   SENDS_BLOCKED: HttpStatus.FORBIDDEN,
   SEND_RATE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
   DAILY_SEND_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
   NEW_RECIPIENT_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+  TIME_LOCKED: HttpStatus.CONFLICT,
 } as const;
 
 /** A transaction Prydd will not pay the network costs for. */
@@ -79,6 +81,17 @@ interface Send {
   opensAccount: boolean;
   /** The sender covers the rent, so it does not count as ours to lose. */
   feePaid?: boolean;
+  /**
+   * Set for money leaving to somewhere the sender chose, which is what a time
+   * lock covers. `usdValue` is null when it could not be priced.
+   */
+  leaving?: { usdValue: string | null; waitMs?: number };
+}
+
+/** What the time lock lets out now: anything worth less than `leftUsd`. */
+export interface TimeLockAllowance {
+  delaySeconds: number;
+  leftUsd: number;
 }
 
 type Executor = Pick<DbService['client'], 'select'>;
@@ -114,12 +127,13 @@ export class SendLimitsService {
         .from(sponsoredSends)
         .where(eq(sponsoredSends.intentId, send.intentId));
       if (seen?.userId === userId) return;
-      const bankDeposit = await this.check(tx, userId, send);
+      const { bankDeposit, waited } = await this.check(tx, userId, send);
       await tx.insert(sponsoredSends).values({
         intentId: send.intentId,
         userId,
         opensAccount: send.opensAccount && !send.feePaid,
         bankDeposit,
+        usdValue: waited ? null : (send.leaving?.usdValue ?? null),
       });
     });
   }
@@ -158,12 +172,61 @@ export class SendLimitsService {
     }
   }
 
-  /** Throws if refused; otherwise says whether this pays a bank deposit. */
+  async timeLockAllowance(userId: string): Promise<TimeLockAllowance | null> {
+    const lock = await activeTimeLock(this.db.client, userId);
+    if (!lock) return null;
+    return {
+      delaySeconds: lock.delaySeconds,
+      leftUsd: await this.leftToday(this.db.client, userId, lock),
+    };
+  }
+
+  private async leftToday(
+    db: Executor,
+    userId: string,
+    lock: TimeLock,
+  ): Promise<number> {
+    const [row] = await db
+      .select({
+        total: sql<string>`coalesce(sum(${sponsoredSends.usdValue}), 0)`,
+      })
+      .from(sponsoredSends)
+      .where(and(this.within(DAY_MS), eq(sponsoredSends.userId, userId)));
+    return Math.max(0, lock.fromUsd - Number(row.total));
+  }
+
+  /**
+   * Refuses money leaving sooner than the Consumer's time lock allows. Small
+   * sends add up over a day, or a large one could be split to get past it.
+   * Returns whether this one already waits long enough.
+   */
+  private async applyTimeLock(
+    db: Executor,
+    userId: string,
+    { usdValue, waitMs = 0 }: NonNullable<Send['leaving']>,
+    bankDeposit: boolean,
+  ): Promise<boolean> {
+    const lock = await activeTimeLock(db, userId);
+    if (!lock) return false;
+    if (waitMs >= lock.delaySeconds * 1000) return true;
+    const left = await this.leftToday(db, userId, lock);
+    if (usdValue !== null && Number(usdValue) < left) return false;
+    const hours = lock.delaySeconds / 3_600;
+    this.refuse(
+      userId,
+      'TIME_LOCKED',
+      bankDeposit
+        ? 'Your time lock blocks bank sends this large, because they cannot wait.'
+        : `Your time lock makes this wait ${hours} ${hours === 1 ? 'hour' : 'hours'}. Go back and try again.`,
+    );
+  }
+
+  /** Throws if refused; otherwise says what the reservation has to record. */
   private async check(
     db: Executor,
     userId: string,
     send: Send,
-  ): Promise<boolean> {
+  ): Promise<{ bankDeposit: boolean; waited: boolean }> {
     await this.assertNotBlocked(db, userId);
 
     const own = eq(sponsoredSends.userId, userId);
@@ -176,7 +239,10 @@ export class SendLimitsService {
     }
 
     const bankDeposit = await this.isBankDeposit(db, userId, send.destination);
-    if (!send.opensAccount || send.feePaid) return bankDeposit;
+    const waited = send.leaving
+      ? await this.applyTimeLock(db, userId, send.leaving, bankDeposit)
+      : false;
+    if (!send.opensAccount || send.feePaid) return { bankDeposit, waited };
     if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
       this.refuse(
         userId,
@@ -184,7 +250,7 @@ export class SendLimitsService {
         'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
       );
     }
-    return bankDeposit;
+    return { bankDeposit, waited };
   }
 
   // Compared on the database's clock, which also wrote created_at.

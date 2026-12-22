@@ -12,6 +12,9 @@ import { PreparedModule } from '../prepared/prepared.module';
 import { RampActivityModule } from '../fiat/ramp-activity';
 import { FeePayerWatchModule } from '../settlement/fee-payer-watch';
 import { PricesModule } from '../prices/prices.module';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { TimeLockController } from './time-lock.controller';
+import { TimeLockService } from './time-lock';
 
 /**
  * prepare/submit/list endpoints at /transfers/*. DbModule is @Global so
@@ -36,9 +39,10 @@ import { PricesModule } from '../prices/prices.module';
     // Values a send in dollars at the moment it is submitted.
     PricesModule,
     SendLimitsModule,
+    NotificationsModule,
   ],
-  controllers: [TransferController],
-  providers: [TransferService],
+  controllers: [TransferController, TimeLockController],
+  providers: [TransferService, TimeLockService],
   exports: [TransferService],
 })
 export class TransferModule {}

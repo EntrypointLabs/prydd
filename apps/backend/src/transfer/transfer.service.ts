@@ -519,6 +519,13 @@ export class TransferService {
       destination: req.toAddress,
       opensAccount: spend.opensAccount,
       feePaid: fee > 0n,
+      leaving: {
+        usdValue: await this.sentValue({
+          mint: req.mint,
+          amountRaw: req.amountRaw,
+          decimals,
+        }),
+      },
     });
 
     const intentId = createId();
@@ -572,7 +579,11 @@ export class TransferService {
     } catch {
       throw new InvalidRecipientError('toAddress is not a valid Solana pubkey');
     }
-    const known = await this.recipientHistory(userId, req.toAddress);
+    const [history, timeLock] = await Promise.all([
+      this.recipientHistory(userId, req.toAddress),
+      this.limits.timeLockAllowance(userId),
+    ]);
+    const known = { ...history, timeLock };
     const squads = await this.accounts.findByUserId(userId);
     if (!squads || squads.vaultAddress === req.toAddress)
       return { feeRaw: '0', ...known };
@@ -702,6 +713,7 @@ export class TransferService {
     //     Only for a vault Spend: the pre-multisig path has no device key
     //     enrolled to prove anything with, and the sweep it also covers moves
     //     the Consumer's own balance into their own vault.
+    const usdValue = await this.sentValue(intent);
     if (intent.vaultSpend) {
       await this.requirePresence(userId, intent, signedTx, req.presenceProof);
       await this.limits.reserve(userId, {
@@ -711,6 +723,7 @@ export class TransferService {
         // costly kind.
         opensAccount: intent.opensAccount ?? true,
         feePaid: intent.feeRaw !== undefined,
+        leaving: { usdValue },
       });
     }
 
@@ -771,7 +784,6 @@ export class TransferService {
     //    (intent_id, submitted_at) while preserving the status guard — a
     //    CONFIRMED/FAILED row must never regress to PENDING.
     const now = new Date();
-    const usdValue = await this.sentValue(intent);
     const [row] = await this.db.client
       .insert(transfers)
       .values({
@@ -867,7 +879,9 @@ export class TransferService {
    * from the first moment rather than once the indexer catches up. The
    * indexer keeps a value already on the row, so this is the one that stands.
    */
-  private async sentValue(intent: IntentRecord): Promise<string | null> {
+  private async sentValue(
+    intent: Pick<IntentRecord, 'mint' | 'amountRaw' | 'decimals'>,
+  ): Promise<string | null> {
     try {
       return await usdValueOf(
         this.prices,

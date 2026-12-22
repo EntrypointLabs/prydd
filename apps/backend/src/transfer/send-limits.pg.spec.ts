@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { PlusService } from '../plus/plus.service';
+import type { NotificationsService } from '../notifications/notifications.service';
 import { SEND_LIMITS, SendLimitsService } from './send-limits';
+import { TimeLockService } from './time-lock';
 
 const url = process.env.FIAT_PG_TEST_DATABASE_URL;
 const describePg = url ? describe : describe.skip;
@@ -35,6 +37,13 @@ describePg('SendLimitsService (Postgres)', () => {
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
+    await pool.query(`CREATE TABLE scheduled_transfers (id text)`);
+    const locks = readFileSync(
+      join(__dirname, '../../drizzle/0086_time_locks.sql'),
+      'utf8',
+    ).replaceAll('"public".', '');
+    for (const statement of locks.split('--> statement-breakpoint'))
+      await pool.query(statement);
     client = drizzle(pool, { schema });
     service = new SendLimitsService(
       { client } as unknown as DbService,
@@ -55,7 +64,9 @@ describePg('SendLimitsService (Postgres)', () => {
   beforeEach(async () => {
     members.clear();
     membershipReaders.length = 0;
-    await pool.query(`TRUNCATE users, sponsored_sends, fiat_orders CASCADE`);
+    await pool.query(
+      `TRUNCATE users, sponsored_sends, fiat_orders, send_time_locks CASCADE`,
+    );
     await pool.query(`INSERT INTO users (id) VALUES ('ada'), ('obi')`);
   });
 
@@ -215,5 +226,149 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(
       send('ada', false, 'fresh', 'earlier'),
     ).resolves.toBeUndefined();
+  });
+
+  describe('a time lock', () => {
+    const HOUR = 3_600_000;
+    const alerts: string[] = [];
+    let locks: TimeLockService;
+
+    beforeEach(() => {
+      alerts.length = 0;
+      locks = new TimeLockService(
+        { client } as unknown as DbService,
+        {
+          notifySecurityAlert: (_: string, alert: { title: string }) => {
+            alerts.push(alert.title);
+            return Promise.resolve();
+          },
+        } as unknown as NotificationsService,
+      );
+    });
+
+    const pay = (
+      usdValue: string | null,
+      waitMs?: number,
+      destination = 'friend',
+    ) =>
+      service.reserve('ada', {
+        intentId: `intent-${++n}`,
+        destination,
+        opensAccount: false,
+        leaving: { usdValue, waitMs },
+      });
+    const lockAt = (fromUsd: number, delaySeconds = 21_600) =>
+      locks.set('ada', { fromUsd, delaySeconds });
+
+    it('leaves sends alone until one is set', async () => {
+      await expect(pay('50000')).resolves.toBeUndefined();
+      await expect(service.timeLockAllowance('ada')).resolves.toBeNull();
+    });
+
+    it('makes a send of its amount wait, and only for its owner', async () => {
+      await lockAt(500);
+
+      await expect(pay('500')).rejects.toMatchObject(code('TIME_LOCKED'));
+      await expect(pay('499.99')).resolves.toBeUndefined();
+      await expect(
+        service.reserve('obi', {
+          intentId: 'obi',
+          destination: 'friend',
+          opensAccount: false,
+          leaving: { usdValue: '9000' },
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('adds up small sends, so a large one cannot be split past it', async () => {
+      await lockAt(500);
+      await pay('300');
+
+      await expect(service.timeLockAllowance('ada')).resolves.toEqual({
+        delaySeconds: 21_600,
+        leftUsd: 200,
+      });
+      await expect(pay('200')).rejects.toMatchObject(code('TIME_LOCKED'));
+      await pool.query(
+        `UPDATE sponsored_sends SET created_at = created_at - interval '25 hours'`,
+      );
+      await expect(pay('200')).resolves.toBeUndefined();
+    });
+
+    it('lets through what already waits long enough, without counting it', async () => {
+      await lockAt(500);
+
+      await expect(pay('900', 5 * HOUR)).rejects.toMatchObject(
+        code('TIME_LOCKED'),
+      );
+      await expect(pay('900', 6 * HOUR)).resolves.toBeUndefined();
+      await expect(service.timeLockAllowance('ada')).resolves.toMatchObject({
+        leftUsd: 500,
+      });
+    });
+
+    it('makes a send nobody can price wait', async () => {
+      await lockAt(500);
+      await expect(pay(null)).rejects.toMatchObject(code('TIME_LOCKED'));
+    });
+
+    it('blocks a large bank send, which cannot wait', async () => {
+      await lockAt(500);
+      await pool.query(
+        `INSERT INTO fiat_orders VALUES ('o', 'ada', '{"instructions":{"depositAddress":"bank"}}')`,
+      );
+
+      await expect(pay('600', undefined, 'bank')).rejects.toMatchObject({
+        code: 'TIME_LOCKED',
+        message: expect.stringContaining('bank sends') as string,
+      });
+      await expect(pay('20', undefined, 'bank')).resolves.toBeUndefined();
+    });
+
+    it('tightens at once and loosens a day later, with a warning', async () => {
+      await lockAt(500);
+      await expect(lockAt(100, 86_400)).resolves.toEqual({
+        lock: { fromUsd: 100, delaySeconds: 86_400 },
+        pending: null,
+      });
+      expect(alerts).toEqual([]);
+
+      const off = await locks.set('ada', null);
+      expect(off.lock).toEqual({ fromUsd: 100, delaySeconds: 86_400 });
+      expect(off.pending?.lock).toBeNull();
+      expect(alerts).toEqual(['Your time lock turns off in 24 hours']);
+      await expect(pay('100')).rejects.toMatchObject(code('TIME_LOCKED'));
+
+      await expect(locks.set('ada', null)).resolves.toEqual(off);
+      expect(alerts).toHaveLength(1);
+
+      await pool.query(
+        `UPDATE send_time_locks SET pending_at = now() - interval '1 second'`,
+      );
+      await expect(locks.get('ada')).resolves.toEqual({
+        lock: null,
+        pending: null,
+      });
+      await expect(pay('100')).resolves.toBeUndefined();
+    });
+
+    it('treats a trade of one protection for another as loosening', async () => {
+      await lockAt(500, 86_400);
+      const state = await lockAt(100, 3_600);
+      expect(state.lock).toEqual({ fromUsd: 500, delaySeconds: 86_400 });
+      expect(state.pending?.lock).toEqual({
+        fromUsd: 100,
+        delaySeconds: 3_600,
+      });
+    });
+
+    it('keeps the lock when its owner changes their mind', async () => {
+      await lockAt(500);
+      await locks.set('ada', null);
+      await expect(locks.keep('ada')).resolves.toEqual({
+        lock: { fromUsd: 500, delaySeconds: 21_600 },
+        pending: null,
+      });
+    });
   });
 });

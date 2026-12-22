@@ -25,6 +25,8 @@ import {
   type CreateBankScheduleRequest,
   type CreateWalletScheduleRequest,
   type FeeQuery,
+  HoldSchema,
+  type HoldRequest,
 } from './dtos';
 import { ScheduledTransfersService } from './scheduled.service';
 
@@ -59,6 +61,14 @@ export class ScheduledTransfersController {
     dto: CreateWalletScheduleRequest,
   ) {
     return this.scheduled.createWallet(req.user.userId, dto);
+  }
+
+  @Post('hold')
+  hold(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(HoldSchema)) dto: HoldRequest,
+  ) {
+    return this.scheduled.hold(req.user.userId, dto);
   }
 
   @Post('bank')

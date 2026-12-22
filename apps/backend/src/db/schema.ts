@@ -2293,6 +2293,8 @@ export const sponsoredSends = pgTable(
       .references(() => users.id),
     opensAccount: boolean('opens_account').notNull(),
     bankDeposit: boolean('bank_deposit').notNull(),
+    /** What left without waiting, counted towards the Consumer's time lock. */
+    usdValue: numeric('usd_value', { precision: 24, scale: 6 }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [
@@ -2300,6 +2302,24 @@ export const sponsoredSends = pgTable(
     index('sponsored_sends_created_idx').on(t.createdAt),
   ],
 );
+
+/**
+ * A Consumer's time lock on sends. Null amounts mean it is off. A weaker
+ * setting sits in the pending columns until `pendingAt`, then is the one read.
+ */
+export const sendTimeLocks = pgTable('send_time_locks', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id),
+  fromUsd: integer('from_usd'),
+  delaySeconds: integer('delay_seconds'),
+  pendingAt: timestamp('pending_at', { withTimezone: true }),
+  pendingFromUsd: integer('pending_from_usd'),
+  pendingDelaySeconds: integer('pending_delay_seconds'),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
 
 /**
  * A payment the Consumer set up to go out later, once or on repeat.
@@ -2354,6 +2374,8 @@ export const scheduledTransfers = pgTable(
     })
       .notNull()
       .default('active'),
+    /** A single send made to wait so it can be stopped, not a planned payment. */
+    held: boolean('held').notNull().default(false),
     /**
      * The signers the approved runs were signed by. A run signed by a key the
      * Account no longer has can never execute, so a mismatch asks the

@@ -58,6 +58,8 @@ export interface TransferFeeResponse {
   paidBefore: boolean;
   /** An address it has sent to that this one could be mistaken for. */
   resembles: string | null;
+  /** Null without a time lock. A send worth `leftUsd` or more has to wait. */
+  timeLock: { delaySeconds: number; leftUsd: number } | null;
 }
 
 // ── POST /transfers/submit ──────────────────────────────────────────

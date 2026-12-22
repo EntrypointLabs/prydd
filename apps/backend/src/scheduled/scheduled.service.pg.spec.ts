@@ -161,6 +161,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let pushes: { title: string }[];
   let reserved: { opensAccount: boolean }[];
   let refuseReserve: boolean;
+  let lockSeconds: number | null;
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
 
@@ -190,6 +191,9 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
+    await pool.query(
+      `ALTER TABLE scheduled_transfers ADD COLUMN held boolean NOT NULL DEFAULT false`,
+    );
   });
 
   afterAll(async () => {
@@ -265,7 +269,14 @@ describePg('ScheduledTransfersService (Postgres)', () => {
           ),
         ),
     } as TokenPriceProvider;
+    lockSeconds = null;
     const limits = {
+      timeLockAllowance: () =>
+        Promise.resolve(
+          lockSeconds === null
+            ? null
+            : { delaySeconds: lockSeconds, leftUsd: 0 },
+        ),
       reserve: (_: string, send: { opensAccount: boolean }) => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
         reserved.push(send);
@@ -988,6 +999,67 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         'ended',
       );
     });
+  });
+
+  describe('holding a send', () => {
+    const hold = (delaySeconds = 3_600) =>
+      service.hold('ada', {
+        toAddress: recipient,
+        recipientLabel: 'Tolu',
+        mint: USDC,
+        amountRaw: '600000000',
+        delaySeconds,
+      });
+    const waitOf = (created: Awaited<ReturnType<typeof hold>>) =>
+      Math.round((Date.parse(created.runs[0].dueAt) - Date.now()) / 1000);
+
+    it('waits, says so, then goes out free of charge', async () => {
+      const created = await hold();
+      expect(created.feeRaw).toBe('0');
+      expect(created.runs).toHaveLength(1);
+      expect(waitOf(created)).toBeCloseTo(3_600, -1);
+      await approveAll(created);
+      expect(pushes.map((p) => p.title)).toEqual([
+        'Your payment to Tolu is waiting',
+      ]);
+      expect((await service.get('ada', created.scheduleId)).held).toBe(true);
+
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(0);
+      await makeDue();
+      await service.tick();
+      await service.tick();
+      expect(await statuses()).toEqual(['sent']);
+    });
+
+    it('can be stopped before it goes', async () => {
+      const created = await hold();
+      await approveAll(created);
+      const { closes } = await service.cancel('ada', created.scheduleId);
+      expect(closes).toHaveLength(1);
+
+      await makeDue();
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(0);
+    });
+
+    it('never waits less than the time lock', async () => {
+      lockSeconds = 86_400;
+      const created = await hold(3_600);
+      expect(waitOf(created)).toBeCloseTo(86_400, -1);
+      expect(reserved.at(-1)).toMatchObject({
+        leaving: { usdValue: '600.000000', waitMs: 86_400_000 },
+      });
+    });
+  });
+
+  it('tells the limits how soon a schedule starts paying', async () => {
+    await create('once');
+    const { leaving } = reserved.at(-1) as unknown as {
+      leaving: { usdValue: string; waitMs: number };
+    };
+    expect(leaving.usdValue).toBe('1000.000000');
+    expect(leaving.waitMs).toBeLessThanOrEqual(60_000);
   });
 
   it('tells the job when it is next needed', async () => {

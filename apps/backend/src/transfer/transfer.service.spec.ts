@@ -443,6 +443,7 @@ function makeService(opts: {
       assertAllowed: () => Promise.resolve(),
       reserve: () => Promise.resolve(),
       release: () => Promise.resolve(),
+      timeLockAllowance: () => Promise.resolve(null),
     }) as unknown as SendLimitsService,
   );
   return { service, store, account, reconciler };
@@ -622,6 +623,7 @@ describe('TransferService.fee', () => {
       feeRaw: '0',
       paidBefore: true,
       resembles: null,
+      timeLock: null,
     });
   });
 
@@ -637,6 +639,7 @@ describe('TransferService.fee', () => {
     await expect(after(stranger, [PAID])).resolves.toMatchObject({
       paidBefore: false,
       resembles: null,
+      timeLock: null,
     });
   });
 });

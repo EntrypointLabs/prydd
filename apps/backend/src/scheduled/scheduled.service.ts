@@ -119,6 +119,11 @@ export interface CreateWalletSchedule {
   timeZone: string;
 }
 
+export type HoldRequest = Pick<
+  CreateWalletSchedule,
+  'toAddress' | 'recipientLabel' | 'mint' | 'amountRaw'
+> & { delaySeconds: number };
+
 export interface CreateBankSchedule {
   recipientLabel: string;
   routeId: string;
@@ -197,6 +202,42 @@ export class ScheduledTransfersService {
     req: CreateWalletSchedule,
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
     const startsAt = this.validStart(req.startsAt, req.timeZone);
+    const feeRaw = await this.fee(req.mint, req.amountRaw);
+    return this.prepareWallet(userId, req, { startsAt, feeRaw, held: false });
+  }
+
+  /**
+   * A single send that waits before it goes out, so its sender can still stop
+   * it. Free, because the wait protects them rather than saving them a trip.
+   */
+  async hold(
+    userId: string,
+    req: HoldRequest,
+  ): Promise<{
+    scheduleId: string;
+    feeRaw: string;
+    runs: UnsignedRun[];
+  }> {
+    const lock = await this.limits.timeLockAllowance(userId);
+    const seconds = Math.max(req.delaySeconds, lock?.delaySeconds ?? 0);
+    return this.prepareWallet(
+      userId,
+      { ...req, repeat: 'once', timeZone: 'UTC' },
+      {
+        startsAt: new Date(Date.now() + seconds * 1000),
+        feeRaw: '0',
+        held: true,
+        waitMs: seconds * 1000,
+      },
+    );
+  }
+
+  private async prepareWallet(
+    userId: string,
+    req: Omit<CreateWalletSchedule, 'startsAt'>,
+    terms: { startsAt: Date; feeRaw: string; held: boolean; waitMs?: number },
+  ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
+    const { startsAt, feeRaw, held } = terms;
     try {
       new PublicKey(req.toAddress);
     } catch {
@@ -215,7 +256,6 @@ export class ScheduledTransfersService {
     }
     const smartAccountId = await this.smartAccountId(userId);
     const decimals = await this.decimalsOf(req.mint);
-    const feeRaw = await this.fee(req.mint, req.amountRaw);
     const amountRaw = parseAmount(req.amountRaw).toString();
     const built = await this.buildSpend({
       userId,
@@ -232,6 +272,10 @@ export class ScheduledTransfersService {
       intentId: `scheduled:${scheduleId}`,
       destination: req.toAddress,
       opensAccount: built.opensAccount || req.repeat !== 'once',
+      leaving: {
+        usdValue: await this.valueOf(req.mint, amountRaw, decimals),
+        waitMs: terms.waitMs ?? startsAt.getTime() - Date.now(),
+      },
     });
     if (req.mint !== WRAPPED_SOL_MINT.toBase58() && BigInt(feeRaw) > 0n) {
       await this.chain.ensureFeeAccount(req.mint);
@@ -255,6 +299,7 @@ export class ScheduledTransfersService {
             repeat: req.repeat,
             startsAt,
             timeZone: req.timeZone,
+            held,
           })
           .returning();
         const sequences = sequencesFrom(0, req.repeat);
@@ -554,7 +599,10 @@ export class ScheduledTransfersService {
     scheduleId: string,
     signed: { runId: string; signedTxBase64: string }[],
   ): Promise<{ approved: number }> {
-    await this.owned(userId, scheduleId);
+    const { held, startsAt, recipientLabel } = await this.owned(
+      userId,
+      scheduleId,
+    );
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
     const byRun = new Map(signed.map((s) => [s.runId, s.signedTxBase64]));
@@ -618,6 +666,17 @@ export class ScheduledTransfersService {
           `scheduled.hand_over_deferred schedule=${scheduleId}: ${messageOf(err)}`,
         );
       }
+    }
+    if (held && accepted.length > 0) {
+      const hours = Math.max(
+        1,
+        Math.round((startsAt.getTime() - Date.now()) / 3_600_000),
+      );
+      await this.notifications.notifyScheduled(userId, {
+        scheduleId,
+        title: `Your payment to ${recipientLabel} is waiting`,
+        body: `It goes out in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, open it and cancel.`,
+      });
     }
     this.logger.log(
       `scheduled.approved schedule=${scheduleId} runs=${accepted.length}`,
@@ -1327,17 +1386,11 @@ export class ScheduledTransfersService {
     const account = await this.accounts.findByUserId(schedule.userId);
     if (!account) return null;
     const now = new Date();
-    let usdValue: string | null = null;
-    try {
-      usdValue = await usdValueOf(
-        this.prices,
-        schedule.mint!,
-        BigInt(schedule.amountRaw!),
-        schedule.decimals,
-      );
-    } catch {
-      usdValue = null;
-    }
+    const usdValue = await this.valueOf(
+      schedule.mint!,
+      schedule.amountRaw!,
+      schedule.decimals,
+    );
     const [row] = await this.db.client
       .insert(transfers)
       .values({
@@ -1706,6 +1759,19 @@ export class ScheduledTransfersService {
     }
   }
 
+  /** Null when nothing can price it right now. */
+  private async valueOf(
+    mint: string,
+    amountRaw: string,
+    decimals: number | null,
+  ): Promise<string | null> {
+    try {
+      return await usdValueOf(this.prices, mint, BigInt(amountRaw), decimals);
+    } catch {
+      return null;
+    }
+  }
+
   private validStart(startsAt: string, timeZone: string): Date {
     if (!isValidTimeZone(timeZone)) {
       throw new BadRequestException({
@@ -1984,6 +2050,7 @@ function view(schedule: ScheduleRow, runs: RunRow[]) {
     startsAt: schedule.startsAt.toISOString(),
     timeZone: schedule.timeZone,
     status: schedule.status,
+    held: schedule.held,
     approvedLeft: approvedLeft(runs),
     canApproveMore: needsTopUp(schedule, runs),
     needsReapproval: runs.some((r) => r.status === 'needs_reapproval'),
