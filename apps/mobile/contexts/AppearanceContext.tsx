@@ -16,7 +16,17 @@ import { applyAppIcon } from "@/utils/appIcon";
  * prydd.co photo backdrops with glass surfaces.
  */
 export type AppTheme = "monochrome" | "colorful";
-export type AppIconChoice = "black" | "white";
+export const APP_ICON_CHOICES = [
+  "black",
+  "white",
+  "snow",
+  "santa",
+  "silver",
+  "chrome",
+  "midnight",
+  "frost",
+] as const;
+export type AppIconChoice = (typeof APP_ICON_CHOICES)[number];
 /** Light or dark, or whichever the phone is in. Independent of `AppTheme`. */
 export type AppMode = "system" | "light" | "dark";
 
@@ -53,7 +63,9 @@ function parse(raw: string | null): Appearance {
     const value = JSON.parse(raw) as Partial<Appearance>;
     return {
       theme: value.theme === "colorful" ? "colorful" : "monochrome",
-      icon: value.icon === "white" ? "white" : "black",
+      icon: APP_ICON_CHOICES.includes(value.icon as AppIconChoice)
+        ? (value.icon as AppIconChoice)
+        : "black",
       mode:
         value.mode === "light" || value.mode === "dark" ? value.mode : "system",
     };
