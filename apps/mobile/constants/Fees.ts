@@ -28,7 +28,7 @@ export function chargedFor(member: boolean): FeeLine[] {
     },
     {
       label: "Send to someone new",
-      detail: `Dollar sends only, after your first ${member ? newPeople.value : newPeople.standard}. Other tokens wait a day.`,
+      detail: `Dollar sends only, usually after your first ${member ? newPeople.value : newPeople.standard}. Other tokens wait a day.`,
       icon: require("@/assets/icons/send.png"),
       standard: usdc(NEW_RECIPIENT_FEE_RAW),
     },
