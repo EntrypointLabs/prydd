@@ -113,6 +113,15 @@ function atMostHourly(cadence: string): boolean {
   return fixed.every((field) => /^\d+$/.test(field));
 }
 
+function atLeastEveryMinute(cadence: string): boolean {
+  if (cadence.startsWith('every ')) {
+    return Number(cadence.slice('every '.length, -'ms'.length)) <= 60_000;
+  }
+  const fields = cadence.slice('cron '.length).trim().split(/\s+/);
+  const fromMinutes = fields.length === 6 ? fields.slice(1) : fields;
+  return fromMinutes.every((field) => field === '*' || field === '*/1');
+}
+
 describe('scheduled job inventory', () => {
   let jobs: ScheduledJob[];
 
@@ -137,6 +146,15 @@ describe('scheduled job inventory', () => {
       .filter((j) => GATED.includes(j.job) && !j.source.includes('idle.run('))
       .map((j) => j.job);
     expect(ungated).toEqual([]);
+  });
+
+  it('ticks every gated job at least once a minute', () => {
+    // The gate lets a job run for four minutes after new work arrives. A job
+    // that ticks less often can miss that window and wait for its hourly run.
+    const tooRare = jobs
+      .filter((j) => GATED.includes(j.job) && !atLeastEveryMinute(j.cadence))
+      .map((j) => `${j.job} ${j.cadence}`);
+    expect(tooRare).toEqual([]);
   });
 
   it('runs the hourly list no more than hourly', () => {

@@ -99,6 +99,9 @@ any query outside a configured non-production sandbox, and are unchanged.
 - ⚠️ **Bad:** any new job that runs more often than hourly can undo all of
   this. The scheduled-job inventory test fails the build until each job is
   gated, shown to make no query in production, or moved to hourly or slower.
+  A gated job must also tick at least once a minute, so that its first tick
+  after new work lands inside the four-minute window. The off-ramp timeout
+  moved from every 5 minutes to every minute for that reason.
 
 ## Pros and Cons of the Options
 

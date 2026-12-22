@@ -27,6 +27,10 @@ export interface JobPass {
  * that window. The window outlasts any transaction, so a row committed just
  * after a pass looked is still seen by the next one. The hourly run catches a
  * row changed some other way, such as by hand.
+ *
+ * This holds only for a job that ticks at least once a minute. One that ticks
+ * less often can land its first tick after the window has closed, and new work
+ * then waits for the hourly run.
  */
 @Injectable()
 export class IdleJobGate {

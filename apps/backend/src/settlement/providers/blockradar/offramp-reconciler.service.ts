@@ -47,7 +47,7 @@ export class OfframpReconcilerService {
     private readonly idle: IdleJobGate,
   ) {}
 
-  @Cron(CronExpression.EVERY_5_MINUTES)
+  @Cron(CronExpression.EVERY_MINUTE)
   async scheduledTick(): Promise<void> {
     if (!payWithPryddEnabled(this.config)) return;
     await this.idle.run('settlement-offramp-timeout', () => this.tick());
