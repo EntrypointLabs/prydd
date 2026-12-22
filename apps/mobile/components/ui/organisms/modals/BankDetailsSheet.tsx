@@ -1,549 +1,73 @@
-import React, {
-  forwardRef,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { userMessage } from "@/utils/userError";
-import { fiatErrorMessage } from "@/utils/fiat";
-import { ActivityIndicator, Share, View } from "react-native";
+import React, { forwardRef, useCallback, useMemo, useState } from "react";
+import { Share, View } from "react-native";
 import {
-  BottomSheetModal,
-  BottomSheetTextInput,
-  BottomSheetScrollView,
-  BottomSheetView,
   BottomSheetBackdropProps,
+  BottomSheetModal,
+  BottomSheetView,
+  useBottomSheetModal,
 } from "@gorhom/bottom-sheet";
-import { Ionicons } from "@expo/vector-icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { z } from "zod";
-import { BlurBackdrop } from "@/components/ui/molecules/BlurBackdrop";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
 import { Typography } from "@/components/ui/atoms/Typography";
-import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
-import { Divider } from "@/components/ui/atoms/Divider";
-import { ScreenThemeProvider } from "@/contexts/ScreenThemeContext";
-import { Footnote, PillButton } from "@/components/ui/kit";
-import { useAuth } from "@/contexts/AuthContext";
-import { useUserId } from "@/hooks/useUserId";
-import { useWalletAddress } from "@/hooks/useWalletAddress";
-import { apiClient } from "@/utils/apiClient";
-import type { BankAccountRecordSchema } from "@/utils/bank-accounts";
-import { usePalette } from "@/hooks/usePalette";
-import { cn } from "@/utils/cn";
-import { analytics } from "@/utils/analytics";
-import { SEED_DEMO, SEED_USER } from "@/utils/devSeed";
+import { PillButton } from "@/components/ui/kit";
+import { BlurBackdrop } from "@/components/ui/molecules/BlurBackdrop";
+import { SegmentedToggle } from "@/components/ui/molecules/SegmentedToggle";
+import { Rise } from "@/components/ui/motion/Rise";
+import { NamedAccountPanel } from "@/components/ui/organisms/naira/NamedAccountPanel";
 import {
   Card,
+  CardRule,
   CardTitle,
   CopyRow,
+  SheetPanel,
 } from "@/components/ui/organisms/naira/parts";
+import { ScreenThemeProvider } from "@/contexts/ScreenThemeContext";
+import { usePalette } from "@/hooks/usePalette";
+import { useWalletAddress } from "@/hooks/useWalletAddress";
+import { analytics } from "@/utils/analytics";
+import { currencyFlagUrl } from "@/utils/currencies";
 
-type BankAccountRecord = z.infer<typeof BankAccountRecordSchema>;
-type ActiveAccount = NonNullable<BankAccountRecord["account"]>;
-
-const BENEFITS: {
-  icon: keyof typeof Ionicons.glyphMap;
-  tile: string;
-  color: string;
-  text: string;
-}[] = [
+const WAYS = [
   {
-    icon: "swap-horizontal",
-    tile: "bg-success/15",
-    color: "#16A34A",
-    text: "Get paid in naira by anyone with a bank account",
+    value: "fiat",
+    label: "Fiat",
+    mark: { uri: currencyFlagUrl("NGN") ?? undefined },
   },
-  {
-    icon: "arrow-down-circle-outline",
-    tile: "bg-info/15",
-    color: "#2563EB",
-    text: "Money you receive lands in your Prydd Account",
-  },
-  {
-    icon: "flash-outline",
-    tile: "bg-orange-500/15",
-    color: "#F97316",
-    text: "Set up in a minute with your name",
-  },
-];
+  { value: "crypto", label: "Crypto", mark: require("@/assets/icons/sol.png") },
+] as const;
 
-function groupAccountNumber(digits: string) {
-  return digits.length === 10
-    ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`
-    : digits;
-}
+type Way = (typeof WAYS)[number]["value"];
 
-function errorMessage(error: unknown) {
-  return fiatErrorMessage(error) ?? userMessage(error);
-}
-
-interface BankDetailsSheetProps {
-  /**
-   * `receive` is the naira account alone, reached from Receive. `account` is
-   * every way to be paid in one place: the naira account and, under it, the
-   * wallet address.
-   */
-  variant?: "receive" | "account";
-}
-
-export const BankDetailsSheet = forwardRef<
-  BottomSheetModal,
-  BankDetailsSheetProps
->(({ variant = "receive" }, ref) => {
+/** Everything someone needs to pay the Consumer: their naira account, or their wallet address. */
+export const BankDetailsSheet = forwardRef<BottomSheetModal>((_props, ref) => {
   const palette = usePalette();
-  const dividerColor = palette.fg(0.12);
-  const withWallet = variant === "account";
-  const address = useWalletAddress();
-  const snapPoints = useMemo(() => ["94%"], []);
+  const { top } = useSafeAreaInsets();
+  const snapPoints = useMemo(() => ["100%"], []);
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => <BlurBackdrop {...props} />,
     []
   );
 
-  const { isAuthenticated, email: authEmail } = useAuth();
-  const userId = useUserId();
-  const queryClient = useQueryClient();
-  const queryKey = useMemo(() => ["fiat", "bank-accounts", userId], [userId]);
-
-  const accountsQuery = useQuery({
-    queryKey,
-    queryFn: () => apiClient.bankAccounts(),
-    enabled: isAuthenticated === true,
-    refetchInterval: (query) =>
-      query.state.data?.accounts[0]?.status === "creating" ? 5000 : false,
-  });
-
-  const [step, setStep] = useState<"overview" | "name">("overview");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState<string | null>(null);
-  const inFlight = useRef(false);
-
-  const email = authEmail || (SEED_DEMO ? SEED_USER.email : "");
-  const data = accountsQuery.data;
-  const record = data?.accounts[0] ?? null;
-  const canSubmit =
-    firstName.trim().length > 0 &&
-    lastName.trim().length > 0 &&
-    email.length > 0;
-
-  const handleDismiss = () => {
-    setStep("overview");
-    setSubmitError(null);
-    setCheckError(null);
-  };
-
-  const handleCreate = async () => {
-    if (inFlight.current || !canSubmit) return;
-    inFlight.current = true;
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await apiClient.createBankAccount({
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        email,
-      });
-      await queryClient.invalidateQueries({ queryKey });
-      setStep("overview");
-    } catch (error) {
-      setSubmitError(errorMessage(error));
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const handleCheckStatus = async () => {
-    if (!record || inFlight.current) return;
-    inFlight.current = true;
-    setChecking(true);
-    setCheckError(null);
-    try {
-      await apiClient.reconcileBankAccount(record.id);
-      await queryClient.invalidateQueries({ queryKey });
-    } catch (error) {
-      setCheckError(errorMessage(error));
-    } finally {
-      inFlight.current = false;
-      setChecking(false);
-    }
-  };
-
-  const handleShare = (account: ActiveAccount | null) => {
-    const lines: string[] = [];
-    if (account) {
-      lines.push(
-        `Bank: ${account.bankName}`,
-        `Account number: ${account.accountNumber}`,
-        `Account name: ${account.accountName}`
-      );
-    }
-    if (withWallet && address) {
-      if (lines.length > 0) lines.push("");
-      lines.push(`Solana wallet: ${address}`);
-    }
-    if (lines.length === 0) return;
-    analytics.track("receive_details_shared", {
-      kind: account ? "account_number" : "address",
-    });
-    void Share.share({ message: lines.join("\n") });
-  };
-
-  const active =
-    record?.status === "active" && record.account ? record.account : null;
-  const showCreate =
-    !accountsQuery.isPending &&
-    !accountsQuery.isError &&
-    !record &&
-    data?.available;
-
-  let body: React.ReactNode;
-  let footer: React.ReactNode = null;
-
-  if (accountsQuery.isPending) {
-    body = (
-      <View className="mt-16 items-center">
-        <ActivityIndicator size="small" color={palette.foreground} />
-      </View>
-    );
-  } else if (accountsQuery.isError) {
-    body = (
-      <Card>
-        <CardTitle
-          title="Could not load your account details"
-          subtitle="Check your connection and try again."
-        />
-        <PillButton
-          title="Try again"
-          tone="quiet"
-          size="sm"
-          className="mt-5"
-          onPress={() => void accountsQuery.refetch()}
-        />
-      </Card>
-    );
-  } else if (active) {
-    body = (
-      <>
-        <Card>
-          <CardTitle
-            title="Naira bank account"
-            subtitle="Accept transfers from any Nigerian bank"
-          />
-          <Divider
-            type="dashed"
-            color={dividerColor}
-            dashGap={6}
-            className="my-5"
-          />
-          <View className="gap-5">
-            <CopyRow
-              label="Account number"
-              value={groupAccountNumber(active.accountNumber)}
-              copyValue={active.accountNumber}
-              copyLabel="account number"
-              receiveKind="account_number"
-            />
-            <CopyRow
-              label="Bank name"
-              value={active.bankName}
-              copyLabel="bank name"
-            />
-            <CopyRow
-              label="Account name"
-              value={active.accountName}
-              copyLabel="account name"
-            />
-          </View>
-        </Card>
-        <Footnote className="mt-4 text-center">
-          Transfers usually arrive within minutes.
-        </Footnote>
-      </>
-    );
-    footer = (
-      <PillButton
-        title="Share account details"
-        tone="quiet"
-        onPress={() => handleShare(active)}
-      />
-    );
-  } else if (record?.status === "creating") {
-    body = (
-      <Card>
-        <CardTitle
-          title="Naira bank account"
-          subtitle="Receive transfers from any Nigerian bank"
-        />
-        <Divider
-          type="dashed"
-          color={dividerColor}
-          dashGap={6}
-          className="my-5"
-        />
-        <View className="flex-row items-center gap-3">
-          <ActivityIndicator size="small" color={palette.foreground} />
-          <Typography
-            weight="500"
-            className="flex-1 text-[15px] leading-5 text-foreground/40"
-          >
-            Setting up your account. This takes a few seconds.
-          </Typography>
-        </View>
-      </Card>
-    );
-  } else if (record) {
-    body = (
-      <Card>
-        <CardTitle
-          title="We could not confirm your account yet"
-          subtitle="This can take a little longer sometimes. Check again in a moment."
-        />
-        <PillButton
-          title="Check status"
-          tone="quiet"
-          size="sm"
-          className="mt-5"
-          loading={checking}
-          onPress={() => void handleCheckStatus()}
-        />
-        {checkError ? (
-          <Footnote tone="error" className="mt-3">
-            {checkError}
-          </Footnote>
-        ) : null}
-      </Card>
-    );
-  } else if (showCreate && step === "name") {
-    body = (
-      <Card>
-        <CardTitle
-          title="Your name"
-          subtitle="Use the name on your bank records so transfers match"
-        />
-        <Divider
-          type="dashed"
-          color={dividerColor}
-          dashGap={6}
-          className="my-5"
-        />
-        <View className="gap-3">
-          <NameInput
-            value={firstName}
-            onChangeText={setFirstName}
-            placeholder="First name"
-            autoComplete="given-name"
-            textContentType="givenName"
-          />
-          <NameInput
-            value={lastName}
-            onChangeText={setLastName}
-            placeholder="Last name"
-            autoComplete="family-name"
-            textContentType="familyName"
-          />
-        </View>
-        {email ? (
-          <Typography
-            weight="500"
-            className="mt-4 text-[13px] text-foreground/40"
-          >
-            {`We'll use ${email}`}
-          </Typography>
-        ) : null}
-        {submitError ? (
-          <Footnote tone="error" className="mt-3">
-            {submitError}
-          </Footnote>
-        ) : null}
-        <View className="mt-5 flex-row gap-3">
-          <PillButton
-            title="Create account"
-            size="sm"
-            disabled={!canSubmit}
-            loading={submitting}
-            onPress={() => void handleCreate()}
-          />
-          <PillButton
-            title="Back"
-            size="sm"
-            tone="quiet"
-            onPress={() => setStep("overview")}
-          />
-        </View>
-      </Card>
-    );
-  } else if (showCreate) {
-    body = (
-      <Card footer>
-        <View className="px-7 pt-7">
-          <View className="mb-5 size-12 items-center justify-center rounded-full bg-success/15">
-            <Ionicons name="business-outline" size={22} color="#16A34A" />
-          </View>
-          <CardTitle
-            title="Naira bank account"
-            subtitle="Receive transfers from any Nigerian bank"
-          />
-          <Divider
-            type="dashed"
-            color={dividerColor}
-            dashGap={6}
-            className="my-5"
-          />
-          <View className="gap-5 pb-7">
-            {BENEFITS.map((benefit) => (
-              <View key={benefit.text} className="flex-row items-center gap-4">
-                <View
-                  className={cn(
-                    "size-9 items-center justify-center rounded-xl",
-                    benefit.tile
-                  )}
-                >
-                  <Ionicons
-                    name={benefit.icon}
-                    size={18}
-                    color={benefit.color}
-                  />
-                </View>
-                <Typography
-                  weight="500"
-                  className="flex-1 text-[15px] leading-5 text-foreground/40"
-                >
-                  {benefit.text}
-                </Typography>
-              </View>
-            ))}
-          </View>
-        </View>
-        <View className="flex-row items-center justify-center gap-2 bg-foreground/[0.02] py-4">
-          <Ionicons
-            name="checkmark-circle"
-            size={18}
-            color={palette.foreground}
-          />
-          <Typography weight="500" className="text-[15px] text-foreground">
-            Ready to use right away
-          </Typography>
-        </View>
-      </Card>
-    );
-    footer = (
-      <PillButton title="Create account" onPress={() => setStep("name")} />
-    );
-  } else {
-    body = (
-      <Card>
-        <CardTitle
-          title="Naira accounts are not open yet"
-          subtitle="You will be able to receive naira here soon."
-        />
-      </Card>
-    );
-  }
-
-  if (withWallet && address) {
-    body = (
-      <View className="gap-4">
-        {body}
-        <Card>
-          <CardTitle
-            title="Wallet address"
-            subtitle="Only send Solana assets to this address"
-          />
-          <Divider
-            type="dashed"
-            color={dividerColor}
-            dashGap={6}
-            className="my-5"
-          />
-          <CopyRow
-            label="Solana"
-            value={address}
-            copyLabel="wallet address"
-            receiveKind="address"
-          />
-        </Card>
-      </View>
-    );
-    // Once the address is known there is always something to share, even
-    // mid-setup: the wallet is usable before the naira account exists. During
-    // setup it sits under the setup flow's own button rather than replacing it.
-    const share = (
-      <PillButton
-        title="Share account details"
-        tone="quiet"
-        onPress={() => handleShare(active)}
-      />
-    );
-    footer =
-      footer && !active ? (
-        <View className="gap-3">
-          {footer}
-          {share}
-        </View>
-      ) : (
-        share
-      );
-  }
-
   return (
     <BottomSheetModal
       ref={ref}
       snapPoints={snapPoints}
+      topInset={top}
       enableDynamicSizing={false}
       backdropComponent={renderBackdrop}
       enablePanDownToClose
-      keyboardBehavior="extend"
-      keyboardBlurBehavior="restore"
-      android_keyboardInputMode="adjustResize"
-      onDismiss={handleDismiss}
+      // Left on, the whole sheet reads out as one block with nothing to press.
+      accessible={false}
       handleIndicatorStyle={{ display: "none" }}
       backgroundStyle={{
-        backgroundColor: palette.dark ? palette.background : "#F0F0F0",
+        backgroundColor: palette.background,
+        borderRadius: 39,
+        borderCurve: "continuous",
       }}
       containerStyle={{ zIndex: 1 }}
     >
       <ScreenThemeProvider>
-        <BottomSheetView className="h-full flex-1 bg-[#F0F0F0] dark:bg-background">
-          <View className="mb-8 items-center px-4">
-            <TabHeaderText className="text-center">
-              {withWallet ? "Account details" : "Receive"}
-            </TabHeaderText>
-            <Typography
-              weight="500"
-              className="mt-1 text-sm text-foreground/30"
-            >
-              {withWallet
-                ? "Everything someone needs to pay you"
-                : "Receive naira via bank transfer"}
-            </Typography>
-          </View>
-
-          {/* Scrolls, with the footer pinned below it: the setup card and the
-          wallet card together run taller than the sheet on short phones. */}
-          <BottomSheetScrollView
-            className="flex-1"
-            contentContainerClassName="px-6 pb-4"
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            {body}
-          </BottomSheetScrollView>
-
-          <View className="mx-6 mb-8 gap-3">
-            {__DEV__ && data ? (
-              <Footnote className="text-center">
-                {`${data.provider ?? "no provider"} · ${data.environment}`}
-              </Footnote>
-            ) : null}
-            {footer}
-          </View>
-        </BottomSheetView>
+        <AccountDetails />
       </ScreenThemeProvider>
     </BottomSheetModal>
   );
@@ -551,24 +75,88 @@ export const BankDetailsSheet = forwardRef<
 
 BankDetailsSheet.displayName = "BankDetailsSheet";
 
-function NameInput(
-  props: Pick<
-    React.ComponentProps<typeof BottomSheetTextInput>,
-    | "value"
-    | "onChangeText"
-    | "placeholder"
-    | "autoComplete"
-    | "textContentType"
-  >
-) {
-  const palette = usePalette();
+/** Mounted only while the sheet is open, so it starts on Fiat every time. */
+function AccountDetails() {
+  const { dismiss } = useBottomSheetModal();
+  const [way, setWay] = useState<Way>("fiat");
+
   return (
-    <BottomSheetTextInput
-      {...props}
-      autoCapitalize="words"
-      autoCorrect={false}
-      placeholderTextColor={palette.fg(0.3)}
-      className="h-14 rounded-full bg-foreground/5 px-5 text-[15px] text-foreground"
-    />
+    <BottomSheetView className="h-full flex-1">
+      <View className="mb-[30px] items-center pt-[13px]">
+        <Typography
+          accessibilityRole="header"
+          weight="600"
+          className="text-[17px] leading-[20px] tracking-[-0.5px] text-foreground"
+        >
+          Account details
+        </Typography>
+        <Typography
+          weight="500"
+          className="mt-[5px] text-[13px] leading-[16px] tracking-[-0.4px] text-foreground/30"
+        >
+          Everything someone needs to pay you
+        </Typography>
+      </View>
+      <SegmentedToggle options={WAYS} value={way} onChange={setWay} />
+      {way === "fiat" ? (
+        <NamedAccountPanel onLeave={() => dismiss()} />
+      ) : (
+        <WalletPanel />
+      )}
+    </BottomSheetView>
+  );
+}
+
+function WalletPanel() {
+  const address = useWalletAddress();
+
+  if (!address) {
+    return (
+      <SheetPanel>
+        <Rise>
+          <Card>
+            <CardTitle
+              title="Your wallet address isn't ready yet"
+              subtitle="Check your connection and open this again in a moment."
+            />
+          </Card>
+        </Rise>
+      </SheetPanel>
+    );
+  }
+
+  const share = () => {
+    analytics.track("receive_details_shared", { kind: "address" });
+    void Share.share({ message: `Solana wallet: ${address}` });
+  };
+
+  return (
+    <SheetPanel
+      footer={
+        <PillButton
+          title="Share wallet address"
+          tone="quiet"
+          className="h-[48px] bg-[#F6F6F6] dark:bg-muted"
+          textClassName="text-[16px] tracking-[-0.4px]"
+          onPress={share}
+        />
+      }
+    >
+      <Rise>
+        <Card>
+          <CardTitle
+            title="Wallet address"
+            subtitle="Only send Solana assets to this address"
+          />
+          <CardRule />
+          <CopyRow
+            label="Solana"
+            value={address}
+            copyLabel="wallet address"
+            receiveKind="address"
+          />
+        </Card>
+      </Rise>
+    </SheetPanel>
   );
 }

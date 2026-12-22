@@ -30,7 +30,6 @@ import {
   CountryAccountWidget,
   type CountryWidgetAction,
 } from "@/components/ui/organisms/home/CountryAccountWidget";
-import { BankDetailsSheet } from "@/components/ui/organisms/modals/BankDetailsSheet";
 import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useWalletName } from "@/hooks/useWalletName";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
@@ -143,6 +142,7 @@ function HomeScreenContent() {
     isReceiveModalVisible,
     hideAllModals,
     isSendModalVisible,
+    showAccountDetails,
   } = useModalFlow();
   const {
     portfolio,
@@ -183,7 +183,6 @@ function HomeScreenContent() {
       maximumFractionDigits: 2,
     }) ?? "—";
   const address = useWalletAddress();
-  const accountDetailsRef = useRef<BottomSheetModal>(null);
   const { name: walletName } = useWalletName();
   const sendFlowModalRef = useRef<BottomSheetModal>(null);
   const [sendMode, setSendMode] = useState<SendMode>("crypto");
@@ -375,7 +374,7 @@ function HomeScreenContent() {
                 accessibilityLabel="Account details"
                 onPress={() => {
                   trackHomeAction("account_details");
-                  accountDetailsRef.current?.present();
+                  showAccountDetails();
                 }}
                 className="h-[42.6px] w-[65.8px] rounded-full"
               >
@@ -605,7 +604,6 @@ function HomeScreenContent() {
               </View>
             ) : null}
           </ScrollView>
-          <BankDetailsSheet ref={accountDetailsRef} variant="account" />
           <SendModal
             visible={isSendModalVisible}
             onClose={hideAllModals}

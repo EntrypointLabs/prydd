@@ -18,6 +18,7 @@ export function PillButton({
   disabled = false,
   loading = false,
   className,
+  textClassName,
   accessibilityLabel,
 }: {
   title: string;
@@ -27,6 +28,7 @@ export function PillButton({
   disabled?: boolean;
   loading?: boolean;
   className?: string;
+  textClassName?: string;
   accessibilityLabel?: string;
 }) {
   const solid = tone === "solid";
@@ -36,6 +38,7 @@ export function PillButton({
     <HapticPressable
       onPress={onPress}
       disabled={inactive}
+      hitSlop={size === "sm" ? 4 : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: inactive, busy: loading }}
@@ -57,7 +60,8 @@ export function PillButton({
         weight="600"
         className={cn(
           size === "md" ? "text-[15px]" : "text-[13px]",
-          solid ? "text-primary-foreground" : "text-foreground"
+          solid ? "text-primary-foreground" : "text-foreground",
+          textClassName
         )}
       >
         {title}
