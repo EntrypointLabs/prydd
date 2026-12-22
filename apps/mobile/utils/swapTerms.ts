@@ -1,5 +1,19 @@
+import { PLUS_SWAP_FEE_BPS, SWAP_FEE_BPS, swapFee } from "@prydd/smart-account";
+
 import type { SwapQuoteResponse } from "@/utils/apiClient";
 import type { SwapQuote } from "@/utils/swap";
+
+/**
+ * Where the swap fee is paid. Held on the device so a quote cannot send it
+ * anywhere else: the signed swap is checked against this, not against the
+ * address the backend names.
+ */
+export const PRYDD_FEE_WALLET = "7i4dwLUBPuNsetEqvfoNgpfgaiJa7X1adBAZZNG7can7";
+
+/** A fee rate as it is told to the Consumer, such as "0.5%". */
+export function feeRateLabel(bps: bigint): string {
+  return `${Number(bps) / 100}%`;
+}
 
 /**
  * The most a swap may settle short of its quote. Held on the device so a
@@ -12,6 +26,10 @@ export interface SwapRequest {
   inputMint: string;
   outputMint: string;
   amountRaw: string;
+  /** The fee was asked for, so a quote that charges one is expected. */
+  fee?: boolean;
+  /** A Plus member's rate was asked for too, so either rate is expected. */
+  plusFee?: boolean;
 }
 
 /**
@@ -45,6 +63,29 @@ export function bindSwapQuote(
   const floor =
     (BigInt(quoted.amountOutRaw) * BigInt(10_000 - quoted.slippageBps)) /
     10_000n;
+  // The fee is worked out here too, and a quote that names any other figure,
+  // or any other payee, is for a swap this phone will not sign. A member's
+  // rate is only ever lower, so taking it on the server's word costs the
+  // Consumer nothing.
+  const rates = request.plusFee
+    ? [SWAP_FEE_BPS, PLUS_SWAP_FEE_BPS]
+    : [SWAP_FEE_BPS];
+  const rate =
+    quoted.feeRaw === undefined
+      ? null
+      : (rates.find(
+          (bps) => swapFee(floor, bps).toString() === quoted.feeRaw
+        ) ?? null);
+  const fee = rate === null ? 0n : swapFee(floor, rate);
+  if (
+    quoted.feeRaw !== undefined &&
+    (!request.fee ||
+      rate === null ||
+      quoted.feeTo !== PRYDD_FEE_WALLET ||
+      fee <= 0n)
+  ) {
+    return null;
+  }
   return {
     quoteId: quoted.quoteId,
     inputMint: request.inputMint,
@@ -52,6 +93,10 @@ export function bindSwapQuote(
     amountInRaw: request.amountRaw,
     outAmountRaw: quoted.amountOutRaw,
     minOutAmountRaw: floor.toString(),
+    feeRaw: fee.toString(),
+    feeLabel: feeRateLabel(rate ?? SWAP_FEE_BPS),
+    receiveAmountRaw: (BigInt(quoted.amountOutRaw) - fee).toString(),
+    minReceiveAmountRaw: (floor - fee).toString(),
     slippageBps: quoted.slippageBps,
     venue: quoted.venue,
     venues: quoted.venues ?? [],

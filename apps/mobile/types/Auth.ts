@@ -51,6 +51,13 @@ export interface AuthContextType {
    */
   needsContactEmail: boolean;
   /**
+   * The saved session could not be renewed because Prydd was unreachable.
+   * It is kept, not wiped, so the Consumer is not sent back through email,
+   * code and passkey for being offline when they opened the app.
+   */
+  sessionUnreachable: boolean;
+  retrySessionRefresh: () => void;
+  /**
    * Finishes a sign-in that Privy has already authenticated with a passkey.
    * Everything after the credential is identical to any other sign-in.
    *

@@ -13,6 +13,7 @@ import { MerchantPortalAuditController } from '../src/merchant/merchant-portal-a
 import { MerchantIdentityService } from '../src/merchant/merchant-identity.service';
 import { MerchantOwnerService } from '../src/merchant/merchant-owner.service';
 import { MerchantAuditService } from '../src/merchant/merchant-audit.service';
+import { MerchantLogoService } from '../src/merchant/merchant-logo.service';
 import { KeyIssuanceService } from '../src/merchant/key-issuance.service';
 import { WebhookEndpointService } from '../src/webhook/webhook-endpoint.service';
 import { SettlementProvisioningService } from '../src/settlement/settlement-provisioning.service';
@@ -107,6 +108,7 @@ const TEMP_TABLES = [
           },
           MerchantOwnerService,
           MerchantAuditService,
+          MerchantLogoService,
           KeyIssuanceService,
           WebhookEndpointService,
           { provide: SettlementProvisioningService, useValue: {} },

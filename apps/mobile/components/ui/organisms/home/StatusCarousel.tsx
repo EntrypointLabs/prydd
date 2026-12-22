@@ -1,19 +1,43 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   LayoutChangeEvent,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
-  ScrollView,
+  Platform,
+  Pressable,
   type StyleProp,
+  StyleSheet,
   View,
   type ViewStyle,
 } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  Extrapolation,
+  interpolate,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { runOnJS } from "react-native-worklets";
+import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 
+import {
+  PRESS_IN_MS,
+  PRESS_OUT_MS,
+  PRESSED_SCALE,
+} from "@/components/ui/atoms/HapticPressable";
 import { useOnPhoto } from "@/components/ui/glass";
 import {
-  StatusCard,
+  STATUS_CARD_HEIGHT,
+  StatusCardFace,
   type StatusCardProps,
+  Wash,
 } from "@/components/ui/organisms/home/StatusCard";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAccount } from "@/hooks/useAccount";
@@ -29,6 +53,45 @@ import { cn } from "@/utils/cn";
 import { requestApproval } from "@/utils/approvalRequests";
 
 export type StatusItem = StatusCardProps & { key: string };
+
+/** How far a banner's words travel before they are gone, as a share of the card's width. */
+const DRIFT = 0.1;
+/**
+ * Apple's settle for something a finger lets go of: critically damped, 0.4s
+ * response. It still runs under Reduce Motion, where the drift is dropped and
+ * only the crossfade is left, which is the reduced form of this motion.
+ */
+const RESPONSE = 0.4;
+const SPRING_FREQUENCY = (2 * Math.PI) / RESPONSE;
+const SETTLE = {
+  mass: 1,
+  stiffness: SPRING_FREQUENCY ** 2,
+  damping: 2 * SPRING_FREQUENCY,
+  reduceMotion: ReduceMotion.Never,
+};
+/** Seconds a release carries on for at UIScrollView's normal deceleration (0.998). */
+const PROJECTION = 0.998 / (1 - 0.998) / 1000;
+const RUBBER_BAND = 0.55;
+/**
+ * How long a finger rests on the card before it shows as pressed: the wait
+ * UIScrollView makes before handing a touch to what is under it, so the start
+ * of a swipe never looks like a press.
+ */
+const PRESS_DELAY_MS = 150;
+/**
+ * How far off its page a card can be and still read as settled: at 0.02 its
+ * words are at 96% and about a point from rest. A touch on a card further out
+ * than this catches it instead of opening it.
+ */
+const STILL = 0.02;
+const PRESS_EASING = Easing.out(Easing.quad);
+/**
+ * TalkBack's double tap arrives as "activate" once it is listed, instead of as
+ * a click on the pressable. iOS would list it as an extra rotor item, so there
+ * VoiceOver goes through onAccessibilityTap.
+ */
+const OPEN_ACTIONS =
+  Platform.OS === "android" ? [{ name: "activate" as const }] : undefined;
 
 interface StatusCarouselProps {
   /** The page for an Account known to hold nothing, or null. */
@@ -78,6 +141,15 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   const [passkeyHint, setPasskeyHint] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [width, setWidth] = useState(0);
+  const position = useSharedValue(0);
+  const dragFrom = useSharedValue(0);
+  const grabX = useSharedValue(0);
+  // Whether the touch now on the card became a swipe, or caught a card still
+  // moving. Either way, lifting the finger opens nothing.
+  const swiped = useSharedValue(false);
+  const caught = useSharedValue(false);
+  const pressed = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
   const remaining = useCountdown(change?.executableAt ?? null);
 
   const banners: StatusItem[] = [];
@@ -182,18 +254,17 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     banners.push({
       key: "pending-change",
       art: "clock",
-      title: mine ? "Key change on its way" : "Account change pending",
+      title: mine ? ownChangeTitle(change.kind) : "Account change pending",
       subtitle: remaining
         ? `Goes through in ${remaining}`
-        : "Waiting for a second approval",
-      // Reviewing means two different things depending on whose change it is.
-      // Their own is a key they can watch land, and the key list is where it
-      // lives. Somebody else's is a thing to refuse, and the only screen that
-      // offers that is the notice they dismissed to get here, so tapping puts
-      // it back rather than sending them to a list that says nothing about it.
-      onPress: mine
-        ? () => router.push("/settings/keys-and-recovery" as never)
-        : reopen,
+        : mine
+          ? "Needs your approval"
+          : "Waiting for a second approval",
+      // Their own change opens the review they asked for, which shows the wait
+      // and offers to cancel it, as the success screen promised. Somebody
+      // else's is a thing to refuse, and the only screen that offers that is
+      // the notice they dismissed to get here, so tapping puts it back.
+      onPress: mine ? requestReview : reopen,
     });
   } else if (restore?.needsRestore) {
     // Ahead of everything except a Payment somebody is waiting to finish: until
@@ -222,54 +293,338 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   if (empty) banners.push(empty);
   banners.push(...nudges);
 
-  const onLayout = (event: LayoutChangeEvent) =>
-    setWidth(event.nativeEvent.layout.width);
+  const last = Math.max(banners.length - 1, 0);
 
-  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (width > 0) {
-      setPage(Math.round(event.nativeEvent.contentOffset.x / width));
-    }
+  // Back onto the last banner when the one showing goes.
+  useEffect(() => {
+    if (position.value > last) position.value = withSpring(last, SETTLE);
+  }, [last, position]);
+
+  useAnimatedReaction(
+    () => Math.min(Math.max(Math.round(position.value), 0), last),
+    (next, previous) => {
+      if (next !== previous) runOnJS(setPage)(next);
+    },
+    [last]
+  );
+
+  const swipeable = banners.length > 1 && width > 0;
+  const swipe = Gesture.Pan()
+    .enabled(swipeable)
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-10, 10])
+    // A banner still settling stops under the finger, so it can be caught.
+    .onBegin(() => {
+      swiped.value = false;
+      caught.value =
+        Math.abs(position.value - Math.round(position.value)) > STILL;
+      cancelAnimation(position);
+    })
+    .onStart((event) => {
+      // The press it might have been lets go as soon as it is a swipe, without
+      // waiting on React Native to cancel the pressable: on a device that
+      // cancel does not always arrive, and the release would open the banner.
+      swiped.value = true;
+      pressed.value = withTiming(0, {
+        duration: PRESS_OUT_MS,
+        easing: PRESS_EASING,
+      });
+      const at = position.value;
+      dragFrom.value =
+        at < 0 ? unband(at) : at > last ? last + unband(at - last) : at;
+      // Track from where the pan took over, not where the finger first landed,
+      // so the card does not jump by the distance it took to recognise it.
+      grabX.value = event.translationX;
+    })
+    .onUpdate((event) => {
+      const raw = dragFrom.value - (event.translationX - grabX.value) / width;
+      position.value =
+        raw < 0 ? band(raw) : raw > last ? last + band(raw - last) : raw;
+    })
+    .onFinalize((event, success) => {
+      const at = position.value;
+      if (!success) {
+        // A tap or a vertical scroll only lands the banner where it is.
+        position.value = withSpring(
+          Math.min(Math.max(Math.round(at), 0), last),
+          SETTLE
+        );
+        return;
+      }
+      const from = Math.min(Math.max(Math.round(dragFrom.value), 0), last);
+      const release = -event.velocityX / width;
+      const target = Math.min(
+        Math.max(Math.round(at + release * PROJECTION), from - 1, 0),
+        from + 1,
+        last
+      );
+      // The release speed carries into the settle, capped where a critically
+      // damped spring would start to overshoot and flash the banner beyond.
+      const reach = SPRING_FREQUENCY * Math.abs(target - at);
+      position.value = withSpring(target, {
+        ...SETTLE,
+        velocity: Math.min(Math.max(release, -reach), reach),
+      });
+    });
+
+  const turnTo = (target: number) => {
+    const next = Math.min(Math.max(target, 0), last);
+    setPage(next);
+    position.value = withSpring(next, SETTLE);
   };
+
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        scale: reduceMotion ? 1 : 1 - (1 - PRESSED_SCALE) * pressed.value,
+      },
+    ],
+  }));
 
   if (banners.length === 0) return null;
   // A page can disappear while it is showing, such as a payment just finished.
-  const current = Math.min(page, banners.length - 1);
+  const current = Math.min(page, last);
+  const showing = banners[current];
+  const drift = reduceMotion ? 0 : DRIFT * width;
+  const notAPress = () => swipeable && (swiped.value || caught.value);
+
+  const pressIn = () => {
+    if (notAPress() || !showing.onPress) return;
+    pressed.value = withTiming(1, {
+      duration: PRESS_IN_MS,
+      easing: PRESS_EASING,
+    });
+  };
+  const pressOut = () => {
+    pressed.value = withTiming(0, {
+      duration: PRESS_OUT_MS,
+      easing: PRESS_EASING,
+    });
+  };
+  // The tick waits for the press itself, not the touch: a touch here may be
+  // the start of a swipe, and a swipe should not feel like a tap.
+  const press = () => {
+    if (notAPress() || !showing.onPress) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    showing.onPress();
+  };
 
   return (
-    <View style={style} onLayout={onLayout}>
-      <ScrollView
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={onScroll}
-        scrollEnabled={banners.length > 1}
-      >
-        {banners.map(({ key, ...card }) => (
-          <View key={key} style={{ width }}>
-            <StatusCard {...card} />
-          </View>
-        ))}
-      </ScrollView>
+    <View style={style}>
+      {/* One card for every banner. Their washes blend with the finger; the
+          words and art belong to whichever banner the card is closer to, so
+          two sets never show at once, however long a swipe is held. */}
+      <GestureDetector gesture={swipe}>
+        <View
+          onLayout={(event: LayoutChangeEvent) =>
+            setWidth(event.nativeEvent.layout.width)
+          }
+        >
+          <Animated.View style={pressStyle}>
+            <Pressable
+              accessibilityRole={showing.onPress ? "button" : undefined}
+              accessibilityLabel={`${showing.title}. ${showing.subtitle}`}
+              // A screen reader's double tap opens the banner directly, so it
+              // never depends on whether the last finger on the card swiped.
+              onAccessibilityTap={showing.onPress}
+              accessibilityActions={OPEN_ACTIONS}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (nativeEvent.actionName === "activate") showing.onPress?.();
+              }}
+              unstable_pressDelay={PRESS_DELAY_MS}
+              onPressIn={pressIn}
+              onPressOut={pressOut}
+              onPress={press}
+              className="overflow-hidden rounded-[24px]"
+              style={{ height: STATUS_CARD_HEIGHT }}
+            >
+              {banners.map(({ key, art }, index) => (
+                <WashLayer
+                  key={key}
+                  index={index}
+                  last={last}
+                  position={position}
+                >
+                  <Wash scene={art} />
+                </WashLayer>
+              ))}
+              {banners.map(({ key, title, subtitle, art }, index) => (
+                <FaceLayer
+                  key={key}
+                  index={index}
+                  last={last}
+                  position={position}
+                  drift={drift}
+                >
+                  <StatusCardFace title={title} subtitle={subtitle} art={art} />
+                </FaceLayer>
+              ))}
+            </Pressable>
+          </Animated.View>
+        </View>
+      </GestureDetector>
 
+      {/* A screen reader cannot make the pan, so the dots page the way a
+          UIPageControl does: swipe up or down on them. */}
       {banners.length > 1 && (
-        <View className="mt-2.5 flex-row items-center justify-center gap-1.5">
+        <View
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Banners"
+          accessibilityValue={{
+            text: `${showing.title}, ${current + 1} of ${banners.length}`,
+          }}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={({ nativeEvent }) =>
+            turnTo(current + (nativeEvent.actionName === "increment" ? 1 : -1))
+          }
+          className="mt-[18px] flex-row items-center justify-center gap-[6px]"
+        >
           {banners.map((banner, index) => (
-            <View
+            <PageDot
               key={banner.key}
-              className={cn(
-                "size-1.5 rounded-full",
-                index === current
-                  ? onPhoto
-                    ? "bg-white/80"
-                    : "bg-foreground/45"
-                  : onPhoto
-                    ? "bg-white/30"
-                    : "bg-foreground/10"
-              )}
+              index={index}
+              position={position}
+              onPhoto={onPhoto}
             />
           ))}
         </View>
       )}
     </View>
   );
+}
+
+/** Apple's rubber band, in banners: the further past an end, the less it follows. */
+function band(overshoot: number) {
+  "worklet";
+  return (overshoot * RUBBER_BAND) / (1 + RUBBER_BAND * Math.abs(overshoot));
+}
+
+/** The drag that would have banded this far, so a caught bounce does not jump. */
+function unband(banded: number) {
+  "worklet";
+  return banded / (RUBBER_BAND * (1 - Math.abs(banded)));
+}
+
+interface LayerProps {
+  index: number;
+  last: number;
+  position: SharedValue<number>;
+  children: ReactNode;
+}
+
+/**
+ * Each wash lies over the one before it: the lower of the two in play stays
+ * solid and the upper fades across it, so the card never thins to the page.
+ * Animated styles stay apart from any className: see HapticPressable.
+ */
+function WashLayer({ index, last, position, children }: LayerProps) {
+  const layer = useAnimatedStyle(() => {
+    const at = Math.min(Math.max(position.value, 0), last);
+    const below = Math.floor(at);
+    return {
+      opacity: index === below ? 1 : index === below + 1 ? at - below : 0,
+    };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, layer]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/**
+ * Words and art are gone by halfway and the next banner's start from there,
+ * so only one set is ever readable. Past either end they drift without
+ * fading, since nothing is coming.
+ */
+function FaceLayer({
+  index,
+  last,
+  position,
+  drift,
+  children,
+}: LayerProps & { drift: number }) {
+  const layer = useAnimatedStyle(() => {
+    const away = Math.min(Math.max(position.value, 0), last) - index;
+    return {
+      opacity: interpolate(
+        Math.abs(away),
+        [0, 0.5],
+        [1, 0],
+        Extrapolation.CLAMP
+      ),
+      transform: [
+        {
+          translateX: interpolate(
+            position.value - index,
+            [-0.5, 0, 0.5],
+            [drift, 0, -drift],
+            Extrapolation.CLAMP
+          ),
+        },
+      ],
+    };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, layer]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/**
+ * An unlit dot's alpha as a share of a lit one's (white/30 of white/80,
+ * foreground/10 of foreground/45), so fading a dot lands on the resting color.
+ */
+const DOT_REST = { onPhoto: 30 / 80, plain: 10 / 45 };
+
+function PageDot({
+  index,
+  position,
+  onPhoto,
+}: {
+  index: number;
+  position: SharedValue<number>;
+  onPhoto: boolean;
+}) {
+  const rest = onPhoto ? DOT_REST.onPhoto : DOT_REST.plain;
+  const lit = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      Math.abs(position.value - index),
+      [0, 1],
+      [1, rest],
+      Extrapolation.CLAMP
+    ),
+  }));
+  return (
+    <Animated.View style={lit}>
+      <View
+        className={cn(
+          "size-[6px] rounded-full",
+          onPhoto ? "bg-white/80" : "bg-foreground/45"
+        )}
+      />
+    </Animated.View>
+  );
+}
+
+/** Names the change by what it does, so the banner matches the page it is about. */
+function ownChangeTitle(kind: string | null): string {
+  switch (kind) {
+    case "spending_limit":
+      return "Quick pay change on its way";
+    case "passkey":
+      return "Passkey change on its way";
+    case "recovery_key":
+      return "Key change on its way";
+    default:
+      return "Change on its way";
+  }
 }

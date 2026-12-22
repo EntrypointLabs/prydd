@@ -36,15 +36,15 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
  * ends of the press round to "the next frame". It is written as a duration
  * rather than 0 because that is the intent: as fast as a display can answer.
  */
-const PRESS_IN_MS = 10;
+export const PRESS_IN_MS = 10;
 /**
  * The release is allowed to be seen. It is the half nobody is waiting on — the
  * finger has already left and the action has already fired — and snapping it
  * back makes a deliberate press read as a twitch.
  */
-const PRESS_OUT_MS = 120;
+export const PRESS_OUT_MS = 120;
 
-const PRESSED_SCALE = 0.97;
+export const PRESSED_SCALE = 0.97;
 
 export type PressFeedback = "impact" | "selection" | "key" | "none";
 

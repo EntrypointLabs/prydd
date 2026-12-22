@@ -1,4 +1,5 @@
 import { GlassButton } from "@/components/ui/atoms/Glass";
+import { userMessage } from "@/utils/userError";
 import { useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
@@ -86,11 +87,10 @@ export default function ConfirmRecoveryKeyScreen() {
     } catch (err) {
       flow.failed(err);
       setError(
-        err instanceof Error
-          ? err.message
-          : changing
-            ? "Could not change the email."
-            : "Could not add the key."
+        userMessage(
+          err,
+          changing ? "Could not change the email." : "Could not add the key."
+        )
       );
     }
   };

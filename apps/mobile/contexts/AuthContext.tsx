@@ -19,6 +19,7 @@ import {
 import { AccountInfo, AuthContextType, SessionTier } from "@/types/Auth";
 import { AuthStorage } from "@/utils/storage/authStorage";
 import {
+  ApiError,
   apiClient,
   apiErrorCode,
   apiErrorMaskedEmail,
@@ -72,6 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // can win before React has re-rendered with the new value.
   const loggingOutRef = useRef(false);
   const [needsTokenRefresh, setNeedsTokenRefresh] = useState(false);
+  const [sessionUnreachable, setSessionUnreachable] = useState(false);
   const [sessionTier, setSessionTier] = useState<SessionTier | null>(null);
 
   /**
@@ -217,6 +219,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         Sentry.captureException(
           new Error(`Silent token refresh failed: ${error}. AuthContext`)
         );
+        if (isUnreachable(error)) {
+          if (!cancelled) setSessionUnreachable(true);
+          return;
+        }
         await AuthStorage.clearAuthData().catch((wipeError) => {
           Sentry.captureException(wipeError, {
             tags: { auth: "wipe-after-failed-refresh" },
@@ -246,6 +252,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * marks the session authenticated.
    */
   const finalizeSession = async (
+    privyId: string,
     fallbackEmail: string | null,
     signupToken?: string,
     expectUserId?: string
@@ -254,7 +261,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Wait for the embedded Solana wallet to finish provisioning before the
       // exchange, so the backend verifies an identity that already has a linked
       // wallet (a fresh user otherwise races the wallet creation -> 422).
-      await ensureSolanaWalletReady();
+      await ensureSolanaWalletReady(privyId);
 
       const idToken = await getIdentityToken();
       if (!idToken) {
@@ -387,8 +394,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     privyUser: unknown,
     signupToken?: string,
     expectUserId?: string
-  ): Promise<boolean> =>
-    finalizeSession(emailArgFor(privyUser), signupToken, expectUserId);
+  ): Promise<boolean> => {
+    const id = (privyUser as { id?: unknown })?.id;
+    if (typeof id !== "string" || !id) return false;
+    return finalizeSession(
+      id,
+      emailArgFor(privyUser),
+      signupToken,
+      expectUserId
+    );
+  };
 
   /**
    * Persisted before any of it reaches React state, and in that order for a
@@ -491,6 +506,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const embeddedAddress = embeddedSolana.wallets?.[0]?.address ?? null;
   const effectiveWallet = wallet ?? embeddedAddress;
 
+  const retrySessionRefresh = useCallback(() => {
+    setSessionUnreachable(false);
+    setNeedsTokenRefresh(true);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -511,6 +531,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Read off the user the backend returned, not the local address, so
         // only an address the backend confirmed counts.
         needsContactEmail: isAuthenticated === true && !user?.email,
+        sessionUnreachable,
+        retrySessionRefresh,
       }}
     >
       {children}
@@ -524,4 +546,24 @@ export function useAuth() {
     throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
+}
+
+/**
+ * Whether a failed refresh says nothing about the session itself: no
+ * connection, a timeout, or Prydd answering with a server error. Only a
+ * refusal of the session is a reason to sign out.
+ */
+function isUnreachable(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return (
+      error.status === 0 ||
+      error.status === 408 ||
+      error.status === 429 ||
+      error.status >= 500
+    );
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /network|timed? ?out|timeout|failed to fetch|offline|aborted/i.test(
+    message
+  );
 }

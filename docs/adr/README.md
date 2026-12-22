@@ -97,6 +97,7 @@ You do **not** need an ADR for routine choices like file naming, single-feature 
 | [0045](./0045-a-second-phone-joins-the-same-device-key-signer.md)        | A second phone joins the same Device Key signer                                                                                     | Accepted                             | Security / Keys / Backend / Mobile          |
 | [0046](./0046-scheduled-transfers-are-presigned-on-durable-nonces.md)    | Scheduled transfers are pre-signed on durable nonces                                                                                | Accepted                             | Payments / Solana / Backend / Mobile        |
 | [0047](./0047-jars-are-ledger-shares-of-one-earn-position.md)            | Jars are ledger shares of one Earn position, with the early charge in the redemption                                                | Proposed                             | Earn / Solana / Backend / Mobile            |
+| [0050](./0050-campaign-pushes-are-a-dated-list-under-the-one-switch.md)  | Campaign pushes are a dated list in code, sent under the one notifications switch                                                   | Accepted                             | Notifications / Backend / Mobile            |
 
 > 0014 is reserved for a conditional relayer decision (a Kora reversal, see the 0012 update) and remains an intentional gap. The next free number is 0048.
 

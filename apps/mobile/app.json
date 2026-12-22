@@ -160,6 +160,54 @@
               "foregroundImage": "./assets/images/app-icons/adaptive-icon-white.png",
               "backgroundColor": "#FFFFFF"
             }
+          },
+          {
+            "name": "Snow",
+            "ios": "./assets/images/app-icons/icon-snow.png",
+            "android": {
+              "foregroundImage": "./assets/images/app-icons/adaptive-icon-snow.png",
+              "backgroundImage": "./assets/images/app-icons/adaptive-background-snow.png"
+            }
+          },
+          {
+            "name": "Santa",
+            "ios": "./assets/images/app-icons/icon-santa.png",
+            "android": {
+              "foregroundImage": "./assets/images/app-icons/adaptive-icon-santa.png",
+              "backgroundImage": "./assets/images/app-icons/adaptive-background-santa.png"
+            }
+          },
+          {
+            "name": "Silver",
+            "ios": "./assets/images/app-icons/icon-silver.png",
+            "android": {
+              "foregroundImage": "./assets/images/app-icons/adaptive-icon-silver.png",
+              "backgroundImage": "./assets/images/app-icons/adaptive-background-silver.png"
+            }
+          },
+          {
+            "name": "Chrome",
+            "ios": "./assets/images/app-icons/icon-chrome.png",
+            "android": {
+              "foregroundImage": "./assets/images/app-icons/adaptive-icon-chrome.png",
+              "backgroundImage": "./assets/images/app-icons/adaptive-background-chrome.png"
+            }
+          },
+          {
+            "name": "Midnight",
+            "ios": "./assets/images/app-icons/icon-midnight.png",
+            "android": {
+              "foregroundImage": "./assets/images/app-icons/adaptive-icon-midnight.png",
+              "backgroundImage": "./assets/images/app-icons/adaptive-background-midnight.png"
+            }
+          },
+          {
+            "name": "Frost",
+            "ios": "./assets/images/app-icons/icon-frost.png",
+            "android": {
+              "foregroundImage": "./assets/images/app-icons/adaptive-icon-frost.png",
+              "backgroundImage": "./assets/images/app-icons/adaptive-background-frost.png"
+            }
           }
         ]
       ]

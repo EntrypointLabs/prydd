@@ -13,9 +13,15 @@ import { SwapService } from './swap.service';
 import { SWAP_TOKEN_DIRECTORY } from './swap-tokens.interface';
 import { FiatOrderPayees, SWAP_PAYEES } from './swap-payees';
 import { FIAT_STORE, PgFiatStore } from '../fiat/fiat.repository';
+import { PlusModule } from '../plus/plus.module';
 
 @Module({
-  imports: [SendLimitsModule, SpendModule, SettlementAuthorityModule],
+  imports: [
+    SendLimitsModule,
+    SpendModule,
+    SettlementAuthorityModule,
+    PlusModule,
+  ],
   controllers: [SwapController],
   providers: [
     SwapService,

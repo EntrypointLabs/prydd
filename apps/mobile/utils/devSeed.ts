@@ -12,6 +12,9 @@ import type {
   TransferListResponse,
   WalletResponse,
 } from "@/utils/apiClient";
+import type { PlusStatus } from "@/utils/plus";
+import { PLUS_SWAP_FEE_BPS, SWAP_FEE_BPS, swapFee } from "@prydd/smart-account";
+import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
 import type { Jar, JarDetail, JarList } from "@/utils/jars";
@@ -663,6 +666,27 @@ export function seedPendingChange(): StagedChange | null {
  * `EXPO_PUBLIC_SEED_OTHER_ASSETS` is `off`, `pending` or `ready`. Without it
  * the demo shows the app as it is while the feature is switched off.
  */
+/**
+ * Prydd Plus as the seeded Consumer holds it: `member` once they have crossed
+ * $100, otherwise part of the way there.
+ */
+export function seedPlus(): PlusStatus {
+  if (process.env.EXPO_PUBLIC_SEED_PLUS === "member") {
+    return {
+      member: true,
+      spentUsd: 412.6,
+      thresholdUsd: 100,
+      memberSince: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+    };
+  }
+  return {
+    member: false,
+    spentUsd: 64.2,
+    thresholdUsd: 100,
+    memberSince: null,
+  };
+}
+
 export function seedOtherAssets(): OtherAssetsStatus {
   const state = process.env.EXPO_PUBLIC_SEED_OTHER_ASSETS;
   if (state === "pending") {
@@ -888,6 +912,8 @@ export function seedSwapQuote(body: {
   inputMint: string;
   outputMint: string;
   amountRaw: string;
+  fee?: boolean;
+  plusFee?: boolean;
 }) {
   const pay = seedToken(body.inputMint);
   const receive = seedToken(body.outputMint);
@@ -897,7 +923,16 @@ export function seedSwapQuote(body: {
     Math.floor((usd / receive.usdPrice) * 10 ** receive.decimals)
   );
   const slippageBps = 50;
+  const floor = (out * BigInt(10_000 - slippageBps)) / 10_000n;
+  const charged = body.fee === true && receive.symbol !== "SOL";
+  const bps =
+    body.plusFee === true && seedPlus().member
+      ? PLUS_SWAP_FEE_BPS
+      : SWAP_FEE_BPS;
   return {
+    ...(charged
+      ? { feeRaw: swapFee(floor, bps).toString(), feeTo: PRYDD_FEE_WALLET }
+      : {}),
     quoteId: `demo-quote-${Date.now()}`,
     inputMint: body.inputMint,
     outputMint: body.outputMint,

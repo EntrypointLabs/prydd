@@ -20,6 +20,8 @@ interface Params {
   outputMint: string;
   amountRaw: string;
   enabled: boolean;
+  /** Price the swap with Prydd's fee, as a swap about to be made is. */
+  fee?: boolean;
 }
 
 export interface SwapQuoteState {
@@ -35,15 +37,23 @@ export function useSwapQuote({
   outputMint,
   amountRaw,
   enabled,
+  fee = false,
 }: Params): SwapQuoteState {
   const debouncedAmount = useDebounce(amountRaw, DEBOUNCE_MS);
   const active = enabled && debouncedAmount !== "0" && debouncedAmount !== "";
 
   const query = useQuery({
-    queryKey: ["swapQuote", inputMint, outputMint, debouncedAmount],
+    queryKey: ["swapQuote", inputMint, outputMint, debouncedAmount, fee],
     enabled: active,
     queryFn: async ({ signal }): Promise<SwapQuote> => {
-      const request = { inputMint, outputMint, amountRaw: debouncedAmount };
+      const request = {
+        inputMint,
+        outputMint,
+        amountRaw: debouncedAmount,
+        // Asked alongside the fee by every build that can check a member's
+        // rate; the server charges it only to members.
+        ...(fee ? { fee, plusFee: true } : {}),
+      };
       const quote = bindSwapQuote(
         request,
         await apiClient.swapQuote(request, signal)

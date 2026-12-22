@@ -61,6 +61,7 @@ import {
 import { showToast } from "@/utils/toast";
 import { AuthStorage } from "@/utils/storage/authStorage";
 import { ServerFeaturesSchema, type ServerFeatures } from "@/utils/features";
+import { PlusStatusSchema, type PlusStatus } from "@/utils/plus";
 import {
   DEMO_DISPLAY_RATES,
   DisplayRatesSchema,
@@ -75,6 +76,7 @@ import {
   seedProvisioningStep,
   seedRecoveryKeys,
   seedOtherAssets,
+  seedPlus,
   seedPendingChange,
   seedBalances,
   seedPrepareTransfer,
@@ -629,6 +631,9 @@ export const SwapQuoteResponseSchema = z.object({
   /** Absent from a backend older than this build. */
   venues: z.array(z.string()).optional(),
   expiresAt: z.number(),
+  /** Prydd's fee, already inside `amountOutRaw`. Absent when none is charged. */
+  feeRaw: z.string().optional(),
+  feeTo: z.string().optional(),
 });
 export type SwapQuoteResponse = z.infer<typeof SwapQuoteResponseSchema>;
 
@@ -870,9 +875,9 @@ export const TransferListResponseSchema = z.object({
 export type TransferListResponse = z.infer<typeof TransferListResponseSchema>;
 
 /**
- * Merchant Sessions the Consumer has granted. Mirrors Phase 2's
- * SessionSummary (apps/backend/src/session, GET /consumers/me/sessions):
- * one row per active merchant Session, all timestamps ISO strings.
+ * Connected Merchants. Mirrors SessionSummary in apps/backend/src/session
+ * (GET /consumers/me/sessions): one row per Merchant, however many browsers
+ * hold a Session with it, all timestamps ISO strings.
  */
 export const SessionSummarySchema = z.object({
   id: z.string(),
@@ -2301,6 +2306,12 @@ class BackendClient {
   }
 
   /** GET /names/me: the Consumer's public name, or null, and whether claiming is open. */
+  async getPlus(): Promise<PlusStatus> {
+    if (SEED_DEMO) return seedPlus();
+    const raw = await this.request<unknown>("/plus", { auth: true });
+    return PlusStatusSchema.parse(raw);
+  }
+
   async getMyName(): Promise<MyName> {
     if (SEED_DEMO) return { name: demoName, claimsOpen: true };
     const raw = await this.request<unknown>("/names/me", { auth: true });
@@ -2497,7 +2508,7 @@ class BackendClient {
         `/scheduled-transfers/${encodeURIComponent(id)}/cancel`,
         { auth: true, method: "POST" }
       )
-    ).closes;
+    );
   }
 
   async confirmScheduleCancel(
@@ -2637,6 +2648,10 @@ class BackendClient {
       amountRaw: string;
       /** Priced with room to pay its proceeds out in the same transaction. */
       payout?: boolean;
+      /** Priced with Prydd's fee, which this build checks before signing. */
+      fee?: boolean;
+      /** This build accepts a Plus member's fee as well as the standard one. */
+      plusFee?: boolean;
     },
     signal?: AbortSignal
   ): Promise<SwapQuoteResponse> {
@@ -2864,9 +2879,9 @@ class BackendClient {
     return ListSessionsResponseSchema.parse(raw);
   }
 
-  /** DELETE /consumers/me/sessions/:id — revoke a merchant Session. The
-   *  revoked Session fails validation server-side, forcing full ceremony at
-   *  the next checkout. */
+  /** DELETE /consumers/me/sessions/:id — disconnect the row's Merchant. The
+   *  server revokes every Session the Consumer holds with that Merchant, so
+   *  each browser needs the full ceremony at its next checkout. */
   async revokeSession(id: string): Promise<RevokeSessionResponse> {
     const raw = await this.request<unknown>(
       `/consumers/me/sessions/${encodeURIComponent(id)}`,

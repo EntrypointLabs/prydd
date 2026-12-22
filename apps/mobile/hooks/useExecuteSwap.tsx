@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { sendRefusal } from "@/utils/sendRefusal";
 import {
   addPendingSwap,
@@ -28,12 +28,14 @@ import {
 } from "@prydd/smart-account";
 
 import { useAccount } from "@/hooks/useAccount";
+import { PLUS_QUERY_KEY } from "@/utils/plus";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { apiClient } from "@/utils/apiClient";
 import { getSolanaConnection } from "@/utils/chainReads";
 import { isUserCanceledSign } from "@/utils/signing";
 import { isSwapQuoteExpired, type SwapQuote } from "@/utils/swap";
+import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { showToast } from "@/utils/toast";
 import { trackFlow } from "@/utils/analytics";
 import type { FlowProps } from "@prydd/analytics";
@@ -89,8 +91,10 @@ export function useExecuteSwap() {
   const queryClient = useQueryClient();
   const { data: account } = useAccount();
   const [isExecuting, setIsExecuting] = useState(false);
+  // State alone lets a second tap in the same frame through; this does not.
+  const running = useRef(false);
 
-  const execute = useCallback(
+  const run = useCallback(
     async (
       quote: SwapQuote,
       pair: SwapPair,
@@ -162,7 +166,15 @@ export function useExecuteSwap() {
                     amountRaw: payout.amountRaw,
                   },
                 }
-              : {}),
+              : quote.feeRaw !== "0"
+                ? {
+                    payment: {
+                      to: PRYDD_FEE_WALLET,
+                      mint: quote.outputMint,
+                      amountRaw: quote.feeRaw,
+                    },
+                  }
+                : {}),
           },
           lookupTables
         );
@@ -247,6 +259,24 @@ export function useExecuteSwap() {
     [embedded.wallets, account, queryClient]
   );
 
+  const execute = useCallback(
+    async (
+      quote: SwapQuote,
+      pair: SwapPair,
+      payout?: SwapPayout,
+      track?: FlowProps
+    ): Promise<SwapOutcome> => {
+      if (running.current) return { status: "canceled" };
+      running.current = true;
+      try {
+        return await run(quote, pair, payout, track);
+      } finally {
+        running.current = false;
+      }
+    },
+    [run]
+  );
+
   return { execute, isExecuting };
 }
 
@@ -282,6 +312,8 @@ function followToOutcome(
     queryClient.invalidateQueries({ queryKey: ["balances"] });
     queryClient.invalidateQueries({ queryKey: ["transfers"] });
     if (outcome === "landed") {
+      // A sale paid on to a bank is a spend, and can be the one that unlocks Plus.
+      queryClient.invalidateQueries({ queryKey: PLUS_QUERY_KEY });
       flow.succeeded();
       // The same check that flips the toast settles the swap in Activity, so
       // the two change together instead of Activity waiting on the indexer.

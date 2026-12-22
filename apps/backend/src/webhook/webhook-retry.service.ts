@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { and, asc, eq, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
+import { IdleJobGate, type JobPass } from '../db/idle-job-gate';
 import { webhookDeliveries } from '../db/schema';
 import { WebhookDeliveryService } from './webhook-delivery.service';
 import { payWithPryddEnabled } from '../config/pay-with-prydd';
@@ -28,15 +29,16 @@ export class WebhookRetryService {
     private readonly db: DbService,
     private readonly delivery: WebhookDeliveryService,
     private readonly config: ConfigService,
+    private readonly idle: IdleJobGate,
   ) {}
 
   @Cron('*/30 * * * * *')
   async scheduledTick(): Promise<void> {
     if (!payWithPryddEnabled(this.config)) return;
-    await this.tick();
+    await this.idle.run('webhook-retry', () => this.tick());
   }
 
-  async tick(): Promise<void> {
+  async tick(): Promise<JobPass> {
     const now = new Date();
     const staleMinutes =
       this.config.get<number>('WEBHOOK_PENDING_STALE_MINUTES') ?? 10;
@@ -101,5 +103,29 @@ export class WebhookRetryService {
     if (attempted > 0) {
       this.logger.log(`webhook.retry.sweep attempted=${attempted}`);
     }
+
+    const [next] = await this.db.client
+      .select({
+        retryAt:
+          sql`min(${webhookDeliveries.nextRetryAt}) filter (where ${webhookDeliveries.status} = 'failed')`.mapWith(
+            webhookDeliveries.nextRetryAt,
+          ),
+        pendingSince:
+          sql`min(${webhookDeliveries.createdAt}) filter (where ${webhookDeliveries.status} = 'pending')`.mapWith(
+            webhookDeliveries.createdAt,
+          ),
+      })
+      .from(webhookDeliveries)
+      .where(inArray(webhookDeliveries.status, ['failed', 'pending']))
+      .limit(1);
+    const dueTimes: number[] = [];
+    if (next?.retryAt) dueTimes.push(next.retryAt.getTime());
+    if (next?.pendingSince) {
+      dueTimes.push(next.pendingSince.getTime() + staleMinutes * 60_000);
+    }
+    return {
+      acted: attempted > 0,
+      nextDueAt: dueTimes.length > 0 ? new Date(Math.min(...dueTimes)) : null,
+    };
   }
 }

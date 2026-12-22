@@ -29,6 +29,7 @@ const MAPPING: Record<
   plus: "add",
   xmark: "close",
   "square.and.arrow.up": "ios-share",
+  "building.columns.fill": "account-balance",
 };
 
 export type IconSymbolName = string;

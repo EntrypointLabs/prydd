@@ -216,7 +216,7 @@ export function FeaturePreviewScreen({
  * Under reduced motion it degrades to the cross-fade alone, which still carries
  * the sequence without the vestibular part.
  */
-function Reveal({
+export function Reveal({
   delay,
   scaleFrom,
   children,

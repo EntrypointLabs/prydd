@@ -7,6 +7,7 @@ import { toByteArray, fromByteArray } from "base64-js";
 import * as Sentry from "@sentry/react-native";
 
 import { ACCOUNT_QUERY_KEY, useAccount } from "@/hooks/useAccount";
+import { PLUS_QUERY_KEY } from "@/utils/plus";
 import { AWAITING_PAYMENTS_KEY } from "@/hooks/useAwaitingPayments";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { signPresenceProof } from "@/modules/hardware-key/src/presence";
@@ -139,6 +140,7 @@ export function usePaymentApprovalFlow() {
     void queryClient.invalidateQueries({ queryKey: ["transfers"] });
     void queryClient.invalidateQueries({ queryKey: ["balances"] });
     void queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: PLUS_QUERY_KEY });
   };
 
   /**
