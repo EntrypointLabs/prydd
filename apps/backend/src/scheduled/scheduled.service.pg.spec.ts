@@ -518,6 +518,60 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     expect(chain.reclaimed).toEqual(['nonce-1']);
   });
 
+  it('sets up one bank schedule however often the phone asks, for its owner only', async () => {
+    const ask = (userId: string) =>
+      service.createBank(userId, {
+        id: '6f1e1c1e-7a52-4a8e-9a39-2b8a4a1f0c11',
+        recipientLabel: 'Mum',
+        routeId: 'paj-ngn',
+        bankCode: '058',
+        accountNumber: '0123456789',
+        accountName: 'ADA OBI',
+        amountMinor: '5000000',
+        currency: 'NGN',
+        repeat: 'monthly',
+        startsAt: inAMinute(),
+        timeZone: 'Africa/Lagos',
+      });
+    const first = await ask('ada');
+    await expect(ask('ada')).resolves.toEqual(first);
+    expect((await service.list('ada')).schedules).toHaveLength(1);
+    expect(await runs()).toHaveLength(3);
+
+    await pool.query(`INSERT INTO users (id) VALUES ('obi')`);
+    await pool.query(
+      `INSERT INTO smart_accounts (id, user_id) VALUES ('sa-obi', 'obi')`,
+    );
+    await expect(ask('obi')).rejects.toThrow('Schedule not found');
+  });
+
+  it('leaves no bank schedule behind when its first date cannot be saved', async () => {
+    await pool.query(
+      `ALTER TABLE scheduled_transfer_runs ADD CONSTRAINT no_runs CHECK (false) NOT VALID`,
+    );
+    try {
+      await expect(
+        service.createBank('ada', {
+          recipientLabel: 'Mum',
+          routeId: 'paj-ngn',
+          bankCode: '058',
+          accountNumber: '0123456789',
+          accountName: 'ADA OBI',
+          amountMinor: '5000000',
+          currency: 'NGN',
+          repeat: 'once',
+          startsAt: inAMinute(),
+          timeZone: 'Africa/Lagos',
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await pool.query(
+        `ALTER TABLE scheduled_transfer_runs DROP CONSTRAINT no_runs`,
+      );
+    }
+    expect((await service.list('ada')).schedules).toEqual([]);
+  });
+
   it('reminds on the day for a naira send, and marks it missed a day later', async () => {
     const { scheduleId } = await service.createBank('ada', {
       recipientLabel: 'Mum',

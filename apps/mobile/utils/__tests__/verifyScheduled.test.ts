@@ -82,9 +82,19 @@ const expected = {
   amountRaw: "100000000",
   feeRaw: "500000",
   primarySigner: primary.toBase58(),
+  feePayer: feePayer.toBase58(),
 };
 
 describe("checkScheduledRun", () => {
+  it("refuses a run whose fee goes to anyone but Prydd", () => {
+    expect(
+      checkScheduledRun(scheduledRun(), {
+        ...expected,
+        feePayer: stranger.toBase58(),
+      })
+    ).toBe("it pays the fee to someone else");
+  });
+
   it("accepts the payment that was reviewed, on a nonce the primary holds", () => {
     expect(checkScheduledRun(scheduledRun(), expected)).toBeNull();
   });
