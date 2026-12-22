@@ -2048,6 +2048,40 @@ describe('GroupsService', () => {
       expect(detail.waiting).toHaveLength(1);
     });
 
+    it('reads few unclear histories at a time, and each less often', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      try {
+        const { service, chain, members, records } = setup({
+          payments: [3n, 4n, 5n, 6n].map((transactionIndex) => ({
+            id: `payment-${transactionIndex}`,
+            status: 'waiting' as const,
+            transactionIndex,
+          })),
+        });
+        records.members.mockResolvedValue(members.slice(0, 2));
+        const reads = async () => {
+          chain.closedPayment.mockClear();
+          await service.get('ada', GROUP);
+          return (chain.closedPayment.mock.calls as [string, bigint][]).map(
+            ([, index]) => index,
+          );
+        };
+        expect(await reads()).toEqual([3n, 4n, 5n]);
+        expect(await reads()).toEqual([6n]);
+        expect(await reads()).toEqual([]);
+        jest.advanceTimersByTime(10_000);
+        expect(await reads()).toEqual([3n, 4n, 5n]);
+        jest.advanceTimersByTime(10_000);
+        expect(await reads()).toEqual([6n]);
+        jest.advanceTimersByTime(10_000);
+        chain.closedPayment.mockResolvedValue('executed');
+        expect(await reads()).toEqual([3n, 4n, 5n]);
+        expect(records.decide).toHaveBeenCalledTimes(3);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('cancels a payment the leave made stale', async () => {
       const { service, records, chain, members } = setup({
         payments: [{ status: 'waiting', transactionIndex: 3n }],

@@ -70,6 +70,7 @@ import {
   settledAs,
   shortAddress,
   USDC_DECIMALS,
+  type ClosedPayment,
   type GroupKind,
   type GroupPaymentRoute,
 } from './groups';
@@ -78,6 +79,8 @@ import {
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const SEED_RETRIES = 3;
+const HISTORIES_PER_READ = 3;
+const HISTORY_RETRY_MS = 10_000;
 
 export interface GroupInput {
   name: string;
@@ -169,6 +172,11 @@ export class GroupsService {
   private readonly logger = new Logger(GroupsService.name);
   /** Sent transactions being asked after, so each has one follower. */
   private readonly following = new Set<string>();
+  /**
+   * Closed payments whose history could not say how they ended. Anyone can pad
+   * a history, so each is read again less and less often.
+   */
+  private readonly unclear = new Map<string, { wait: number; at: number }>();
   private usdcTerms?: Promise<{ mint: PublicKey; tokenProgram: PublicKey }>;
 
   constructor(
@@ -1262,6 +1270,31 @@ export class GroupsService {
     return waiting.filter((entry) => needsVote(entry, me)).length;
   }
 
+  private async closedPayments(
+    policy: string,
+    indexes: bigint[],
+  ): Promise<Map<bigint, ClosedPayment | null>> {
+    const now = Date.now();
+    const due = indexes
+      .map((index) => ({ index, key: `${policy}:${index}` }))
+      .filter(({ key }) => (this.unclear.get(key)?.at ?? 0) <= now)
+      .slice(0, HISTORIES_PER_READ);
+    return new Map(
+      await Promise.all(
+        due.map(async ({ index, key }) => {
+          const wait = Math.min(
+            (this.unclear.get(key)?.wait ?? HISTORY_RETRY_MS / 2) * 2,
+            DAY_MS,
+          );
+          this.unclear.set(key, { wait, at: now + wait });
+          const outcome = await this.chain.closedPayment(policy, index);
+          if (outcome) this.unclear.delete(key);
+          return [index, outcome] as const;
+        }),
+      ),
+    );
+  }
+
   private async reconcile(
     group: Group,
     members: GroupMember[],
@@ -1286,19 +1319,11 @@ export class GroupsService {
     );
     // An approval executes and closes in one transaction, so a payment that
     // went out looks just like one that was voided. Only its history tells.
-    const closed = new Map(
-      await Promise.all(
-        shared
-          .map((p) => p.transactionIndex!)
-          .filter((index) => !proposals.has(index))
-          .map(
-            async (index) =>
-              [
-                index,
-                await this.chain.closedPayment(policy.toBase58(), index),
-              ] as const,
-          ),
-      ),
+    const closed = await this.closedPayments(
+      policy.toBase58(),
+      shared
+        .map((p) => p.transactionIndex!)
+        .filter((index) => !proposals.has(index)),
     );
     const still: { payment: GroupPayment; proposal?: ProposalState }[] = [];
     for (const payment of waiting) {

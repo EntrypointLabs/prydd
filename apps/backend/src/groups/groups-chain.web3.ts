@@ -55,7 +55,8 @@ import type {
 /** getMultipleAccounts takes at most this many addresses. */
 const MAX_ACCOUNTS_PER_READ = 100;
 /** Far more transactions than a payment ever needs. */
-const HISTORY_LIMIT = 100;
+/** A payment is proposed, voted on by at most ten members and closed. */
+const HISTORY_LIMIT = 25;
 
 /**
  * Where a Policy account keeps its transaction index: after the
