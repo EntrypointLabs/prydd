@@ -2583,7 +2583,7 @@ class BackendClient {
         `/scheduled-transfers/${encodeURIComponent(id)}/cancel`,
         { auth: true, method: "POST" }
       )
-    ).closes;
+    );
   }
 
   async confirmScheduleCancel(
