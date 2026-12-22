@@ -204,12 +204,12 @@ export class JarsService {
     const moves = await this.records.moves(userId, [jar.id]);
     if (
       jarHoldings(moves).shares > 0n ||
-      moves.some((m) => m.status === 'pending')
+      moves.some((m) => m.status === 'pending') ||
+      !(await this.records.close(userId, jarId))
     )
       throw new ConflictException({
         code: 'JAR_NOT_EMPTY',
         message: 'Move the money out of this jar before closing it',
       });
-    await this.records.close(userId, jarId);
   }
 }
