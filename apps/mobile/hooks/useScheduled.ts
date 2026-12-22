@@ -161,7 +161,7 @@ export function useScheduleSigning() {
    */
   const cancel = useCallback(
     async (scheduleId: string): Promise<boolean> => {
-      let closes = await apiClient.cancelSchedule(scheduleId);
+      let { closes, settled } = await apiClient.cancelSchedule(scheduleId);
       void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
       const wallet = embeddedSolana.wallets?.[0];
       try {
@@ -195,7 +195,7 @@ export function useScheduleSigning() {
               signed.slice(i, i + CLOSES_PER_REQUEST)
             );
           }
-          closes = await apiClient.cancelSchedule(scheduleId);
+          ({ closes, settled } = await apiClient.cancelSchedule(scheduleId));
         }
       } catch (error) {
         Sentry.captureException(error, {
@@ -203,7 +203,7 @@ export function useScheduleSigning() {
         });
         return false;
       }
-      return closes.length === 0;
+      return settled && closes.length === 0;
     },
     [account, embeddedSolana.wallets, queryClient]
   );

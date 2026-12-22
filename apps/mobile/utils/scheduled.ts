@@ -115,6 +115,8 @@ export const ClosesSchema = z.object({
   closes: z.array(
     z.object({ runId: z.string(), unsignedTxBase64: z.string() })
   ),
+  /** False while a signed payment is still waiting to be made closable. */
+  settled: z.boolean(),
 });
 
 /** "Every month", "Once", as a schedule's repeat reads in a sentence. */
@@ -175,7 +177,9 @@ export function nextAction(schedule: Schedule): ScheduleAction | null {
   if (schedule.needsReapproval) return { kind: "approve_again" };
   if (schedule.canApproveMore) return { kind: "approve_more" };
   const failed = schedule.runs.find((run) => run.status === "failed");
-  return failed ? { kind: "retry", runId: failed.id } : null;
+  if (!failed) return null;
+  // A bank payout that came back needs a new order at today's rate.
+  return { kind: schedule.bank ? "send_due" : "retry", runId: failed.id };
 }
 
 /** A calendar month as cells, Monday first, padded with blanks to whole weeks. */

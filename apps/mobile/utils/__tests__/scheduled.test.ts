@@ -88,6 +88,22 @@ describe("nextAction", () => {
   it("does not let a failed payment hide the approval the rest need", () => {
     const failed = schedule(["failed", "approved"]);
     expect(nextAction(failed)).toEqual({ kind: "retry", runId: "run-0" });
+    expect(
+      nextAction({
+        ...failed,
+        rail: "bank",
+        bank: {
+          bankCode: "058",
+          accountNumber: "0123456789",
+          accountName: "ADA OBI",
+          bankName: "GTBank",
+          logoKey: null,
+          amountMinor: "5000000",
+          currency: "NGN",
+          routeId: "paj-ngn",
+        },
+      })
+    ).toEqual({ kind: "send_due", runId: "run-0" });
     expect(nextAction({ ...failed, canApproveMore: true })).toEqual({
       kind: "approve_more",
     });

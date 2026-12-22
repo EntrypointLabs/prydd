@@ -184,6 +184,9 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       failure_reason text, decimals integer, payment_id text)`);
     await pool.query(`CREATE UNIQUE INDEX transfers_leg ON transfers
       (smart_account_id, signature, mint, from_address, to_address, amount_raw, leg_index)`);
+    await pool.query(
+      `CREATE TABLE fiat_orders (id text PRIMARY KEY, user_id text, payload jsonb)`,
+    );
     const migration = readFileSync(
       join(__dirname, '../../drizzle/0085_scheduled_transfers.sql'),
       'utf8',
@@ -199,7 +202,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
 
   beforeEach(async () => {
     await pool.query(
-      `TRUNCATE users, smart_accounts, transfers, scheduled_transfers, scheduled_transfer_runs CASCADE`,
+      `TRUNCATE users, smart_accounts, transfers, fiat_orders, scheduled_transfers, scheduled_transfer_runs CASCADE`,
     );
     await pool.query(`INSERT INTO users (id) VALUES ('ada')`);
     await pool.query(
@@ -624,6 +627,33 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       expect(chain.opened).toBe(12 + 12 + 8);
     });
 
+    it('brings back the runs already prepared when it resumes', async () => {
+      const created = await create('weekly');
+      await approveAll(created);
+      await pool.query(
+        `UPDATE scheduled_transfer_runs SET status = 'sent' WHERE sequence < 11`,
+      );
+      let compiles = 0;
+      const compile = chain.compileOnNonce.bind(
+        chain,
+      ) as FakeChain['compileOnNonce'];
+      chain.compileOnNonce = (params) => {
+        if (++compiles > 3) throw new Error('rpc is down');
+        return compile(params);
+      };
+      await expect(service.extend('ada', created.scheduleId)).rejects.toThrow(
+        'rpc is down',
+      );
+      chain.compileOnNonce = compile;
+
+      await age(4);
+      const resumed = await service.extend('ada', created.scheduleId);
+      expect(resumed.runs.map((r) => r.sequence)).toEqual(
+        Array.from({ length: 12 }, (_, i) => 12 + i),
+      );
+      expect(chain.opened).toBe(12 + 12);
+    });
+
     it('does not end a one-off that is still being prepared or approved', async () => {
       const created = await create('once');
       await service.tick();
@@ -975,6 +1005,35 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       expect(await statuses()).toEqual(['sent']);
     });
 
+    it('closes the nonce of a signed run that was never handed over', async () => {
+      chain.handsOver = 0;
+      const created = await create('once');
+      await approveAll(created);
+      await expect(service.cancel('ada', created.scheduleId)).resolves.toEqual({
+        closes: [],
+        settled: true,
+      });
+      expect(chain.reclaimed).toEqual(['nonce-1']);
+    });
+
+    it('is not final while a hand-over is still on its way', async () => {
+      chain.handsOver = 0;
+      const created = await create('once');
+      await approveAll(created);
+      const reclaim = jest
+        .spyOn(chain, 'reclaim')
+        .mockRejectedValue(new Error('the nonce moved'));
+      const cancel = () => service.cancel('ada', created.scheduleId);
+      await expect(cancel()).resolves.toEqual({ closes: [], settled: false });
+
+      reclaim.mockRestore();
+      chain.nonces.get('nonce-1')!.holder = 'primary';
+      await expect(cancel()).resolves.toMatchObject({
+        closes: [{ unsignedTxBase64: 'close:nonce-1' }],
+        settled: true,
+      });
+    });
+
     it('leaves a finished schedule finished', async () => {
       const created = await create('once');
       await approveAll(created);
@@ -983,6 +1042,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       await service.tick();
       await expect(service.cancel('ada', created.scheduleId)).resolves.toEqual({
         closes: [],
+        settled: true,
       });
       expect((await service.get('ada', created.scheduleId)).status).toBe(
         'ended',
@@ -1013,6 +1073,49 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     await expect(service.tick()).resolves.toEqual({
       acted: true,
       nextDueAt: null,
+    });
+  });
+
+  it('reopens a one-off bank send whose payout came back, and takes the next one', async () => {
+    const { scheduleId } = await service.createBank('ada', {
+      recipientLabel: 'Mum',
+      routeId: 'paj-ngn',
+      bankCode: '058',
+      accountNumber: '0123456789',
+      accountName: 'ADA OBI',
+      amountMinor: '5000000',
+      currency: 'NGN',
+      repeat: 'once',
+      startsAt: inAMinute(),
+      timeZone: 'Africa/Lagos',
+    });
+    const order = (id: string) =>
+      pool.query(
+        `INSERT INTO fiat_orders VALUES ($1, 'ada', '{"status":"processing"}')`,
+        [id],
+      );
+    await makeDue();
+    await service.tick();
+    const [run] = (await service.get('ada', scheduleId)).runs;
+    await order('order-1');
+    await service.bankSent('ada', run.id, 'order-1');
+    await service.tick();
+    expect((await service.get('ada', scheduleId)).status).toBe('ended');
+
+    await pool.query(
+      `UPDATE fiat_orders SET payload = '{"status":"return_pending"}'`,
+    );
+    expect(await service.get('ada', scheduleId)).toMatchObject({
+      status: 'active',
+      runs: [{ status: 'failed' }],
+    });
+
+    await order('order-2');
+    await service.bankSent('ada', run.id, 'order-2');
+    await service.tick();
+    expect(await service.get('ada', scheduleId)).toMatchObject({
+      status: 'ended',
+      runs: [{ status: 'sent' }],
     });
   });
 

@@ -36,6 +36,7 @@ import { ReconcilerService } from '../activity/reconciler.service';
 import { DbService } from '../db/db.service';
 import type { JobPass } from '../db/idle-job-gate';
 import {
+  fiatOrders,
   scheduledTransferRuns,
   scheduledTransfers,
   smartAccounts,
@@ -658,7 +659,8 @@ export class ScheduledTransfersService {
    * Stops the schedule here at once, and returns a close for every nonce the
    * primary signer still holds. Signing those (silently, on the phone) is what
    * makes the cancellation final on chain, and returns the rent. Asking again
-   * returns the closes that have not happened yet.
+   * returns the closes that have not happened yet, and `settled` is false
+   * while a signed payment could still get a nonce that has to be closed.
    *
    * A run already on its way to the network keeps its status: whether it or
    * its close lands first is for the chain to say.
@@ -666,7 +668,10 @@ export class ScheduledTransfersService {
   async cancel(
     userId: string,
     scheduleId: string,
-  ): Promise<{ closes: { runId: string; unsignedTxBase64: string }[] }> {
+  ): Promise<{
+    closes: { runId: string; unsignedTxBase64: string }[];
+    settled: boolean;
+  }> {
     await this.owned(userId, scheduleId);
     const account = await this.accounts.findByUserId(userId);
     const runs = await this.withSchedule(scheduleId, async (tx, schedule) => {
@@ -689,9 +694,10 @@ export class ScheduledTransfersService {
         );
       return this.runsOf(scheduleId, tx);
     });
-    if (!account) return { closes: [] };
+    if (!account) return { closes: [], settled: true };
 
     const closes: { runId: string; unsignedTxBase64: string }[] = [];
+    let settled = true;
     for (const run of runs) {
       if (
         !run.nonceAddress ||
@@ -701,10 +707,21 @@ export class ScheduledTransfersService {
         continue;
       }
       try {
-        const close = await this.chain.prepareClose(
-          run.nonceAddress,
-          account.primarySigner,
-        );
+        const prepare = () =>
+          this.chain.prepareClose(run.nonceAddress!, account.primarySigner);
+        let close = await prepare();
+        // Signed, but its nonce was not handed over, or is being right now.
+        // Closing it as the fee payer races that hand-over, and one of them wins.
+        if (
+          !close &&
+          run.status === 'cancelled' &&
+          !run.signature &&
+          isSignedBy(run, account)
+        ) {
+          if (await this.closeUnheld(run)) continue;
+          close = await prepare();
+          if (!close) settled = false;
+        }
         if (close) {
           closes.push({
             runId: run.id,
@@ -712,12 +729,27 @@ export class ScheduledTransfersService {
           });
         }
       } catch (err) {
+        settled = false;
         this.logger.warn(
           `scheduled.close_unprepared run=${run.id}: ${messageOf(err)}`,
         );
       }
     }
-    return { closes };
+    return { closes, settled };
+  }
+
+  private async closeUnheld(run: RunRow): Promise<boolean> {
+    try {
+      if ((await this.chain.reclaim(run.nonceAddress!)) === 'held')
+        return false;
+    } catch (err) {
+      this.logger.warn(
+        `scheduled.reclaim_failed run=${run.id}: ${messageOf(err)}`,
+      );
+      return false;
+    }
+    await this.markReclaimed(run);
+    return true;
   }
 
   /**
@@ -804,6 +836,7 @@ export class ScheduledTransfersService {
                   'due',
                   'missed',
                   'cancelled',
+                  'failed',
                 ]),
               ),
             )
@@ -818,9 +851,60 @@ export class ScheduledTransfersService {
     await this.queueBankRuns(row.schedule);
   }
 
+  /**
+   * A payout can still fail after the Consumer approved it. Its run then goes
+   * back to unpaid, and a one-off reopens so it can be sent again. An expired
+   * order is left alone, because the partner may yet pay it.
+   */
+  private async reopenReturned(userId?: string): Promise<void> {
+    const returned = await this.db.client
+      .select({ run: scheduledTransferRuns })
+      .from(scheduledTransferRuns)
+      .innerJoin(
+        scheduledTransfers,
+        eq(scheduledTransfers.id, scheduledTransferRuns.scheduleId),
+      )
+      .innerJoin(
+        fiatOrders,
+        and(
+          eq(fiatOrders.id, scheduledTransferRuns.fiatOrderId),
+          eq(fiatOrders.userId, scheduledTransfers.userId),
+        ),
+      )
+      .where(
+        and(
+          eq(scheduledTransferRuns.status, 'sent'),
+          sql`${fiatOrders.payload}->>'status' IN ('failed', 'return_pending', 'returned')`,
+          userId ? eq(scheduledTransfers.userId, userId) : undefined,
+        ),
+      );
+    for (const { run } of returned) {
+      await this.withSchedule(run.scheduleId, async (tx, schedule) => {
+        const [moved] = await tx
+          .update(scheduledTransferRuns)
+          .set({ status: 'failed', updatedAt: new Date() })
+          .where(
+            and(
+              eq(scheduledTransferRuns.id, run.id),
+              eq(scheduledTransferRuns.status, 'sent'),
+              eq(scheduledTransferRuns.fiatOrderId, run.fiatOrderId!),
+            ),
+          )
+          .returning({ id: scheduledTransferRuns.id });
+        if (moved && schedule.status === 'ended') {
+          await tx
+            .update(scheduledTransfers)
+            .set({ status: 'active' })
+            .where(eq(scheduledTransfers.id, schedule.id));
+        }
+      });
+    }
+  }
+
   // ── read ───────────────────────────────────────────────────────────
 
   async list(userId: string) {
+    await this.reopenReturned(userId);
     const schedules = await this.db.client
       .select()
       .from(scheduledTransfers)
@@ -857,6 +941,7 @@ export class ScheduledTransfersService {
   }
 
   async get(userId: string, scheduleId: string) {
+    await this.reopenReturned(userId);
     const schedule = await this.owned(userId, scheduleId);
     return view(schedule, await this.runsOf(schedule.id));
   }
@@ -872,6 +957,7 @@ export class ScheduledTransfersService {
       ['hand_over', () => this.finishHandOvers(now)],
       ['send_due', () => this.sendDue(now)],
       ['bank_due', () => this.openBankDue(now)],
+      ['bank_returned', () => this.reopenReturned()],
       ['reclaim', () => this.reclaimRent(now)],
       ['top_up', () => this.askForTopUps()],
       ['end', () => this.endFinished()],
@@ -1812,7 +1898,8 @@ function planExtension(
     if (unfinished.some((r) => r.updatedAt.getTime() > leaseFrom)) {
       throw stillPreparing();
     }
-    return { sequences: unfinished.map((r) => r.sequence) };
+    // The ones already prepared come too, or their dates would go unsigned.
+    return { sequences: awaiting.map((r) => r.sequence) };
   }
   if (awaiting.length > 0) return { waiting: awaiting };
 
