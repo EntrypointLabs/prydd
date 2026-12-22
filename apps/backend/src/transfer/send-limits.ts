@@ -8,7 +8,7 @@ import {
   Module,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, count, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, like, or, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
@@ -95,6 +95,10 @@ export interface TimeLockAllowance {
 }
 
 type Executor = Pick<DbService['client'], 'select'>;
+type Writer = Pick<
+  DbService['client'],
+  'select' | 'insert' | 'update' | 'execute'
+>;
 
 @Injectable()
 export class SendLimitsService {
@@ -146,6 +150,51 @@ export class SendLimitsService {
     const { client } = this.db;
     if (await this.isBankDeposit(client, userId, destination)) return false;
     return this.newRecipientsSpent(client, userId, false);
+  }
+
+  /**
+   * The seconds a scheduled payment has to wait from its approval, or null when
+   * its dates stand. Its reservation was made when it was prepared, and by the
+   * time it is approved those dates can be close. `leavingWithin` is what the
+   * schedule pays before a wait of that many ms is over: null when it could
+   * not be priced. What does not wait is counted from now, in place of
+   * whatever the schedule counted before.
+   */
+  async waitFromApproval(
+    tx: Writer,
+    userId: string,
+    intentId: string,
+    leavingWithin: (ms: number) => number | null,
+  ): Promise<number | null> {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+    );
+    const lock = await activeTimeLock(tx, userId);
+    if (!lock) return null;
+    const usd = leavingWithin(lock.delaySeconds * 1000);
+    if (usd === 0) return null;
+    const own = and(
+      eq(sponsoredSends.userId, userId),
+      or(
+        eq(sponsoredSends.intentId, intentId),
+        like(sponsoredSends.intentId, `${intentId}:%`),
+      ),
+    );
+    await tx.update(sponsoredSends).set({ usdValue: null }).where(own);
+    if (usd === null || usd >= (await this.leftToday(tx, userId, lock)))
+      return lock.delaySeconds;
+    const [latest] = await tx
+      .select({ intentId: sponsoredSends.intentId })
+      .from(sponsoredSends)
+      .where(own)
+      .orderBy(desc(sponsoredSends.createdAt))
+      .limit(1);
+    if (latest)
+      await tx
+        .update(sponsoredSends)
+        .set({ usdValue: usd.toFixed(6), createdAt: sql`localtimestamp` })
+        .where(eq(sponsoredSends.intentId, latest.intentId));
+    return null;
   }
 
   /**

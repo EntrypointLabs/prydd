@@ -63,7 +63,8 @@ export function SendReview({
   const reduceMotion = useReducedMotion();
   const [retyping, setRetyping] = useState(false);
   const [typed, setTyped] = useState("");
-  const [waiting, setWaiting] = useState(details.wait?.required ?? false);
+  const [choseToWait, setChoseToWait] = useState(false);
+  const waiting = details.wait?.required || choseToWait;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -142,13 +143,13 @@ export function SendReview({
             {...details}
             resembles={details.history.resembles}
             waiting={waiting}
-            onWaitingChange={setWaiting}
+            onWaitingChange={setChoseToWait}
           />
         ) : (
           <Details
             {...details}
             waiting={waiting}
-            onWaitingChange={setWaiting}
+            onWaitingChange={setChoseToWait}
           />
         )}
         <BankSheetFooter>

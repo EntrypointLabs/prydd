@@ -41,6 +41,23 @@ export function sendCheck(
 }
 
 /**
+ * What the last check on an address found. When it failed, an answer kept
+ * from before it cannot wave a send through, but a warning still stands.
+ */
+export function checkedHistory({
+  data,
+  isError,
+}: {
+  data?: RecipientHistory;
+  isError: boolean;
+}): RecipientHistory {
+  return {
+    paidBefore: isError ? null : (data?.paidBefore ?? null),
+    resembles: data?.resembles ?? null,
+  };
+}
+
+/**
  * Adds what only this phone knows: the address book. A saved address counts
  * as one the Consumer uses, so a near copy of it is caught before the first
  * send to either.

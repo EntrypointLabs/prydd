@@ -52,13 +52,23 @@ import { Footnote, PillButton } from "@/components/ui/kit";
 import { useSendExecutor, type SendStart } from "@/hooks/useSendExecutor";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 import { useContacts } from "@/hooks/useContacts";
-import { pressAmountKey, sendCheck, withContacts } from "@/utils/sendCheck";
+import {
+  checkedHistory,
+  pressAmountKey,
+  sendCheck,
+  withContacts,
+  type RecipientHistory,
+} from "@/utils/sendCheck";
 import { SendReview, type SendReviewDetails } from "./SendReview";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
 import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
 import type { ScheduleDraft } from "@/utils/scheduled";
-import { OFFERED_DELAY, requiredWait } from "@/utils/timeLock";
+import {
+  OFFERED_DELAY,
+  requiredWait,
+  type TimeLockAllowance,
+} from "@/utils/timeLock";
 import { useHeldSend } from "@/hooks/useHeldSend";
 
 interface StepProps {
@@ -101,6 +111,13 @@ export default function AmountStep(props: AmountStepProps) {
   ) : (
     <View className="flex-1" />
   );
+}
+
+/** What a send was agreed on. */
+interface SendTerms {
+  feeRaw: bigint;
+  timeLock: TimeLockAllowance | null;
+  history: RecipientHistory;
 }
 
 /** Shown before the balance loads, and when no dollars are held. */
@@ -186,7 +203,7 @@ function CryptoAmountStep({
         })
       : await sendNow(amount, agreedFeeRaw);
     // A refusal can mean the fee or the time lock moved since it was read.
-    if (start.status === "failed") void about.refetch();
+    if (start.status === "failed" && !review) void about.refetch();
     return start;
   };
 
@@ -218,6 +235,83 @@ function CryptoAmountStep({
     );
   };
 
+  const lookUp = async (): Promise<SendTerms> => {
+    const latest = about.data && !about.isError ? about : await about.refetch();
+    return {
+      feeRaw: latest.data?.feeRaw ?? 0n,
+      timeLock: latest.data?.timeLock ?? null,
+      history: withContacts(
+        recipient,
+        checkedHistory(latest),
+        contacts.map((contact) => contact.address)
+      ),
+    };
+  };
+
+  const reviewOf = (amount: string, terms: SendTerms): SendReviewDetails => {
+    const usd = price === null ? null : Number(amount) * price;
+    const retype = sendCheck(terms.history, usd) === "retype";
+    const mustWait = requiredWait(terms.timeLock, usd);
+    return {
+      amount,
+      token,
+      worth: isDollars ? undefined : worthOf?.(amount),
+      recipient,
+      name,
+      history: terms.history,
+      retype,
+      wait: mustWait
+        ? { seconds: mustWait, required: true }
+        : retype
+          ? { seconds: OFFERED_DELAY, required: false }
+          : undefined,
+      fee: feeOn(amount, terms.feeRaw),
+      send: (waitSeconds) => sendReviewed(amount, terms, waitSeconds),
+    };
+  };
+
+  const feeOn = (amount: string, charged: bigint) =>
+    charged > 0n
+      ? {
+          charged: dollars(charged, token.decimals),
+          theyGet: dollars(
+            BigInt(toRawAmount(amount, token.decimals)) - charged,
+            token.decimals
+          ),
+        }
+      : undefined;
+
+  const sendReviewed = async (
+    amount: string,
+    terms: SendTerms,
+    waitSeconds: number | null
+  ): Promise<SendStart> => {
+    const start = await send(amount, terms.feeRaw, waitSeconds);
+    if (start.status !== "failed") return start;
+    const latest = await about.refetch();
+    if (!latest.isSuccess) return start;
+    const { feeRaw: newFeeRaw, timeLock } = latest.data;
+    const changed = { ...terms, feeRaw: newFeeRaw, timeLock };
+    // A wait is free, so a new fee says nothing about it.
+    if (waitSeconds || newFeeRaw === terms.feeRaw) {
+      setReview(reviewOf(amount, changed));
+      return start;
+    }
+    // The pad says what the smallest send is now.
+    if (BigInt(toRawAmount(amount, token.decimals)) <= newFeeRaw) {
+      setReview(null);
+      return start;
+    }
+    setReview(reviewOf(amount, changed));
+    const fee = feeOn(amount, newFeeRaw);
+    return {
+      status: "failed",
+      reason: fee
+        ? `The new recipient fee is now ${fee.charged}. They get ${fee.theyGet}.`
+        : "There is no fee on this send any more. They get the full amount.",
+    };
+  };
+
   const checkThenSend = async (typed: string): Promise<SendStart> => {
     const amount = typed.replace(/\.$/, "");
     if (onSchedule) {
@@ -233,42 +327,14 @@ function CryptoAmountStep({
       });
       return { status: "sending" };
     }
-    const known = about.data ?? (await about.refetch()).data;
-    const history = withContacts(
-      recipient,
-      known ?? { paidBefore: null, resembles: null },
-      contacts.map((contact) => contact.address)
-    );
-    const agreedFeeRaw = known?.feeRaw ?? 0n;
+    const terms = await lookUp();
     const usd = price === null ? null : Number(amount) * price;
-    const check = sendCheck(history, usd);
-    const mustWait = requiredWait(known?.timeLock ?? null, usd);
-    if (check === "none" && !mustWait) return send(amount, agreedFeeRaw);
-    setReview({
-      amount,
-      token,
-      worth: isDollars ? undefined : worthOf?.(amount),
-      recipient,
-      name,
-      history,
-      retype: check === "retype",
-      wait: mustWait
-        ? { seconds: mustWait, required: true }
-        : check === "retype"
-          ? { seconds: OFFERED_DELAY, required: false }
-          : undefined,
-      fee:
-        agreedFeeRaw > 0n
-          ? {
-              charged: dollars(agreedFeeRaw, token.decimals),
-              theyGet: dollars(
-                BigInt(toRawAmount(amount, token.decimals)) - agreedFeeRaw,
-                token.decimals
-              ),
-            }
-          : undefined,
-      send: (waitSeconds) => send(amount, agreedFeeRaw, waitSeconds),
-    });
+    if (
+      sendCheck(terms.history, usd) === "none" &&
+      !requiredWait(terms.timeLock, usd)
+    )
+      return send(amount, terms.feeRaw);
+    setReview(reviewOf(amount, terms));
     return { status: "cancelled" };
   };
 

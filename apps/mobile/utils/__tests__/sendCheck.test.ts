@@ -1,4 +1,5 @@
 import {
+  checkedHistory,
   addressParts,
   pressAmountKey,
   sendCheck,
@@ -74,5 +75,22 @@ describe("pressAmountKey", () => {
     expect(type([".", "5", "."])).toBe("0.5");
     expect(type(["0", "7"])).toBe("7");
     expect(type(["7", "backspace", "backspace"])).toBe("");
+  });
+});
+
+describe("checkedHistory", () => {
+  const before = { paidBefore: true, resembles: null };
+
+  it("treats an address as never paid when the last check failed", () => {
+    expect(checkedHistory({ data: before, isError: false })).toEqual(before);
+    const history = checkedHistory({ data: before, isError: true });
+    expect(history.paidBefore).toBeNull();
+    expect(sendCheck(history, 20)).toBe("review");
+    expect(checkedHistory({ isError: true }).paidBefore).toBeNull();
+  });
+
+  it("keeps a warning from an earlier check", () => {
+    const data = { paidBefore: false, resembles: "Abcd" };
+    expect(checkedHistory({ data, isError: true }).resembles).toBe("Abcd");
   });
 });

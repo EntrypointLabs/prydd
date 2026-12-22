@@ -80,6 +80,7 @@ export const TOP_UP_WHEN_LEFT: Record<Repeat, number> = {
 };
 
 /** Naira runs need no signature ahead, so this many are simply kept queued. */
+const DAY_MS = 24 * 60 * 60 * 1000;
 const BANK_RUNS_AHEAD = 3;
 
 /** The scheduling fee never exceeds this, in dollars. */
@@ -613,16 +614,18 @@ export class ScheduledTransfersService {
     scheduleId: string,
     signed: { runId: string; signedTxBase64: string }[],
   ): Promise<{ approved: number }> {
-    const { holdSeconds, recipientLabel } = await this.owned(
-      userId,
-      scheduleId,
-    );
+    const { holdSeconds, recipientLabel, mint, amountRaw, decimals } =
+      await this.owned(userId, scheduleId);
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
     const byRun = new Map(signed.map((s) => [s.runId, s.signedTxBase64]));
     if (byRun.size === 0) return { approved: 0 };
+    const usdValue =
+      holdSeconds === null && mint && amountRaw
+        ? await this.valueOf(mint, amountRaw, decimals)
+        : null;
 
-    const accepted = await this.withSchedule(
+    const { accepted, waitSeconds } = await this.withSchedule(
       scheduleId,
       async (tx, schedule) => {
         assertActive(schedule);
@@ -630,11 +633,6 @@ export class ScheduledTransfersService {
           (await this.runsOf(scheduleId, tx)).map((r) => [r.id, r]),
         );
         const now = new Date();
-        // Counted from here: a prompt left open would otherwise use up the wait.
-        const goesOutAt =
-          holdSeconds === null
-            ? undefined
-            : new Date(now.getTime() + holdSeconds * 1000);
         const fresh: RunRow[] = [];
         for (const [runId, signedTxBase64] of byRun) {
           const run = runs.get(runId);
@@ -652,18 +650,52 @@ export class ScheduledTransfersService {
             account.primarySigner,
             account.approvalSigner,
           ]);
-          if (!waiting) continue;
+          if (waiting) fresh.push(run);
+        }
+        const dueWithin = (rows: RunRow[], ms: number) =>
+          rows.filter((r) => r.dueAt.getTime() < now.getTime() + ms);
+        const leaving = [...runs.values()].filter(
+          (r) =>
+            fresh.includes(r) ||
+            ['approving', 'approved', 'sending'].includes(r.status) ||
+            (r.status === 'sent' && r.dueAt.getTime() > now.getTime() - DAY_MS),
+        );
+        const waitSeconds =
+          fresh.length === 0
+            ? null
+            : (holdSeconds ??
+              (await this.limits.waitFromApproval(
+                tx,
+                userId,
+                `scheduled:${scheduleId}`,
+                (ms) =>
+                  dueWithin(fresh, ms).length === 0
+                    ? 0
+                    : usdValue === null
+                      ? null
+                      : Number(usdValue) * dueWithin(leaving, ms).length,
+              )));
+        // Counted from here: a prompt left open would otherwise use up the wait.
+        const goesOutAt =
+          waitSeconds === null
+            ? undefined
+            : new Date(now.getTime() + waitSeconds * 1000);
+        const held = goesOutAt
+          ? holdSeconds === null
+            ? dueWithin(fresh, waitSeconds! * 1000)
+            : fresh
+          : [];
+        for (const run of fresh) {
           await tx
             .update(scheduledTransferRuns)
             .set({
               status: 'approving',
-              signedTxBase64,
+              signedTxBase64: byRun.get(run.id),
               failureReason: null,
-              dueAt: goesOutAt,
+              dueAt: held.includes(run) ? goesOutAt : undefined,
               updatedAt: now,
             })
             .where(eq(scheduledTransferRuns.id, run.id));
-          fresh.push(run);
         }
         if (fresh.length > 0) {
           await tx
@@ -672,11 +704,12 @@ export class ScheduledTransfersService {
               primarySigner: account.primarySigner,
               approvalSigner: account.approvalSigner,
               topUpRequestedAt: null,
-              startsAt: goesOutAt,
+              // A repeat keeps its start: its later dates are worked out from it.
+              startsAt: schedule.repeat === 'once' ? goesOutAt : undefined,
             })
             .where(eq(scheduledTransfers.id, scheduleId));
         }
-        return fresh;
+        return { accepted: fresh, waitSeconds };
       },
     );
     if (accepted.length > 0) {
@@ -688,8 +721,8 @@ export class ScheduledTransfersService {
         );
       }
     }
-    if (holdSeconds !== null && accepted.length > 0) {
-      const hours = Math.round(holdSeconds / 3_600);
+    if (waitSeconds !== null) {
+      const hours = Math.round(waitSeconds / 3_600);
       await this.notifications.notifyScheduled(userId, {
         scheduleId,
         title: `Your payment to ${recipientLabel} is waiting`,

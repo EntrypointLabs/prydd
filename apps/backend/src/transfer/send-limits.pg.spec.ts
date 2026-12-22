@@ -19,7 +19,7 @@ describePg('SendLimitsService (Postgres)', () => {
   let service: SendLimitsService;
   let n = 0;
   const members = new Set<string>();
-  let client: unknown;
+  let client: DbService['client'];
   let carried: unknown[];
   const membershipReaders: unknown[] = [];
 
@@ -63,7 +63,7 @@ describePg('SendLimitsService (Postgres)', () => {
         `SELECT intent_id, usd_value FROM sponsored_sends ORDER BY intent_id`,
       )
     ).rows;
-    client = drizzle(pool, { schema });
+    client = drizzle(pool, { schema }) as DbService['client'];
     service = new SendLimitsService(
       { client } as unknown as DbService,
       {
@@ -333,6 +333,45 @@ describePg('SendLimitsService (Postgres)', () => {
         `UPDATE sponsored_sends SET created_at = created_at - interval '25 hours'`,
       );
       await expect(pay('200')).resolves.toBeUndefined();
+    });
+
+    it('holds a scheduled payment approved too close to its date, counting one that need not wait once', async () => {
+      const HELD = 21_600;
+      const approve = (usd: number | null, intent = 'scheduled:s1') =>
+        client.transaction((tx) =>
+          service.waitFromApproval(tx, 'ada', intent, (ms) => {
+            expect(ms).toBe(6 * HOUR);
+            return usd;
+          }),
+        );
+      const left = async () =>
+        (await service.timeLockAllowance('ada'))?.leftUsd;
+      await service.reserve('ada', {
+        intentId: 'scheduled:s1',
+        destination: 'landlord',
+        opensAccount: false,
+        leaving: { usdValue: '300', waitMs: 0 },
+      });
+      await expect(
+        client.transaction((tx) =>
+          service.waitFromApproval(tx, 'ada', 'scheduled:s1', () => 9_000),
+        ),
+      ).resolves.toBeNull();
+
+      await lockAt(500);
+      await expect(approve(0)).resolves.toBeNull();
+      expect(await left()).toBe(200);
+      await expect(approve(300)).resolves.toBeNull();
+      expect(await left()).toBe(200);
+      await expect(approve(null)).resolves.toBe(HELD);
+      await expect(approve(500)).resolves.toBe(HELD);
+      expect(await left()).toBe(500);
+
+      await pool.query(
+        `UPDATE sponsored_sends SET created_at = created_at - interval '25 hours'`,
+      );
+      await expect(approve(300)).resolves.toBeNull();
+      expect(await left()).toBe(200);
     });
 
     it('lets through what already waits long enough, without counting it', async () => {

@@ -162,6 +162,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let reserved: { opensAccount: boolean }[];
   let refuseReserve: boolean;
   let lockSeconds: number | null;
+  let leavingSoon: (number | null)[];
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
 
@@ -273,6 +274,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         ),
     } as TokenPriceProvider;
     lockSeconds = null;
+    leavingSoon = [];
     const limits = {
       timeLockAllowance: () =>
         Promise.resolve(
@@ -280,6 +282,17 @@ describePg('ScheduledTransfersService (Postgres)', () => {
             ? null
             : { delaySeconds: lockSeconds, leftUsd: 0 },
         ),
+      waitFromApproval: (
+        _tx: unknown,
+        _userId: string,
+        _intent: string,
+        leavingWithin: (ms: number) => number | null,
+      ) => {
+        const usd =
+          lockSeconds === null ? 0 : leavingWithin(lockSeconds * 1000);
+        leavingSoon.push(usd);
+        return Promise.resolve(usd === 0 ? null : lockSeconds);
+      },
       reserve: (_: string, send: { opensAccount: boolean }) => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
         reserved.push(send);
@@ -1204,6 +1217,43 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         leaving: { usdValue: '600.000000', waitMs: 86_400_000 },
       });
     });
+  });
+
+  it('moves what a late approval left too soon, and nothing later', async () => {
+    const created = await create('daily');
+    lockSeconds = 86_400;
+    const before = created.runs.map((r) => Date.parse(r.dueAt));
+    await approveAll(created);
+    const soon = before.filter((at) => at < Date.now() + 86_400_000).length;
+    expect(soon).toBeGreaterThan(0);
+    expect(leavingSoon).toEqual([1_000 * soon]);
+    const { runs: after, startsAt } = await service.get(
+      'ada',
+      created.scheduleId,
+    );
+    const due = after.map((r) => Date.parse(r.dueAt));
+    for (const at of due.slice(0, soon))
+      expect((at - Date.now()) / 1000).toBeCloseTo(86_400, -1);
+    expect(due.slice(soon)).toEqual(before.slice(soon));
+    expect(Date.parse(startsAt)).toBeLessThan(Date.now() + 120_000);
+    expect(pushes.map((p) => p.title)).toEqual([
+      'Your payment to Landlord is waiting',
+    ]);
+
+    // Approving again changes nothing: the wait is not started over.
+    await approveAll(created);
+    expect(leavingSoon).toHaveLength(1);
+  });
+
+  it('leaves a schedule alone that already starts later than the wait', async () => {
+    const created = await create('once');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() + interval '3 days'`,
+    );
+    lockSeconds = 86_400;
+    await approveAll(created);
+    expect(leavingSoon).toEqual([0]);
+    expect(pushes).toEqual([]);
   });
 
   it('tells the limits how soon a schedule starts paying', async () => {
