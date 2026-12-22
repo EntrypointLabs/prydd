@@ -47,7 +47,7 @@ interface ListRow {
 }
 
 function makeFakeDb(cfg: {
-  sessionSelects?: SessionRow[][];
+  sessionSelects?: Partial<SessionRow>[][];
   insertId?: string;
   sessionUpdates?: { id: string }[][];
   listRows?: ListRow[];
@@ -57,13 +57,14 @@ function makeFakeDb(cfg: {
   const inserts: Record<string, unknown>[] = [];
 
   const client = {
-    select: (projection?: unknown) => ({
+    select: (projection?: object) => ({
       from: () => {
-        if (projection) {
+        if (projection && 'merchantDisplayName' in projection) {
           const jchain = {
             innerJoin: () => jchain,
             leftJoin: () => jchain,
-            where: () => Promise.resolve(cfg.listRows ?? []),
+            where: () => jchain,
+            orderBy: () => Promise.resolve(cfg.listRows ?? []),
           };
           return jchain;
         }
@@ -349,22 +350,23 @@ describe('SessionService velocity', () => {
   });
 });
 
+function listRow(over: Partial<ListRow> = {}): ListRow {
+  return {
+    id: 's1',
+    merchantDisplayName: 'Acme Store',
+    merchantId: 'm_1',
+    merchantCategory: 'food_drink',
+    merchantLogoUpdatedAt: new Date('2026-01-03'),
+    createdAt: new Date('2026-01-01'),
+    lastUsedAt: new Date('2026-01-02'),
+    expiresAt: new Date('2026-04-01'),
+    ...over,
+  };
+}
+
 describe('SessionService.listForConsumer', () => {
   it('maps rows to summaries with ISO strings and no token hash', async () => {
-    const { db } = makeFakeDb({
-      listRows: [
-        {
-          id: 's1',
-          merchantDisplayName: 'Acme Store',
-          merchantId: 'm_1',
-          merchantCategory: 'food_drink',
-          merchantLogoUpdatedAt: new Date('2026-01-03'),
-          createdAt: new Date('2026-01-01'),
-          lastUsedAt: new Date('2026-01-02'),
-          expiresAt: new Date('2026-04-01'),
-        },
-      ],
-    });
+    const { db } = makeFakeDb({ listRows: [listRow()] });
     const { service } = makeService({ db });
 
     const summaries = await service.listForConsumer('c1');
@@ -378,23 +380,89 @@ describe('SessionService.listForConsumer', () => {
     expect(summaries[0].createdAt).toBe(new Date('2026-01-01').toISOString());
     expect(summaries[0]).not.toHaveProperty('tokenHash');
   });
+
+  it('lists a Merchant once however many browsers hold a Session with it', async () => {
+    const { db } = makeFakeDb({
+      listRows: [
+        listRow({
+          id: 'laptop',
+          merchantDisplayName: 'Prydd Shop',
+          merchantId: 'm_shop',
+          createdAt: new Date('2026-01-01'),
+          lastUsedAt: new Date('2026-01-05'),
+          expiresAt: new Date('2026-04-01'),
+        }),
+        listRow({ id: 'other', merchantId: 'm_other' }),
+        listRow({
+          id: 'phone',
+          merchantDisplayName: 'Prydd Shop',
+          merchantId: 'm_shop',
+          createdAt: new Date('2026-01-02'),
+          lastUsedAt: new Date('2026-01-09'),
+          expiresAt: new Date('2026-04-02'),
+        }),
+        listRow({
+          id: 'tablet',
+          merchantDisplayName: 'Prydd Shop',
+          merchantId: 'm_shop',
+          createdAt: new Date('2026-01-03'),
+          lastUsedAt: new Date('2026-01-04'),
+          expiresAt: new Date('2026-04-03'),
+        }),
+      ],
+    });
+    const { service } = makeService({ db });
+
+    const summaries = await service.listForConsumer('c1');
+
+    expect(summaries.map((s) => s.merchantDisplayName)).toEqual([
+      'Prydd Shop',
+      'Acme Store',
+    ]);
+    expect(summaries[0]).toMatchObject({
+      id: 'phone',
+      createdAt: new Date('2026-01-01').toISOString(),
+      lastUsedAt: new Date('2026-01-09').toISOString(),
+      expiresAt: new Date('2026-04-03').toISOString(),
+    });
+  });
 });
 
 describe('SessionService.revoke', () => {
-  it('revokes an owned session, clears the store, and publishes session.revoked', async () => {
-    const { db } = makeFakeDb({ sessionUpdates: [[{ id: 's1' }]] });
+  it("revokes every Session with the named Session's Merchant, clearing and announcing each", async () => {
+    const { db } = makeFakeDb({
+      sessionSelects: [[{ merchantId: 'm1' }]],
+      sessionUpdates: [[{ id: 's1' }, { id: 's2' }, { id: 's3' }]],
+    });
     const { service, clear, events } = makeService({ db });
 
     await service.revoke('c1', 's1');
 
-    expect(clear).toHaveBeenCalledWith('s1');
-    expect(events).toHaveLength(1);
-    expect(events[0].topic).toBe('session.revoked');
-    expect(events[0].correlationId).toBe('s1');
+    expect(clear.mock.calls).toEqual([['s1'], ['s2'], ['s3']]);
+    expect(events.map((e) => [e.topic, e.key, e.payload])).toEqual(
+      ['s1', 's2', 's3'].map((id) => [
+        'session.revoked',
+        id,
+        { sessionId: id, consumerId: 'c1', merchantId: 'm1' },
+      ]),
+    );
+  });
+
+  it('succeeds quietly when the Merchant has no live Session left to revoke', async () => {
+    const { db } = makeFakeDb({
+      sessionSelects: [[{ merchantId: 'm1' }]],
+      sessionUpdates: [[]],
+    });
+    const { service, clear, events } = makeService({ db });
+
+    await service.revoke('c1', 's1');
+
+    expect(clear).not.toHaveBeenCalled();
+    expect(events).toHaveLength(0);
   });
 
   it('throws SESSION_NOT_FOUND for a non-owned or absent session', async () => {
-    const { db } = makeFakeDb({ sessionUpdates: [[]] });
+    const { db } = makeFakeDb({ sessionSelects: [[]] });
     const { service } = makeService({ db });
     await expect(service.revoke('c1', 'ghost')).rejects.toMatchObject({
       code: 'SESSION_NOT_FOUND',

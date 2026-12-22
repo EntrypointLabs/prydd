@@ -100,11 +100,11 @@ jobs:
           PAYMENT_ATOMICITY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
         run: npm run test:e2e -- --runInBand payment-atomicity
 
-      - name: Verify support requests and feedback against PostgreSQL
+      - name: Verify support requests, feedback and Connected Merchants against PostgreSQL
         working-directory: apps/backend
         env:
           CONSUMER_PG_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
-        run: npm test -- --runInBand --forceExit src/db
+        run: npm test -- --runInBand --forceExit src/db src/session/session.pg.spec.ts
 
   sdk:
     runs-on: ubuntu-latest

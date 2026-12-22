@@ -147,6 +147,7 @@ _Avoid_: withdrawal, off-ramp (in user-facing copy), settlement (as a synonym fo
 - A **Payment** flows from a **Consumer**'s **Account** to a **Merchant**'s settlement **Account**, approved through **Checkout**
 - A **Payment** is a **Spend** whose counterparty is a **Merchant**; it appears in the **Consumer**'s **Activities** like any other **Spend**
 - A **Session** binds one **Consumer** to one **Merchant** and lets repeat **Payments** skip the **Passkey** ceremony until it expires or is revoked
+- A **Consumer** holds one **Session** per browser that completed the ceremony with a **Merchant**; revoking that **Merchant** revokes all of them
 - A **Payout** moves settled **Payment** funds from a **Merchant**'s settlement **Account** to that **Merchant**'s bank account
 
 ## Example dialogue

@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { MERCHANT_CATEGORIES } from '../db/schema';
 
+/**
+ * A Connected Merchant: one entry per Merchant, summarising every live
+ * Session the Consumer holds with it.
+ */
 export const SessionSummarySchema = z.object({
+  /** The Merchant's most recently used Session; revoking it revokes them all. */
   id: z.string(),
   merchantDisplayName: z.string(),
   /** May 404 when the Merchant has no logo; the app then shows the category icon. */
