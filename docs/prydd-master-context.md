@@ -433,11 +433,11 @@ Three horizons. Nothing here should appear on a marketing site as available; lab
 - Sponsored network fees
 - Pay with Prydd: hosted checkout, merchant API, webhooks, refunds, the SDK, the internal operations console
 - Connected Merchants and Session revocation in the app
+- Prydd Plus: earned once a Consumer's confirmed sends reach $100, kept for good. Ten free transfers to new people a day instead of three, a 0.25% swap fee instead of 0.5%, and support emails marked for priority
 
 ### Next
 
 - **Prydd Card.** A virtual card to spend the balance anywhere, online and in store, addable to the phone for tap to pay, freezable instantly, with no top-up beforehand.
-- **Prydd Plus.** A membership for daily users: no network fees, shielded send and receive, a virtual bank account, and the Card included.
 - **Virtual bank account.** Send and receive ordinary bank transfers into and out of the Account.
 - **Earn deposits.** The position screen and the products are built; funding them is the remaining work.
 - **Hide my wallet.** Send and receive without revealing the Account address. The toggle exists; the mechanism behind it does not.
@@ -487,7 +487,7 @@ A marketing site must not contradict any line in this section.
 - **The app is in private beta, invite-only.** It is not generally available.
 - **No Squads Account has been created, provisioned or spent from on mainnet.** Every Account, provisioning run and Spend so far has been devnet or local. Mainnet is not untouched, though: the app defaults to mainnet (`apps/mobile/utils/cluster.ts`), and a real USDC deposit landed on a mainnet Privy wallet, which is what forced that default. Roughly 0.75 USDC from the dApp Store reviewer also sits on a mainnet Privy wallet awaiting the sweep. The first mainnet Account is a listed pre-launch step, not a done one.
 - **Prydd Card does not exist.** The screen is a preview of a promise. No card has been issued.
-- **Prydd Plus does not exist.** Same.
+- **Prydd Plus is earned, not bought, and is small today.** Its perks are the three above and nothing else. Priority support means the team answers emails marked Plus first; there is no response-time promise. App builds from before Plus still charge members the 0.5% swap fee until they update.
 - **Earn deposits do not work.** The position reads correctly and there is no way to fund it.
 - **Hide my wallet does not work.** The toggle renders and there is nothing behind it.
 - **Swap has not moved real money yet.** It executes from the Account's vault through Jupiter under the two-key policy, and that is proven against the deployed programs locally, not on mainnet. An Account provisioned before Jupiter joined the policy's allowlist turns Swap on with one confirmation and the 24 hour delay. Only SOL and USDC can be picked on the swap screen. Token-2022 assets can be bought but not sold.

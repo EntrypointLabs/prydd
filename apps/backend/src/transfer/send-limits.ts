@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
 import { and, count, eq, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
+import { PlusModule } from '../plus/plus.module';
+import { PlusService } from '../plus/plus.service';
 
 const REFUSAL_STATUS = {
   SENDS_BLOCKED: HttpStatus.FORBIDDEN,
@@ -39,6 +41,8 @@ export class SendRefusedError extends HttpException {
  */
 export const SEND_LIMITS = {
   newRecipientsPerDay: 3,
+  /** Prydd Plus: free sends to new people, with the fee only past these. */
+  plusNewRecipientsPerDay: 10,
   newBankDepositsPerDay: 20,
   sendsPerMinute: 3,
   sendsPerHour: 15,
@@ -83,7 +87,10 @@ type Executor = Pick<DbService['client'], 'select'>;
 export class SendLimitsService {
   private readonly logger = new Logger(SendLimitsService.name);
 
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly plus: PlusService,
+  ) {}
 
   async assertAllowed(userId: string, send: Send): Promise<void> {
     await this.check(this.db.client, userId, send);
@@ -221,9 +228,6 @@ export class SendLimitsService {
   ): Promise<boolean> {
     const since = this.within(DAY_MS);
     const opened = eq(sponsoredSends.opensAccount, true);
-    const limit = bankDeposit
-      ? SEND_LIMITS.newBankDepositsPerDay
-      : SEND_LIMITS.newRecipientsPerDay;
     const mine = await this.sent(
       db,
       and(
@@ -233,6 +237,16 @@ export class SendLimitsService {
         eq(sponsoredSends.bankDeposit, bankDeposit),
       ),
     );
+    const limit = bankDeposit
+      ? SEND_LIMITS.newBankDepositsPerDay
+      : mine >= SEND_LIMITS.newRecipientsPerDay &&
+          // On the caller's executor: inside the reservation that is the
+          // connection already holding the send lock, and asking the pool for
+          // another while every other reservation waits on that lock can
+          // starve it.
+          (await this.plus.isMember(userId, db))
+        ? SEND_LIMITS.plusNewRecipientsPerDay
+        : SEND_LIMITS.newRecipientsPerDay;
     if (mine >= limit) return true;
     if (bankDeposit) return false;
     const everyones = await this.sent(
@@ -273,6 +287,7 @@ export class SponsoredSendGuard implements CanActivate {
 }
 
 @Module({
+  imports: [PlusModule],
   providers: [SendLimitsService, SponsoredSendGuard],
   exports: [SendLimitsService, SponsoredSendGuard],
 })

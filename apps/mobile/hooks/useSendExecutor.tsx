@@ -9,6 +9,7 @@ import { useEmbeddedSolanaWallet } from "@privy-io/expo";
 import { Buffer } from "buffer";
 import { toByteArray, fromByteArray } from "base64-js";
 import { useAccount, ACCOUNT_QUERY_KEY } from "@/hooks/useAccount";
+import { PLUS_QUERY_KEY } from "@/utils/plus";
 import { sendRefusal } from "@/utils/sendRefusal";
 import { settleTransferInFeed } from "@/utils/transferFeed";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
@@ -222,6 +223,8 @@ function invalidateAfterCryptoSend(queryClient: QueryClient) {
   // What is left of the daily limit went down with this send, and it is
   // what the amount screen warns from.
   queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY });
+  // A confirmed send can be the one that crosses into Plus.
+  queryClient.invalidateQueries({ queryKey: PLUS_QUERY_KEY });
 }
 
 export function useSendExecutor() {

@@ -167,6 +167,24 @@ export function minimumAmountOut(
   return (quotedAmountOut * BigInt(10_000 - slippageBps)) / 10_000n;
 }
 
+/** Prydd's cut of a swap, in basis points of what the swap is sure to pay. */
+export const SWAP_FEE_BPS = 50n;
+
+/** The cut for a Prydd Plus member. */
+export const PLUS_SWAP_FEE_BPS = 25n;
+
+/**
+ * The fee on a swap, taken from the least it can settle at so the vault always
+ * holds enough to pay it. The server and the phone both work this out, and the
+ * phone refuses a swap that charges any other figure.
+ */
+export function swapFee(
+  minimumAmountOutRaw: bigint,
+  bps: bigint = SWAP_FEE_BPS,
+): bigint {
+  return (minimumAmountOutRaw * bps) / 10_000n;
+}
+
 /**
  * Part of what a swap receives, paid on from the vault in the same
  * transaction, as selling a token for naira pays the payout partner.

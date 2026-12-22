@@ -1,3 +1,4 @@
+import { userMessage } from "@/utils/userError";
 import { PendingChangeModal } from "@/components/ui/organisms/modals/PendingChangeModal";
 import {
   usePendingAccountChanges,
@@ -68,7 +69,10 @@ export function PendingChangeNotice() {
       rejecting={reject.isPending}
       error={
         reject.isError
-          ? "We could not reject that change. Check your connection and try again."
+          ? userMessage(
+              reject.error,
+              "We couldn't stop that change. Check your connection and try again."
+            )
           : null
       }
       onReject={() =>

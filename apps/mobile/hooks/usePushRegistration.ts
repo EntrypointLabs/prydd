@@ -40,7 +40,16 @@ const PAYMENT_APPROVAL_KIND = "payment_approval";
 const PENDING_CHANGE_KIND = "pending_change";
 const DEVICE_LINK_KIND = "device_link";
 const SCHEDULED_KIND = "scheduled";
+const CAMPAIGN_KIND = "campaign";
 const HOME = "/(tabs)";
+
+/**
+ * The screens a campaign push may name, mirroring the server's CampaignScreen.
+ * A screen this build does not know lands home.
+ */
+const CAMPAIGN_SCREENS: Record<string, string> = {
+  earn: "/earn",
+};
 
 function noticeKind(
   notification: Notifications.Notification | undefined
@@ -60,6 +69,15 @@ function noticeReference(
   return typeof data?.reference === "string" ? data.reference : undefined;
 }
 
+function noticeScreen(
+  notification: Notifications.Notification | undefined
+): string | undefined {
+  const data = notification?.request.content.data as
+    | Record<string, unknown>
+    | undefined;
+  return typeof data?.screen === "string" ? data.screen : undefined;
+}
+
 /**
  * A notification that arrives while the Consumer is looking at the app is
  * handled by the in-app toast instead, so the OS banner is suppressed. Two
@@ -69,12 +87,16 @@ function noticeReference(
  * announces it as it arrives, the home banner and the Activity row only appear
  * on the next poll, and the person it is about is standing at a checkout. That
  * one gets the banner and a sound.
+ *
+ * A campaign has no toast either, so it keeps its banner, but without the
+ * sound: a greeting is not worth interrupting someone already in the app.
  */
 Notifications.setNotificationHandler({
   handleNotification: (notification) => {
-    const needsApproval = noticeKind(notification) === PAYMENT_APPROVAL_KIND;
+    const kind = noticeKind(notification);
+    const needsApproval = kind === PAYMENT_APPROVAL_KIND;
     return Promise.resolve({
-      shouldShowBanner: needsApproval,
+      shouldShowBanner: needsApproval || kind === CAMPAIGN_KIND,
       shouldShowList: true,
       shouldPlaySound: needsApproval,
       shouldSetBadge: false,
@@ -87,7 +109,9 @@ Notifications.setNotificationHandler({
  *
  * `useLastNotificationResponse` rather than a listener, because the tap that
  * matters most is the one that launched the app from cold: a listener
- * registered during that launch has already missed it.
+ * registered during that launch has already missed it. The hook keeps
+ * returning that tap until it is cleared, so it is cleared once handled: left
+ * in place, a remount or a later launch would open it and count it again.
  */
 export function useNotificationRouting() {
   const response = Notifications.useLastNotificationResponse();
@@ -95,8 +119,16 @@ export function useNotificationRouting() {
 
   useEffect(() => {
     if (!response) return;
+    Notifications.clearLastNotificationResponse();
     const kind = noticeKind(response.notification);
-    analytics.track("notification_opened", { kind: kind ?? "unknown" });
+    const campaign =
+      kind === CAMPAIGN_KIND
+        ? noticeReference(response.notification)
+        : undefined;
+    analytics.track("notification_opened", {
+      kind: kind ?? "unknown",
+      ...(campaign ? { campaign } : {}),
+    });
 
     // The approval takeover sits above every screen, so there is nowhere to
     // navigate: name the Payment and let it come forward once the list (fetched
@@ -128,6 +160,12 @@ export function useNotificationRouting() {
     }
     if (kind === SCHEDULED_KIND && reference) {
       router.push(`/scheduled/${encodeURIComponent(reference)}` as never);
+      return;
+    }
+
+    if (kind === CAMPAIGN_KIND) {
+      const screen = noticeScreen(response.notification);
+      router.push(((screen && CAMPAIGN_SCREENS[screen]) ?? HOME) as never);
       return;
     }
 

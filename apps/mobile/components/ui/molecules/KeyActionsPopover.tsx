@@ -20,6 +20,11 @@ interface KeyActionsPopoverProps {
    * offer a delete.
    */
   onChange?: () => void;
+  /**
+   * Present while this key's change still needs the Consumer's own approval,
+   * which is finished here rather than by a prompt on opening the app.
+   */
+  onFinish?: () => void;
   /** Absent when this key cannot be removed, so no row is offered. */
   onDelete?: () => void;
   /**
@@ -40,6 +45,7 @@ export function KeyActionsPopover({
   onInfo,
   onExplorer,
   onChange,
+  onFinish,
   onDelete,
   deleteLabel = "Delete key",
 }: KeyActionsPopoverProps) {
@@ -86,6 +92,13 @@ export function KeyActionsPopover({
             icon="create-outline"
             label="Change email"
             onPress={pick(onChange)}
+          />
+        )}
+        {onFinish && (
+          <Row
+            icon="checkmark-circle-outline"
+            label="Finish approving"
+            onPress={pick(onFinish)}
           />
         )}
         {onDelete && (

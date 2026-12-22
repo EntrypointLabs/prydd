@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { SupportTopic } from '../db/schema';
 import { MAILER, type Mailer } from '../mail/mail.interface';
+import { PlusService } from '../plus/plus.service';
 import type {
   CreateSupportRequest,
   CreateSupportRequestResponse,
@@ -41,6 +42,7 @@ export class SupportService {
     config: ConfigService,
     @Inject(SUPPORT_REQUEST_STORE) private readonly store: SupportRequestStore,
     @Inject(MAILER) private readonly mailer: Mailer,
+    private readonly plus: PlusService,
   ) {
     this.inbox = config.get<string>('SUPPORT_INBOX_EMAIL') ?? '';
   }
@@ -93,9 +95,14 @@ export class SupportService {
   ): Promise<void> {
     if (!this.inbox) return;
     try {
+      // Prydd Plus promises members a reply first, so the inbox has to show
+      // who they are before anyone opens the message.
+      const member = await this.plus
+        .isMember(request.userId)
+        .catch(() => false);
       await this.mailer.send({
         to: this.inbox,
-        subject: `Support request: ${TOPIC_LABELS[request.topic]}`,
+        subject: `${member ? '[Plus] ' : ''}Support request: ${TOPIC_LABELS[request.topic]}`,
         // What we know comes first and the message last, so nothing the
         // Consumer typed can pass for one of the lines above it.
         text: [

@@ -36,6 +36,9 @@ import { useToast } from "@/contexts/ToastContext";
 import { useNotificationPreference } from "@/hooks/usePushRegistration";
 import { usePalette } from "@/hooks/usePalette";
 import { requestHomeTour } from "@/components/tour/targets";
+import { PlusCard } from "@/components/plus/PlusCard";
+import { PLUS_PITCH } from "@/constants/Plus";
+import { usePlus } from "@/hooks/usePlus";
 
 const PRYDD_TWITTER_URL = "https://x.com/pryddfinance";
 const PRIVACY_POLICY_URL = "https://www.prydd.co/legal/privacy-policy";
@@ -78,6 +81,7 @@ export default function SettingsScreen() {
   // reads the theme directly.
   const colorful = useColorfulTheme();
   const S = useSurfaceFor(colorful);
+  const plusMember = usePlus().data?.member === true;
   const palette = usePalette();
   const { logout, user } = useAuth();
   const { name: walletName, setName: setWalletName } = useWalletName();
@@ -257,7 +261,11 @@ export default function SettingsScreen() {
                 )}
                 activeOpacity={0.9}
                 accessibilityRole="button"
-                accessibilityLabel="Learn about Prydd Plus"
+                accessibilityLabel={
+                  plusMember
+                    ? "Prydd Plus, your perks"
+                    : "Learn about Prydd Plus"
+                }
                 onPress={() => {
                   analytics.track("feature_opened", {
                     feature: "plus",
@@ -267,15 +275,15 @@ export default function SettingsScreen() {
                 }}
               >
                 <View className="flex-row items-center">
-                  <View className="mr-3 h-8 w-8 items-center justify-center">
-                    <Ionicons name="sparkles" size={20} color="white" />
+                  <View className="mr-3">
+                    <PlusCard width={34} />
                   </View>
                   <View>
                     <Typography weight="700" className="text-sm text-white">
-                      Get Prydd Plus
+                      {plusMember ? "Prydd Plus" : "Get Prydd Plus"}
                     </Typography>
                     <Typography className="text-xs text-gray-400">
-                      Earn more, pay less
+                      {plusMember ? "Your perks are on" : PLUS_PITCH}
                     </Typography>
                   </View>
                 </View>

@@ -16,6 +16,7 @@ import { MerchantPortalController } from '../src/merchant/merchant-portal.contro
 import { MerchantIdentityService } from '../src/merchant/merchant-identity.service';
 import { MerchantOwnerService } from '../src/merchant/merchant-owner.service';
 import { MerchantAuditService } from '../src/merchant/merchant-audit.service';
+import { MerchantLogoService } from '../src/merchant/merchant-logo.service';
 import { KeyIssuanceService } from '../src/merchant/key-issuance.service';
 import { SettlementProvisioningService } from '../src/settlement/settlement-provisioning.service';
 import { DbService } from '../src/db/db.service';
@@ -93,6 +94,7 @@ const databaseUrl = process.env.MERCHANT_PROFILE_TEST_DATABASE_URL;
           },
           MerchantOwnerService,
           MerchantAuditService,
+          MerchantLogoService,
           KeyIssuanceService,
           ApiKeyGuard,
           { provide: SettlementProvisioningService, useValue: {} },

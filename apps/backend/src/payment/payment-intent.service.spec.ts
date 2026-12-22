@@ -1,5 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { DbService } from '../db/db.service';
+import { IdleJobGate } from '../db/idle-job-gate';
 import type {
   EventPublisher,
   PlatformEvent,
@@ -147,7 +148,12 @@ describe('PaymentIntentService.create', () => {
     const intent = intentRow({ id: 'pi_abc' });
     const db = makeFakeDb({ merchants: [merchantRow()], intentInsert: intent });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     const result = await service.create({
       merchantId: 'm1',
@@ -171,7 +177,12 @@ describe('PaymentIntentService.create', () => {
       intentSelects: [[existing]],
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     const result = await service.create({
       merchantId: 'm1',
@@ -188,7 +199,12 @@ describe('PaymentIntentService.create', () => {
   it('rejects an unknown merchant', async () => {
     const db = makeFakeDb({ merchants: [] });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await expect(
       service.create({
         merchantId: 'ghost',
@@ -204,7 +220,12 @@ describe('PaymentIntentService.create', () => {
       merchants: [merchantRow({ status: 'suspended' })],
     });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await expect(
       service.create({
         merchantId: 'm1',
@@ -218,7 +239,12 @@ describe('PaymentIntentService.create', () => {
   it('rejects a non-positive amount', async () => {
     const db = makeFakeDb({ merchants: [merchantRow()] });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await expect(
       service.create({
         merchantId: 'm1',
@@ -239,7 +265,12 @@ describe('PaymentIntentService.create', () => {
       intentInsertError: pgError('23505'),
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     const result = await service.create({
       merchantId: 'm1',
@@ -265,7 +296,12 @@ describe('PaymentIntentService.create', () => {
       intentSelects: [[], [legacy]],
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     const result = await service.create({
       merchantId: 'm1',
@@ -285,7 +321,12 @@ describe('PaymentIntentService.transition', () => {
     const updated = intentRow({ status: 'authorized' });
     const db = makeFakeDb({ intentUpdates: [[updated]] });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     const row = await service.transition('pi_1', 'created', 'authorized');
     expect(row.status).toBe('authorized');
   });
@@ -296,7 +337,12 @@ describe('PaymentIntentService.transition', () => {
       intentSelects: [[intentRow({ status: 'authorized' })]],
     });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await expect(
       service.transition('pi_1', 'created', 'authorized'),
     ).rejects.toMatchObject({ code: 'INTENT_STATE_CONFLICT' });
@@ -305,7 +351,12 @@ describe('PaymentIntentService.transition', () => {
   it('throws INTENT_NOT_FOUND when the intent is absent', async () => {
     const db = makeFakeDb({ intentUpdates: [[]], intentSelects: [[]] });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await expect(
       service.transition('pi_x', 'created', 'authorized'),
     ).rejects.toMatchObject({ code: 'INTENT_NOT_FOUND' });
@@ -318,7 +369,12 @@ describe('PaymentIntentService.expireStale', () => {
       intentUpdates: [[{ id: 'pi_1' }, { id: 'pi_2' }]],
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     await service.expireStale();
 
@@ -331,9 +387,51 @@ describe('PaymentIntentService.expireStale', () => {
   it('publishes nothing when no intents are stale', async () => {
     const db = makeFakeDb({ intentUpdates: [[]] });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await service.expireStale();
     expect(events).toHaveLength(0);
+  });
+
+  it('is next due when the earliest open intent expires', async () => {
+    const nextExpiry = new Date('2026-12-17T22:30:00Z');
+    const db = makeFakeDb({
+      intentUpdates: [[{ id: 'pi_1' }]],
+      intentSelects: [[{ nextExpiry } as unknown as IntentRow]],
+    });
+    const { publisher } = makePublisher();
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
+    await expect(service.expireStale()).resolves.toEqual({
+      acted: true,
+      nextDueAt: nextExpiry,
+    });
+  });
+
+  it('has nothing due when no intent is open', async () => {
+    const db = makeFakeDb({
+      intentUpdates: [[]],
+      intentSelects: [[{ nextExpiry: null } as unknown as IntentRow]],
+    });
+    const { publisher } = makePublisher();
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
+    await expect(service.expireStale()).resolves.toEqual({
+      acted: false,
+      nextDueAt: null,
+    });
   });
 });
 
@@ -341,7 +439,12 @@ describe('PaymentIntentService.findById', () => {
   it('throws INTENT_NOT_FOUND for an absent intent', async () => {
     const db = makeFakeDb({ intentSelects: [[]] });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
     await expect(service.findById('pi_x')).rejects.toMatchObject({
       code: 'INTENT_NOT_FOUND',
     });
@@ -359,6 +462,7 @@ describe('PaymentIntentService.listAwaitingApproval', () => {
       db,
       { getOrThrow } as unknown as ConfigService,
       publisher,
+      new IdleJobGate(db),
     );
 
     await expect(service.listAwaitingApproval('u_1')).resolves.toHaveLength(1);
@@ -390,7 +494,12 @@ describe('PaymentIntentService.onModuleInit', () => {
       getOrThrow: () => 'mainnet',
     } as unknown as ConfigService;
 
-    await new PaymentIntentService(db, mainnetConfig, publisher).onModuleInit();
+    await new PaymentIntentService(
+      db,
+      mainnetConfig,
+      publisher,
+      new IdleJobGate(db),
+    ).onModuleInit();
 
     const written = set.mock.calls[0][0] as {
       executionCluster: string;
@@ -417,7 +526,12 @@ describe('PaymentIntentService.declineApproval', () => {
       intentUpdates: [[deferred({ status: 'canceled' })]],
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     const row = await service.declineApproval('pi_1', 'u_1');
 
@@ -437,7 +551,12 @@ describe('PaymentIntentService.declineApproval', () => {
       intentSelects: [[deferred({ status: 'canceled' })]],
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     const row = await service.declineApproval('pi_1', 'u_1');
 
@@ -455,7 +574,12 @@ describe('PaymentIntentService.declineApproval', () => {
       intentUpdates: [[]],
     });
     const { publisher, events } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     await expect(service.declineApproval('pi_1', 'u_1')).rejects.toMatchObject({
       code: 'INTENT_STATE_CONFLICT',
@@ -468,7 +592,12 @@ describe('PaymentIntentService.declineApproval', () => {
       intentSelects: [[deferred({ consumerId: 'u_2' })]],
     });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     await expect(service.declineApproval('pi_1', 'u_1')).rejects.toMatchObject({
       code: 'INTENT_NOT_FOUND',
@@ -481,7 +610,12 @@ describe('PaymentIntentService.declineApproval', () => {
       intentSelects: [[deferred({ approvalDeferredAt: null })]],
     });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     await expect(service.declineApproval('pi_1', 'u_1')).rejects.toMatchObject({
       code: 'INTENT_NOT_FOUND',
@@ -493,7 +627,12 @@ describe('PaymentIntentService.declineApproval', () => {
       intentSelects: [[deferred({ expiresAt: new Date(Date.now() - 1000) })]],
     });
     const { publisher } = makePublisher();
-    const service = new PaymentIntentService(db, config, publisher);
+    const service = new PaymentIntentService(
+      db,
+      config,
+      publisher,
+      new IdleJobGate(db),
+    );
 
     await expect(service.declineApproval('pi_1', 'u_1')).rejects.toMatchObject({
       code: 'INTENT_EXPIRED',

@@ -11,7 +11,8 @@ import { Pop, Rise } from "@/components/ui/motion";
 /**
  * The one way the app says something failed, on any page: the error
  * illustration, a fixed headline, a plain sentence about what went wrong, and
- * a way forward. `onRetry` adds Try again above Close.
+ * a way forward. `onRetry` adds Try again above Close. Without `onClose` there
+ * is nowhere to close to, as at launch, and only Try again is offered.
  */
 export function ErrorState({
   message = "We could not finish that. Check your connection and try again.",
@@ -20,7 +21,7 @@ export function ErrorState({
 }: {
   message?: string;
   onRetry?: () => void;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   return (
@@ -53,11 +54,13 @@ export function ErrorState({
       </View>
       <View className="gap-3">
         {onRetry ? <PillButton title="Try again" onPress={onRetry} /> : null}
-        <PillButton
-          title="Close"
-          tone={onRetry ? "quiet" : "solid"}
-          onPress={onClose}
-        />
+        {onClose ? (
+          <PillButton
+            title="Close"
+            tone={onRetry ? "quiet" : "solid"}
+            onPress={onClose}
+          />
+        ) : null}
       </View>
     </View>
   );
