@@ -82,6 +82,14 @@ _Avoid_: transaction state, tx status
 A **Send** set up now to go out on a later date, once or on repeat (daily, weekly, monthly). Each payment is a **Spend** the **Consumer** approved in advance, and each appears in **Activity** when it goes out. To a bank, it is a reminder on the day instead, approved then at that day's rate. The Do more name; "scheduled payment" is fine in a sentence.
 _Avoid_: recurring payment, standing order, direct debit, autopay
 
+**Time lock**:
+A **Consumer**'s own rule that **Sends** from an amount they pick wait 1, 6 or 24 hours before going out. A day's **Sends** count together. Making it stricter is instant; weakening it or turning it off takes 24 hours. While one is on, bank **Sends** that large are refused, because they cannot wait. Lives in settings.
+_Avoid_: delay, cooldown, withdrawal lock, timelock
+
+**Held payment**:
+A single **Send** waiting to go out, because of a **Time lock** or because the **Consumer** chose to wait. The **Consumer** has already approved it and can cancel it until it goes. It is free, unlike a **Scheduled transfer**.
+_Avoid_: pending payment, delayed transfer, escrow
+
 **Receive**:
 The umbrella concept for any inflow to a **Consumer**'s **Account** — from another **Consumer**, an on-ramp (card → USDC), a bank deposit, or an external crypto wallet. One word covers all sources; the **Consumer** does not distinguish "top up" from "deposit" from "incoming P2P".
 _Avoid_: top up, deposit, fund, add cash, incoming
