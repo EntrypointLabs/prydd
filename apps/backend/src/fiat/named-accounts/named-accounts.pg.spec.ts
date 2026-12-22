@@ -152,6 +152,14 @@ describePg('NamedAccountsService (Postgres)', () => {
       )
     ).rows;
 
+  async function entryStatus(id: string) {
+    const { rows } = await pool.query<{ status: string }>(
+      'SELECT status FROM fiat_named_account_entries WHERE provider_transaction_id = $1',
+      [id],
+    );
+    return rows[0]?.status ?? null;
+  }
+
   async function accountRow() {
     const [row] = await db.select().from(schema.fiatNamedAccounts);
     return row;
@@ -373,26 +381,52 @@ describePg('NamedAccountsService (Postgres)', () => {
     expect((await entries()).length).toBe(651);
   }, 30_000);
 
-  it('reads back to the payment a webhook names', async () => {
+  it('finds a payment a webhook names however far down the list it is', async () => {
     await service.open('ada');
-    transactions = history(60);
+    transactions = history(700);
     await service.scheduledCatchUp();
-    transactions[45] = { ...transactions[45], status: 'REVERSED' };
+    await service.scheduledCatchUp();
+    expect((await entries()).length).toBe(700);
+    transactions[650] = { ...transactions[650], status: 'REVERSED' };
     paj.listVirtualAccountTransactions.mockClear();
 
     await service.applyHook({
       event: 'virtual_account.withdrawal_updated',
       externalUserId: 'ext_ada',
+      transactionId: 'tx_650',
+    });
+
+    expect(paj.listVirtualAccountTransactions).toHaveBeenCalledTimes(1);
+    expect(await entryStatus('tx_650')).toBe('reversed');
+  }, 30_000);
+
+  it('looks where the webhook says for a payment not held yet', async () => {
+    await service.open('ada');
+    transactions = history(700);
+
+    await service.applyHook({
+      event: 'virtual_account.credited',
+      externalUserId: 'ext_ada',
+      transactionId: 'tx_650',
+      time: transactions[650].time,
+    });
+
+    expect(paj.listVirtualAccountTransactions).toHaveBeenCalledTimes(1);
+    expect(await entryStatus('tx_650')).toBe('successful');
+  });
+
+  it('reads newest first for a payment it has no time for', async () => {
+    await service.open('ada');
+    transactions = history(60);
+
+    await service.applyHook({
+      event: 'virtual_account.credited',
+      externalUserId: 'ext_ada',
       transactionId: 'tx_45',
     });
 
     expect(paj.listVirtualAccountTransactions).toHaveBeenCalledTimes(2);
-    const [{ status }] = (
-      await pool.query<{ status: string }>(
-        `SELECT status FROM fiat_named_account_entries WHERE provider_transaction_id = 'tx_45'`,
-      )
-    ).rows;
-    expect(status).toBe('reversed');
+    expect(await entryStatus('tx_45')).toBe('successful');
   });
 
   it('reads one page for a webhook that names no payment', async () => {

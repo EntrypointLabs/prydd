@@ -26,6 +26,8 @@ const MAX_PAGES = 20;
  * pick up payments whose status changed since, such as a reversal.
  */
 const RECHECK_MS = 7 * 24 * 60 * 60_000;
+/** How far either side of a payment's time a webhook looks for it. */
+const LOCATE_MS = 60_000;
 /** A balance read this recently is shown without asking PAJ again. */
 const BALANCE_FRESH_MS = 30_000;
 const CATCH_UP_BATCH = 500;
@@ -129,7 +131,12 @@ export class NamedAccountsService {
     }
     const transactionId =
       typeof body.transactionId === 'string' ? body.transactionId : null;
-    await this.recordUntilSeen(row, transactionId);
+    const sentAt = typeof body.time === 'string' ? new Date(body.time) : null;
+    await this.recordUntilSeen(
+      row,
+      transactionId,
+      sentAt && !Number.isNaN(sentAt.getTime()) ? sentAt : null,
+    );
     await this.refresh(row);
     return true;
   }
@@ -217,25 +224,65 @@ export class NamedAccountsService {
   }
 
   /**
-   * Reads newest first until it reaches the payment a webhook named, so a
-   * status change on an older payment is found too. With no payment named it
-   * reads one page; the hourly pass covers anything else.
+   * Finds the payment a webhook named, however far back it is: first in the
+   * minute around the time held for it here, or failing that the time the
+   * webhook gave, then newest first. The time only says where to look; what
+   * is recorded still comes from PAJ's list. With no payment named it reads
+   * one page; the hourly pass covers anything else.
    */
   async recordUntilSeen(
     row: AccountRow,
     transactionId: string | null,
+    sentAt: Date | null = null,
   ): Promise<void> {
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    if (!transactionId) {
+      await this.readUntilFound(row, {}, null, 1);
+      return;
+    }
+    const at = (await this.heldAt(row.id, transactionId)) ?? sentAt;
+    const around = at && {
+      from: new Date(at.getTime() - LOCATE_MS),
+      to: new Date(at.getTime() + LOCATE_MS),
+    };
+    if (around && (await this.readUntilFound(row, around, transactionId))) {
+      return;
+    }
+    await this.readUntilFound(row, {}, transactionId);
+  }
+
+  /** True once the named payment turned up. */
+  private async readUntilFound(
+    row: AccountRow,
+    range: { from?: Date; to?: Date },
+    transactionId: string | null,
+    pages = MAX_PAGES,
+  ): Promise<boolean> {
+    for (let page = 1; page <= pages; page++) {
       const list = await this.paj.listVirtualAccountTransactions(
         row.externalUserId,
-        { page, size: PAGE_SIZE },
+        { page, size: PAGE_SIZE, ...range },
       );
       await this.recordEntries(row.id, list.data);
-      if (!transactionId || list.data.some((tx) => tx.id === transactionId)) {
-        return;
-      }
-      if (list.data.length === 0 || page * PAGE_SIZE >= list.total) return;
+      if (list.data.some((tx) => tx.id === transactionId)) return true;
+      if (list.data.length === 0 || page * PAGE_SIZE >= list.total) break;
     }
+    return false;
+  }
+
+  private async heldAt(
+    accountId: string,
+    transactionId: string,
+  ): Promise<Date | null> {
+    const [held] = await this.db.client
+      .select({ occurredAt: fiatNamedAccountEntries.occurredAt })
+      .from(fiatNamedAccountEntries)
+      .where(
+        and(
+          eq(fiatNamedAccountEntries.accountId, accountId),
+          eq(fiatNamedAccountEntries.providerTransactionId, transactionId),
+        ),
+      );
+    return held?.occurredAt ?? null;
   }
 
   /**
