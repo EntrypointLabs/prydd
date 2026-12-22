@@ -161,13 +161,19 @@ const FULL_SCREEN_ROUTES = [
   "swap/payout",
   "link-phone",
   "devices/approve/[id]",
-  "plus/index",
 ] as const;
 
 const SLIDE_OVER = {
   animation: "slide_from_right",
   gestureEnabled: true,
   fullScreenGestureEnabled: true,
+} as const;
+
+// A full-screen cover, closed with its own X: a swipe down would fight the
+// page's scroll view for the same drag.
+const RISE = {
+  animation: "slide_from_bottom",
+  gestureEnabled: false,
 } as const;
 
 function AuthLayout() {
@@ -211,6 +217,17 @@ function AuthLayout() {
                 {FULL_SCREEN_ROUTES.map((name) => (
                   <Stack.Screen key={name} name={name} options={SLIDE_OVER} />
                 ))}
+                {/* A locked app icon hands over to Plus from a sheet that has
+                just slid away, so there it rises from below instead. */}
+                <Stack.Screen
+                  name="plus/index"
+                  options={({ route }) =>
+                    (route.params as { enter?: string } | undefined)?.enter ===
+                    "rise"
+                      ? RISE
+                      : SLIDE_OVER
+                  }
+                />
                 {/* Arrives on its own, so it fades in rather than sliding
                 from a place the Consumer never went. */}
                 <Stack.Screen

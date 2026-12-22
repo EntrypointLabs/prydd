@@ -86,10 +86,19 @@ export function CustomTabBar({
     : palette.dark
       ? palette.primary
       : "#0A0A0A";
+  // The settings stack's own state still says so while a full-screen page is
+  // pushed over the tabs, when the segments already name that page; without
+  // it the bar shows under that page for the first frames of its entrance.
+  const tab = state.routes[state.index];
+  const settingsPage =
+    tab?.name === "settings"
+      ? tab.state?.routes[tab.state.index ?? 0]?.name
+      : undefined;
   const isSettingsSubPage =
-    segments[0] === "(tabs)" &&
-    segments[1] === "settings" &&
-    segments[2] !== undefined;
+    (segments[0] === "(tabs)" &&
+      segments[1] === "settings" &&
+      segments[2] !== undefined) ||
+    (settingsPage !== undefined && settingsPage !== "index");
 
   React.useEffect(() => {
     fabOpacity.value = withTiming(isActionMenuVisible ? 0 : 1, {
