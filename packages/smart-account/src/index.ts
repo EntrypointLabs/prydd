@@ -126,6 +126,7 @@ export {
   AccountStateError,
   decodeAllowedPrograms,
   decodeProposal,
+  decodeSettings,
   decodeSpendingLimit,
   deriveProposalAddress,
   decodeFinishedProposal,

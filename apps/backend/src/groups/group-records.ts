@@ -5,6 +5,7 @@ import {
   count,
   desc,
   eq,
+  gte,
   inArray,
   isNull,
   ne,
@@ -143,6 +144,8 @@ export interface GroupRecords {
    * set up counts only for whoever started it. Absent means none.
    */
   countFor(userIds: string[]): Promise<Map<string, number>>;
+  /** Every group this Consumer started since then, closed ones included. */
+  startedSince(userId: string, since: Date): Promise<number>;
   create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
   /** The open groups this Consumer is still a member of, oldest first. */
   forUser(userId: string): Promise<Group[]>;
@@ -164,10 +167,19 @@ export interface GroupRecords {
   findPayment(groupId: string, paymentId: string): Promise<GroupPayment | null>;
   /** The existing row when one with the same signature was already written. */
   insertPayment(payment: NewGroupPayment): Promise<GroupPayment>;
-  /** False when the payment was no longer waiting. */
+  /**
+   * False when the payment was no longer waiting. One that turns out to have
+   * been sent is recorded as sent even if it had been written off.
+   */
   decide(paymentId: string, outcome: GroupOutcome): Promise<boolean>;
   /** The leaves still waiting, at most one per group. */
   openLeaves(groupIds: string[]): Promise<GroupLeave[]>;
+  /** Leaves asked for since then that have not taken effect. */
+  leavesAskedSince(
+    groupId: string,
+    userId: string,
+    since: Date,
+  ): Promise<{ group: number; user: number }>;
   /** The existing row when this leave was already written. */
   insertLeave(leave: {
     groupId: string;
@@ -177,11 +189,10 @@ export interface GroupRecords {
   }): Promise<GroupLeave | null>;
   confirmLeave(leaveId: string, by: string | null, at: Date): Promise<void>;
   /**
-   * The leave took effect: the member is out and every payment still waiting
-   * is cancelled, because changing who approves voids them on chain. The
-   * cancelled payments.
+   * The leave took effect: the member is out. The payments it voided are left
+   * to be read from the chain, since one of them may have been sent first.
    */
-  finishLeave(leave: GroupLeave, at: Date): Promise<GroupPayment[]>;
+  finishLeave(leave: GroupLeave, at: Date): Promise<void>;
   voidLeave(leaveId: string, at: Date): Promise<void>;
   /** Ends the group for everyone in it. The payments it cancelled. */
   close(groupId: string, at: Date): Promise<GroupPayment[]>;
@@ -234,6 +245,31 @@ export class DrizzleGroupRecords implements GroupRecords {
       )
       .groupBy(groupMembers.userId);
     return new Map(rows.map((r) => [r.userId, Number(r.n)]));
+  }
+
+  async startedSince(userId: string, since: Date) {
+    const [row] = await this.db.client
+      .select({ n: count() })
+      .from(groups)
+      .where(and(eq(groups.createdBy, userId), gte(groups.createdAt, since)));
+    return Number(row.n);
+  }
+
+  async leavesAskedSince(groupId: string, userId: string, since: Date) {
+    const rows = await this.db.client
+      .select({ groupId: groupLeaves.groupId, userId: groupLeaves.userId })
+      .from(groupLeaves)
+      .where(
+        and(
+          or(eq(groupLeaves.groupId, groupId), eq(groupLeaves.userId, userId)),
+          ne(groupLeaves.status, 'done'),
+          gte(groupLeaves.requestedAt, since),
+        ),
+      );
+    return {
+      group: rows.filter((r) => r.groupId === groupId).length,
+      user: rows.filter((r) => r.userId === userId).length,
+    };
   }
 
   create(group: NewGroup, members: NewGroupMember[]) {
@@ -385,7 +421,10 @@ export class DrizzleGroupRecords implements GroupRecords {
       .where(
         and(
           eq(groupPayments.id, paymentId),
-          eq(groupPayments.status, 'waiting'),
+          inArray(
+            groupPayments.status,
+            outcome.status === 'sent' ? ['waiting', 'cancelled'] : ['waiting'],
+          ),
         ),
       )
       .returning({ id: groupPayments.id });
@@ -461,7 +500,6 @@ export class DrizzleGroupRecords implements GroupRecords {
             isNull(groupMembers.leftAt),
           ),
         );
-      return this.cancelWaiting(leave.groupId, at);
     });
   }
 

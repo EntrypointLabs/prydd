@@ -256,10 +256,10 @@ describePg('Group records, on PostgreSQL', () => {
       confirmedBy: ada,
     });
 
-    const cancelled = await records.finishLeave(leave!, at);
-    expect(cancelled.map((p) => p.id)).toEqual([waiting.id]);
+    await records.finishLeave(leave!, at);
+    // It may have been sent just before, which only the chain can say.
     expect(await records.findPayment(id, waiting.id)).toMatchObject({
-      status: 'cancelled',
+      status: 'waiting',
     });
     expect(await records.findPayment(id, sent.id)).toMatchObject({
       status: 'sent',
@@ -299,6 +299,71 @@ describePg('Group records, on PostgreSQL', () => {
     expect((await records.countFor([ada])).get(ada)).toBeUndefined();
     // Closed, so not even the one who started it is held to emptying it.
     expect(await groupVaultsToEmpty(db.client, ada)).toEqual([]);
+  });
+
+  it('counts every group someone started, closed ones included', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const since = new Date(Date.now() - 86_400_000);
+    const { id } = await group([ada, bayo]);
+    await group([ada, bayo]);
+    await records.close(id, new Date());
+    expect(await records.startedSince(ada, since)).toBe(2);
+    expect(await records.startedSince(bayo, since)).toBe(0);
+    expect(
+      await records.startedSince(ada, new Date(Date.now() + 86_400_000)),
+    ).toBe(0);
+  });
+
+  it('counts the leaves that came to nothing, not the ones that took effect', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const first = await group([ada, bayo, chi]);
+    const second = await group([ada, bayo, chi]);
+    const now = new Date();
+    const since = new Date(now.getTime() - 86_400_000);
+    const ask = (groupId: string, userId: string, index: bigint, at = now) =>
+      records.insertLeave({
+        groupId,
+        userId,
+        transactionIndex: index,
+        requestedAt: at,
+      });
+    const old = await ask(first.id, chi, 4n, new Date(since.getTime() - 1000));
+    await records.voidLeave(old!.id, now);
+    const refused = await ask(first.id, chi, 5n);
+    await records.voidLeave(refused!.id, now);
+    const other = await ask(first.id, bayo, 6n);
+    await records.voidLeave(other!.id, now);
+    await ask(second.id, chi, 4n);
+    expect(await records.leavesAskedSince(first.id, chi, since)).toEqual({
+      group: 2,
+      user: 2,
+    });
+    const done = await ask(first.id, chi, 7n);
+    await records.finishLeave(done!, now);
+    expect(await records.leavesAskedSince(first.id, chi, since)).toEqual({
+      group: 2,
+      user: 2,
+    });
+  });
+
+  it('records a payment as sent even once it was written off', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id } = await group([ada, bayo]);
+    const row = await records.insertPayment(payment(id, ada, {}));
+    const at = new Date();
+    const decide = (status: 'cancelled' | 'sent' | 'declined') =>
+      records.decide(row.id, { status, decidedBy: bayo, at });
+    expect(await decide('cancelled')).toBe(true);
+    expect(await decide('declined')).toBe(false);
+    expect(await decide('sent')).toBe(true);
+    expect(await decide('cancelled')).toBe(false);
+    expect(await records.findPayment(id, row.id)).toMatchObject({
+      status: 'sent',
+    });
   });
 
   it('lists what left a group and what Prydd Accounts sent into it, newest first', async () => {

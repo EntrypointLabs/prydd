@@ -62,6 +62,8 @@ import {
 import {
   ACTIVITY_LIMIT,
   MOVEMENT_LIMIT,
+  GROUPS_STARTED,
+  LEAVES_ASKED,
   MAX_GROUPS_PER_USER,
   settledAs,
   shortAddress,
@@ -71,6 +73,8 @@ import {
 } from './groups';
 
 /** The seed comes from a counter every creator shares, so a lost race is retried. */
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
 const SEED_RETRIES = 3;
 
 /**
@@ -196,7 +200,7 @@ export class GroupsService {
         groups: [],
         movements: [],
         movementsCompleteAfter: null,
-        canCreate: true,
+        canCreate: await this.canStart(userId),
       };
     const leaving = new Map<string, Leaving>();
     const left = new Set<string>();
@@ -220,7 +224,7 @@ export class GroupsService {
         groups: [],
         movements: [],
         movementsCompleteAfter: null,
-        canCreate: true,
+        canCreate: await this.canStart(userId),
       };
     const ids = groups.map((g) => g.id);
     const [balances, others, memberCounts, moved, counts] = await Promise.all([
@@ -270,7 +274,9 @@ export class GroupsService {
       movementsCompleteAfter: moved.completeAfter?.toISOString() ?? null,
       // Counted the way creating one is checked: a group someone else is
       // still setting up does not use up this member's room.
-      canCreate: (counts.get(userId) ?? 0) < MAX_GROUPS_PER_USER,
+      canCreate:
+        (counts.get(userId) ?? 0) < MAX_GROUPS_PER_USER &&
+        (await this.canStart(userId)),
     };
   }
 
@@ -376,6 +382,12 @@ export class GroupsService {
             ? `${full.name} is already in ${MAX_GROUPS_PER_USER} groups.`
             : `You can be in up to ${MAX_GROUPS_PER_USER} groups.`,
           full.name ? { name: full.name } : {},
+        );
+
+      if (!(await this.canStart(userId)))
+        throw new GroupError(
+          'GROUP_LIMIT',
+          `You can start up to ${GROUPS_STARTED.max} groups every ${GROUPS_STARTED.days} days.`,
         );
 
       const created = await this.createOnChain(mine.primarySigner);
@@ -620,6 +632,12 @@ export class GroupsService {
           'Pay out what is in the group first, then you can close it.',
           { balanceRaw: balance.toString() },
         );
+      // What emptied the group may not have been saved as sent yet.
+      await this.reconcile(
+        group,
+        members,
+        await this.records.waiting(group.id),
+      );
       const cancelled = await this.records.close(group.id, new Date());
       this.logger.log(
         `group.closed group_id=${group.id} user_id=${userId} cancelled=${cancelled.length}`,
@@ -627,6 +645,7 @@ export class GroupsService {
       return { closed: true as const };
     }
 
+    await this.assertMayAskToLeave(userId, groupId);
     const settings = await this.chain.readSettings(group.settingsAddress);
     const onChain = new Set(settings.signers.map((s) => s.key.toBase58()));
     if (
@@ -663,6 +682,29 @@ export class GroupsService {
       lastValidBlockHeight: unsigned.lastValidBlockHeight,
       transactionIndex: transactionIndex.toString(),
     };
+  }
+
+  private async canStart(userId: string) {
+    const since = new Date(Date.now() - GROUPS_STARTED.days * DAY_MS);
+    return (
+      (await this.records.startedSince(userId, since)) < GROUPS_STARTED.max
+    );
+  }
+
+  private async assertMayAskToLeave(userId: string, groupId: string) {
+    const asked = await this.records.leavesAskedSince(
+      groupId,
+      userId,
+      new Date(Date.now() - LEAVES_ASKED.hours * HOUR_MS),
+    );
+    if (
+      asked.group >= LEAVES_ASKED.perGroup ||
+      asked.user >= LEAVES_ASKED.perUser
+    )
+      throw new GroupError(
+        'GROUP_LEAVE_LIMIT',
+        'This has been asked for too many times today. Try again tomorrow.',
+      );
   }
 
   /** Another member agreeing to a leave. Nobody can refuse one. */
@@ -795,6 +837,9 @@ export class GroupsService {
             opensAccount: pin.opensAccount,
           });
         }
+
+        if (pin.kind === 'leave')
+          await this.assertMayAskToLeave(userId, groupId);
 
         const signed = await this.chain.sign(signedTxBase64);
         sent = signed.signature;
@@ -945,13 +990,10 @@ export class GroupsService {
       await this.records.voidLeave(leave.id, at);
       return { members, leaving: null };
     }
-    const [settings, proposal] = await Promise.all([
-      this.chain.readSettings(group.settingsAddress),
-      this.chain.readSettingsProposal(
-        group.settingsAddress,
-        leave.transactionIndex,
-      ),
-    ]);
+    const { settings, proposal } = await this.chain.readSettingsChange(
+      group.settingsAddress,
+      leave.transactionIndex,
+    );
     if (!settings.signers.some((s) => s.key.toBase58() === leaver.signer)) {
       await this.completeLeave(group, leave, at);
       return { members: members.filter((m) => m !== leaver), leaving: null };
@@ -989,24 +1031,13 @@ export class GroupsService {
 
   /**
    * Changing who approves voids every payment waiting on the shared policy.
-   * Closing them only takes back the rent Prydd paid, so nobody waits on it.
+   * Each is settled from the chain the next time the group is read.
    */
   private async completeLeave(group: Group, leave: GroupLeave, at: Date) {
-    const cancelled = await this.records.finishLeave(leave, at);
+    await this.records.finishLeave(leave, at);
     this.logger.log(
-      `group.member_left group_id=${group.id} user_id=${leave.userId} cancelled=${cancelled.length}`,
+      `group.member_left group_id=${group.id} user_id=${leave.userId}`,
     );
-    const { shared } = deriveGroupPolicies(
-      new PublicKey(group.settingsAddress),
-      group.seats,
-    );
-    const indexes = cancelled.flatMap((p) =>
-      p.transactionIndex === null ? [] : [p.transactionIndex],
-    );
-    void (async () => {
-      for (const index of indexes)
-        await this.closeSettled(shared.toBase58(), index);
-    })();
   }
 
   /**
@@ -1304,33 +1335,36 @@ export class GroupsService {
       new PublicKey(group.settingsAddress),
       group.seats,
     );
-    const [proposals, stale] = await Promise.all([
-      this.chain.readProposals(
-        policy.toBase58(),
-        shared.map((p) => p.transactionIndex!),
-      ),
-      // Only a member leaving changes the shared policy, which voids what
-      // was waiting on it.
+    // Only a member leaving changes the shared policy, which voids what was
+    // waiting on it. Read first: a payment sent just before that has to show
+    // as sent by the time the proposals are read, not as void.
+    const stale =
       group.seats > members.length
-        ? this.chain.readStaleIndex(policy.toBase58())
-        : -1n,
-    ]);
+        ? await this.chain.readStaleIndex(policy.toBase58())
+        : -1n;
+    const proposals = await this.chain.readProposals(
+      policy.toBase58(),
+      shared.map((p) => p.transactionIndex!),
+    );
     const still: { payment: GroupPayment; proposal?: ProposalState }[] = [];
     for (const payment of waiting) {
       const proposal =
         payment.transactionIndex === null
           ? undefined
           : proposals.get(payment.transactionIndex);
-      const status = !proposal
-        ? null
-        : (settledAs(proposal.status) ??
-          (payment.transactionIndex! <= stale ? 'cancelled' : null));
-      if (!proposal || !status) {
+      const voided =
+        payment.transactionIndex !== null && payment.transactionIndex <= stale;
+      const status =
+        (proposal && settledAs(proposal.status)) ??
+        (voided ? 'cancelled' : null);
+      if (!status) {
         still.push({ payment, proposal });
         continue;
       }
       const proposer = members.find((m) => m.userId === payment.proposedBy);
-      const decider = votersFor(proposal).find((v) => v !== proposer?.signer);
+      const decider = proposal
+        ? votersFor(proposal).find((v) => v !== proposer?.signer)
+        : undefined;
       await this.records.decide(payment.id, {
         status,
         decidedBy: members.find((m) => m.signer === decider)?.userId ?? null,
@@ -1339,7 +1373,8 @@ export class GroupsService {
       this.logger.log(
         `group.payment_reconciled group_id=${group.id} payment_id=${payment.id} status=${status}`,
       );
-      void this.closeSettled(policy.toBase58(), payment.transactionIndex!);
+      if (proposal)
+        void this.closeSettled(policy.toBase58(), payment.transactionIndex!);
     }
     return still;
   }

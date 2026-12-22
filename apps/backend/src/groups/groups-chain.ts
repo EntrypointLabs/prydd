@@ -62,11 +62,15 @@ export interface GroupsChain {
    */
   readStaleIndex(policy: string): Promise<bigint>;
   readSettings(settingsAddress: string): Promise<SettingsState>;
-  /** The proposal behind a settings change, or null once it is closed. */
-  readSettingsProposal(
+  /**
+   * The settings and the proposal behind one change to them, null once it is
+   * closed. Both from the same slot: a change that lands between two reads
+   * would look settled without having taken effect.
+   */
+  readSettingsChange(
     settingsAddress: string,
     transactionIndex: bigint,
-  ): Promise<ProposalState | null>;
+  ): Promise<{ settings: SettingsState; proposal: ProposalState | null }>;
   /** The proposals under `policy` at these indexes. Closed ones are absent. */
   readProposals(
     policy: string,

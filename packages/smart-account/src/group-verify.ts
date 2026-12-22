@@ -77,6 +77,16 @@ interface GroupLeaveTerms {
    * put a key onto the group's shared approvals or leave one off.
    */
   settingsAccount: AccountInfo<Buffer> | null;
+  /**
+   * The leaver's own limit and the shared policy as the phone read them from
+   * the chain. Which policy is whose comes from the server, so each has to
+   * show it: otherwise a leave could remove the limit of someone staying and
+   * leave the leaver's behind.
+   */
+  policyAccounts: {
+    leaver: AccountInfo<Buffer> | null;
+    shared: AccountInfo<Buffer> | null;
+  };
 }
 
 interface StagedLeave {
@@ -314,6 +324,21 @@ function leaveInstructions(
     return "These are not the group's members";
   const seeds = groupPolicySeeds(expected.seats);
   const leaverSeed = seeds.limits[leaving.position]!;
+  if (
+    !policyIs(expected.policyAccounts.leaver, {
+      settings: expected.settings,
+      seed: leaverSeed,
+      kind: "SpendingLimit",
+      signers: [expected.leaver],
+    }) ||
+    !policyIs(expected.policyAccounts.shared, {
+      settings: expected.settings,
+      seed: seeds.shared,
+      kind: "ProgramInteraction",
+      signers: expected.members.map((m) => m.signer),
+    })
+  )
+    return "These are not this member's approvals";
   const terms = {
     addresses,
     members: expected.members.map((m) => m.signer),
@@ -382,9 +407,42 @@ function signersAre(
   } catch {
     return false;
   }
+  return sameKeys(signers, members);
+}
+
+function sameKeys(a: PublicKey[], b: PublicKey[]): boolean {
   return (
-    members.every((m) => signers.some((s) => s.equals(m))) &&
-    signers.every((s) => members.some((m) => m.equals(s)))
+    a.length === b.length &&
+    a.every((key) => b.some((other) => other.equals(key))) &&
+    b.every((key) => a.some((other) => other.equals(key)))
+  );
+}
+
+/** The seed and settings fix the address, so they say which policy this is. */
+function policyIs(
+  info: AccountInfo<Buffer> | null,
+  want: {
+    settings: PublicKey;
+    seed: bigint;
+    kind: "SpendingLimit" | "ProgramInteraction";
+    signers: PublicKey[];
+  },
+): boolean {
+  if (!info?.owner.equals(PROGRAM_ID)) return false;
+  let policy: accounts.Policy;
+  try {
+    [policy] = accounts.Policy.fromAccountInfo(info);
+  } catch {
+    return false;
+  }
+  return (
+    policy.settings.equals(want.settings) &&
+    BigInt(policy.seed.toString()) === want.seed &&
+    policy.policyState.__kind === want.kind &&
+    sameKeys(
+      policy.signers.map((s) => s.key),
+      want.signers,
+    )
   );
 }
 

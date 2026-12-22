@@ -30,11 +30,13 @@ Chosen option: **"The money stays, and one other member confirms"**, because it 
 - Leaving is one settings change on the group's Account: remove the leaver's key, remove their daily limit, and set the shared policy to the members who stay. The leaver signs the request, one other member confirms it, and it takes effect 24 hours after the confirmation.
 - The others can only confirm. Nobody can refuse a leave.
 - Until it takes effect, the leaver can still pay within their own limit. A leaver who wants money out asks for a payment to themselves first, as on Wise.
-- Changing the shared policy voids every payment still waiting for approval. They show as cancelled, and their rent goes back to the fee payer.
+- Changing the shared policy voids every payment still waiting for approval. They show as cancelled, and their rent goes back to the fee payer. Each is settled from the chain rather than written off, because one of them may have been sent just before the leave took effect.
 - A seat is not reused. A group made for three that now has two still works out its policy addresses from three.
 - Once the lock has run, whichever member's phone gets there first finishes the leave in the background, the leaver's included, without asking anyone: everyone involved has already agreed.
 - A group of two cannot drop below the two signatures every change needs. Either member can close it, but only once it is empty, and closing it takes no signature.
-- Before confirming or finishing, the phone reads the staged change from the chain and checks it is exactly this member leaving. It also checks that the member list it was given is the group's signers on chain, so a list from anywhere else cannot add a key to the shared policy.
+- Before confirming or finishing, the phone reads the staged change from the chain and checks it is exactly this member leaving. It also checks that the member list it was given is the group's signers on chain, so a list from anywhere else cannot add a key to the shared policy. For the same reason it reads the leaver's limit and the shared policy, and checks the limit belongs to the leaver alone, so a leave cannot remove someone else's limit and leave the leaver's behind.
+- Prydd pays the rent to stage a leave and gets it back about a day after it is over. A member can have three in one group, or five across all their groups, come to nothing in 24 hours before being asked to wait.
+- Opening a group costs Prydd rent it never gets back, and an empty group can be closed freely, so a Consumer can start up to ten groups in 30 days, closed ones included.
 
 ### Consequences
 

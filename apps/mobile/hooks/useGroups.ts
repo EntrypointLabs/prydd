@@ -390,7 +390,10 @@ export function useGroupSigner() {
         if (prepared.closed) return { status: "closed" };
         let chain;
         try {
-          chain = await readLeaveChain(group);
+          chain = await readLeaveChain(
+            group,
+            group.members.find((m) => m.isMe)?.position
+          );
         } catch {
           return { status: "failed", message: NOT_WHAT_YOU_APPROVED };
         }
@@ -404,6 +407,7 @@ export function useGroupSigner() {
             leaver: base.signer,
             transactionIndex: BigInt(prepared.transactionIndex),
             settingsAccount: chain.settingsAccount,
+            policyAccounts: chain.policyAccounts,
           }),
           false
         );
@@ -439,7 +443,7 @@ export function useGroupSigner() {
       // the phone checks what the chain holds, not what the server says.
       let chain;
       try {
-        chain = await readLeaveChain(group, transactionIndex);
+        chain = await readLeaveChain(group, leaver.position, transactionIndex);
       } catch {
         return { status: "failed", message: NOT_WHAT_YOU_APPROVED };
       }
@@ -453,6 +457,7 @@ export function useGroupSigner() {
           leaver: new PublicKey(leaver.signer),
           transactionIndex,
           settingsAccount: chain.settingsAccount,
+          policyAccounts: chain.policyAccounts,
           staged: chain.staged,
         }),
         false
@@ -555,23 +560,37 @@ export function useFinishGroupLeaves() {
 }
 
 /**
- * The group's signers as the chain holds them and, for a leave already asked
- * for, the change staged for it. Read together, right before the check.
+ * The group's signers and the two policies a leave changes, as the chain holds
+ * them, and for a leave already asked for, the change staged for it. Read
+ * together, right before the check.
  */
-async function readLeaveChain(group: GroupDetail, transactionIndex?: bigint) {
+async function readLeaveChain(
+  group: GroupDetail,
+  leaverPosition: number | undefined,
+  transactionIndex?: bigint
+) {
   const settings = new PublicKey(group.settingsAddress);
-  const [settingsAccount, staged] =
+  const { limits, shared } = deriveGroupPolicies(settings, group.seats);
+  const limit = limits[leaverPosition ?? -1];
+  if (!limit) throw new Error("the member leaving has no seat");
+  const [settingsAccount, leaver, sharedAccount, staged] =
     await getSolanaConnection().getMultipleAccountsInfo(
       transactionIndex === undefined
-        ? [settings]
+        ? [settings, limit, shared]
         : [
             settings,
+            limit,
+            shared,
             deriveSettingsTransactionAddress(settings, transactionIndex),
           ],
       "confirmed"
     );
   return {
     settingsAccount: asBuffer(settingsAccount),
+    policyAccounts: {
+      leaver: asBuffer(leaver),
+      shared: asBuffer(sharedAccount),
+    },
     staged: asBuffer(staged),
   };
 }

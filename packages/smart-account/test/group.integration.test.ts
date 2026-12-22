@@ -474,6 +474,10 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
       leaver: g.members[leaver]!.publicKey,
       transactionIndex: index,
       settingsAccount: accountInfo(g, g.addresses.settings),
+      policyAccounts: {
+        leaver: accountInfo(g, g.policies.limits[leaver]!),
+        shared: accountInfo(g, g.policies.shared),
+      },
     };
   }
 
@@ -690,6 +694,50 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
       }),
       [g.members[1]!],
     );
+  });
+
+  it("refuses a leave that would remove the limit of someone staying", () => {
+    const g = group(3);
+    const index = nextSettingsIndex(g);
+    // The server swaps two seats, so the leaver's own limit would survive.
+    const swapped = buildLeaveGroup({
+      addresses: g.addresses,
+      members: g.members.map((m) => m.publicKey),
+      leaver: g.members[2]!.publicKey,
+      ...leave(g, 1),
+      transactionIndex: index,
+      rentPayer: g.payer.publicKey,
+    });
+    const honest = leaveCheck(g, 2, 2, index);
+    const lied = {
+      ...honest,
+      kind: "leave" as const,
+      members: honest.members.map((m) => ({
+        ...m,
+        position: [0, 2, 1][m.position]!,
+      })),
+      policyAccounts: {
+        ...honest.policyAccounts,
+        leaver: accountInfo(g, g.policies.limits[1]!),
+      },
+    };
+    expect(checkGroupMessage(wire(g, swapped), lied)).toBe(
+      "These are not this member's approvals",
+    );
+    // Shown the leaver's real limit, it is not at the seat it was told.
+    expect(
+      checkGroupMessage(wire(g, swapped), {
+        ...lied,
+        policyAccounts: honest.policyAccounts,
+      }),
+    ).toBe("These are not this member's approvals");
+    expect(
+      checkGroupMessage(wire(g, swapped), {
+        ...honest,
+        kind: "leave",
+        policyAccounts: { ...honest.policyAccounts, shared: null },
+      }),
+    ).toBe("These are not this member's approvals");
   });
 
   it("refuses to confirm a staged change that does more than one member leaving", () => {
@@ -917,6 +965,7 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
         checkGroupMessage(confirmWire, {
           ...confirmCheck,
           leaver: g.members[1]!.publicKey,
+          policyAccounts: leaveCheck(g, 0, 1, index).policyAccounts,
         }),
       ).toBe("The change waiting is not this member leaving");
     } finally {

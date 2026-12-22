@@ -203,15 +203,34 @@ function setup({
       Promise.resolve({ ...l, id: 'new-leave', status: 'waiting' }),
     ),
     confirmLeave: jest.fn().mockResolvedValue(undefined),
-    finishLeave: jest
-      .fn()
-      .mockResolvedValue(rows.filter((r) => r.status === 'waiting')),
+    finishLeave: jest.fn().mockResolvedValue(undefined),
+    startedSince: jest.fn().mockResolvedValue(0),
+    leavesAskedSince: jest.fn().mockResolvedValue({ group: 0, user: 0 }),
     voidLeave: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue([]),
     movements: jest
       .fn()
       .mockResolvedValue({ movements: [], completeAfter: null }),
   };
+  const readSettings = jest.fn(
+    (): Promise<SettingsState> =>
+      Promise.resolve({
+        timeLockSeconds: DAY,
+        transactionIndex: 9n,
+        staleTransactionIndex: 0n,
+        signers: members.map((m) => ({
+          key: new PublicKey(m.signer),
+          permissions: { mask: 7 },
+        })),
+        policySeed: 4n,
+      }),
+  );
+  const readSettingsProposal = jest.fn(
+    (): Promise<ProposalState | null> =>
+      Promise.resolve(
+        leave ? proposal('Active', { approved: [members[2].signer] }) : null,
+      ),
+  );
   const chain = {
     createGroup: jest.fn().mockResolvedValue({
       settingsSeed: SEED,
@@ -227,24 +246,12 @@ function setup({
     readLimit: jest.fn().mockResolvedValue(limit(50_000_000n)),
     readTransactionIndex: jest.fn().mockResolvedValue(4n),
     readStaleIndex: jest.fn().mockResolvedValue(0n),
-    readSettings: jest.fn(
-      (): Promise<SettingsState> =>
-        Promise.resolve({
-          timeLockSeconds: DAY,
-          transactionIndex: 9n,
-          staleTransactionIndex: 0n,
-          signers: members.map((m) => ({
-            key: new PublicKey(m.signer),
-            permissions: { mask: 7 },
-          })),
-          policySeed: 4n,
-        }),
-    ),
-    readSettingsProposal: jest
-      .fn()
-      .mockResolvedValue(
-        leave ? proposal('Active', { approved: [members[2].signer] }) : null,
-      ),
+    readSettings,
+    readSettingsProposal,
+    readSettingsChange: jest.fn(async () => ({
+      settings: await readSettings(),
+      proposal: await readSettingsProposal(),
+    })),
     readProposals: jest.fn().mockResolvedValue(new Map()),
     sign: jest.fn((wire: string) =>
       Promise.resolve({ wire, signature: 'landed' }),
@@ -489,6 +496,23 @@ describe('GroupsService', () => {
         detail: { name: 'bayo' },
       });
       expect(chain.createGroup).not.toHaveBeenCalled();
+    });
+
+    it('refuses someone who started ten groups this month, closed or not', async () => {
+      const { service, records, chain } = setup();
+      records.startedSince.mockResolvedValue(10);
+      await expect(
+        service.create('ada', { ...input, memberNames: ['bayo'] }),
+      ).rejects.toMatchObject({ code: 'GROUP_LIMIT' });
+      expect(chain.createGroup).not.toHaveBeenCalled();
+      await expect(service.list('ada')).resolves.toMatchObject({
+        canCreate: false,
+      });
+      records.forUser.mockResolvedValue([]);
+      await expect(service.list('ada')).resolves.toMatchObject({
+        groups: [],
+        canCreate: false,
+      });
     });
 
     it('retries a lost settings seed race', async () => {
@@ -1692,6 +1716,56 @@ describe('GroupsService', () => {
       });
     });
 
+    it('stops asking after three leaves in a group or five in all came to nothing', async () => {
+      for (const asked of [
+        { group: 3, user: 0 },
+        { group: 0, user: 5 },
+      ]) {
+        const { service, records, chain, compiled } = setup();
+        const prepared = await service.prepareLeave('chi', GROUP);
+        records.leavesAskedSince.mockResolvedValue(asked);
+        await expect(
+          service.submit(
+            'chi',
+            GROUP,
+            (prepared as { transactionBase64: string }).transactionBase64,
+          ),
+        ).rejects.toMatchObject({ code: 'GROUP_LEAVE_LIMIT' });
+        expect(chain.sign).not.toHaveBeenCalled();
+        compiled.length = 0;
+        await expect(service.prepareLeave('chi', GROUP)).rejects.toMatchObject({
+          code: 'GROUP_LEAVE_LIMIT',
+        });
+        expect(compiled).toHaveLength(0);
+      }
+    });
+
+    it('saves what emptied a group as sent before closing it', async () => {
+      const { service, records, chain, members } = setup({
+        balance: 0n,
+        payments: [{ transactionIndex: 3n }],
+      });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      chain.readProposals.mockResolvedValue(
+        new Map([
+          [
+            3n,
+            proposal('Executed', {
+              approved: [members[0].signer, members[1].signer],
+            }),
+          ],
+        ]),
+      );
+      await service.prepareLeave('bayo', GROUP);
+      expect(records.decide).toHaveBeenCalledWith(
+        PAYMENT,
+        expect.objectContaining({ status: 'sent', decidedBy: 'bayo' }),
+      );
+      expect(records.decide.mock.invocationCallOrder[0]).toBeLessThan(
+        records.close.mock.invocationCallOrder[0],
+      );
+    });
+
     it('closes an empty group of two without a signature', async () => {
       const { service, records, members, compiled } = setup({ balance: 0n });
       records.members.mockResolvedValue(members.slice(0, 2));
@@ -1823,6 +1897,10 @@ describe('GroupsService', () => {
         })),
         policySeed: 4n,
       });
+      chain.readStaleIndex.mockResolvedValue(5n);
+      chain.readProposals.mockResolvedValue(
+        new Map([[3n, proposal('Active', { approved: [members[0].signer] })]]),
+      );
       const detail = await service.get('ada', GROUP);
       expect(records.finishLeave).toHaveBeenCalledWith(
         expect.objectContaining({ id: LEAVE }),
@@ -1938,6 +2016,52 @@ describe('GroupsService', () => {
         'ada',
         expect.any(Date),
       );
+    });
+
+    it('keeps a payment sent just before the leave as sent', async () => {
+      const { service, records, chain, members } = setup({
+        payments: [{ status: 'waiting', transactionIndex: 3n }],
+      });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      const order: string[] = [];
+      chain.readStaleIndex.mockImplementation(() => {
+        order.push('stale');
+        return Promise.resolve(5n);
+      });
+      chain.readProposals.mockImplementation(() => {
+        order.push('proposals');
+        return Promise.resolve(
+          new Map([
+            [
+              3n,
+              proposal('Executed', {
+                approved: [members[0].signer, members[1].signer],
+              }),
+            ],
+          ]),
+        );
+      });
+      await service.get('ada', GROUP);
+      expect(order).toEqual(['stale', 'proposals']);
+      expect(records.decide).toHaveBeenCalledWith(
+        PAYMENT,
+        expect.objectContaining({ status: 'sent', decidedBy: 'bayo' }),
+      );
+    });
+
+    it('cancels a stale payment whose proposal is already closed', async () => {
+      const { service, records, chain, members } = setup({
+        payments: [{ status: 'waiting', transactionIndex: 3n }],
+      });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      chain.readStaleIndex.mockResolvedValue(5n);
+      const detail = await service.get('ada', GROUP);
+      expect(records.decide).toHaveBeenCalledWith(
+        PAYMENT,
+        expect.objectContaining({ status: 'cancelled', decidedBy: null }),
+      );
+      expect(detail.waiting).toHaveLength(0);
+      expect(chain.closePayment).not.toHaveBeenCalled();
     });
 
     it('cancels a payment the leave made stale', async () => {

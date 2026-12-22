@@ -20,6 +20,7 @@ import {
   buildCreateGroup,
   checkGroupAccounts,
   decodeProposal,
+  decodeSettings,
   decodeSpendingLimit,
   deriveProposalAddress,
   fetchProgramConfig,
@@ -246,14 +247,17 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
     }
   }
 
-  async readSettingsProposal(
-    settingsAddress: string,
-    transactionIndex: bigint,
-  ) {
-    const [info] = await this.readMany([
-      deriveProposalAddress(new PublicKey(settingsAddress), transactionIndex),
+  async readSettingsChange(settingsAddress: string, transactionIndex: bigint) {
+    const address = new PublicKey(settingsAddress);
+    const [settings, proposal] = await this.readMany([
+      address,
+      deriveProposalAddress(address, transactionIndex),
     ]);
-    return info ? decodeProposal(info) : null;
+    if (!settings) throw chainFailed(`No group settings at ${settingsAddress}`);
+    return {
+      settings: decodeSettings(settings),
+      proposal: proposal ? decodeProposal(proposal) : null,
+    };
   }
 
   private async readPolicy(policy: string): Promise<Buffer> {
