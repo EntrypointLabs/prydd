@@ -220,6 +220,51 @@ export class EarnService {
     this.deployment = { check, at: Date.now() };
     return check;
   }
+  /**
+   * What Earn is offering, for words written about it outside the app: null
+   * while it is not taking deposits, otherwise the best USDC rate as a
+   * fraction (the one Home's Earn nudge shows), or null when none was read.
+   */
+  async offer(): Promise<{ rate: number | null } | null> {
+    if (
+      !this.mainnet() ||
+      this.config.get<boolean>('EARN_DEPOSITS_KILLSWITCH') ||
+      !this.enabled('USDC')
+    )
+      return null;
+    if (!(await this.deployedForReads())) return null;
+    const providers = Object.keys(EARN_PROVIDERS) as EarnProviderId[];
+    // A full read rather than apy()'s short wait: nobody is waiting on this,
+    // and a cold cache would otherwise drop the number from the copy.
+    await Promise.all(providers.map((p) => this.refreshRates(p)));
+    const rates = (
+      await Promise.all(providers.map((p) => this.apy(p, 'USDC')))
+    ).filter((r): r is number => r !== null);
+    return { rate: rates.length ? Math.max(...rates) : null };
+  }
+  /**
+   * Each vault's spendable USDC in micro-dollars: what it could move into
+   * Earn. A vault whose token account is not what it should be is left out.
+   */
+  async usdcBalances(vaults: string[]): Promise<Map<string, bigint>> {
+    const { mint, tokenProgram } = earnAsset('jupiter', 'USDC');
+    const balances = new Map<string, bigint>();
+    for (let i = 0; i < vaults.length; i += 100) {
+      const owners = vaults.slice(i, i + 100).map((v) => new PublicKey(v));
+      const infos = await this.rpc.getMultipleAccountsInfo(
+        owners.map((o) => associatedTokenAddress(o, mint, tokenProgram)),
+      );
+      owners.forEach((owner, j) => {
+        const info = infos[j];
+        if (!info) balances.set(owner.toBase58(), 0n);
+        else if (
+          this.isTokenAccount(info.data, tokenProgram, info.owner, mint, owner)
+        )
+          balances.set(owner.toBase58(), info.data.readBigUInt64LE(64));
+      });
+    }
+    return balances;
+  }
   private async account(userId: string) {
     const row = await this.accounts.findByUserId(userId);
     if (!row) throw new ConflictException('Your Account is not ready');

@@ -15,6 +15,6 @@ import { SecurityNoticeService } from './security-notice.service';
     ExpoPushAdapter,
     { provide: PUSH_SENDER, useClass: ExpoPushAdapter },
   ],
-  exports: [NotificationsService, SecurityNoticeService],
+  exports: [NotificationsService, SecurityNoticeService, PUSH_SENDER],
 })
 export class NotificationsModule {}

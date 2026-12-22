@@ -58,7 +58,8 @@ type NamedEvents = {
   auth_logged_out: Record<string, never>;
   app_unlocked: { method: "biometric" | "passcode" | "none" };
   push_permission_answered: { granted: boolean };
-  notification_opened: { kind: string };
+  /** `campaign` names the campaign send a tapped campaign push came from. */
+  notification_opened: { kind: string; campaign?: string };
 
   // Mobile: engagement
   feature_opened: { feature: string; source?: string };

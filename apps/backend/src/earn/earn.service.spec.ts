@@ -1442,3 +1442,120 @@ describe('Earn rate lookups', () => {
     expect(await rateOf(h.service)).toBeNull();
   });
 });
+describe('What Earn offers, for campaign pushes', () => {
+  const rates = (kaminoApy: number | null, jupiterBps: string | null) =>
+    jest.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const fromKamino = (
+        url instanceof Request ? url.url : url.toString()
+      ).includes('kamino');
+      if (fromKamino ? kaminoApy === null : jupiterBps === null)
+        return Promise.resolve({ ok: false, status: 503 } as Response);
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            fromKamino
+              ? [
+                  {
+                    reserve: EARN_PROVIDERS.kamino.reserve,
+                    liquidityTokenMint: EARN_USDC.toBase58(),
+                    supplyApy: kaminoApy,
+                  },
+                ]
+              : [
+                  {
+                    address: JUPITER_EARN_ASSETS.USDC.receipt,
+                    supplyRate: jupiterBps,
+                  },
+                ],
+          ),
+      } as unknown as Response);
+    });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('offers the best USDC rate across providers', async () => {
+    const h = setup();
+    rates(0.0417, '625');
+    await expect(h.service.offer()).resolves.toEqual({ rate: 0.0625 });
+  });
+
+  it('still offers Earn when no rate can be read', async () => {
+    const h = setup();
+    rates(null, null);
+    await expect(h.service.offer()).resolves.toEqual({ rate: null });
+  });
+
+  it('offers nothing while deposits are switched off', async () => {
+    const h = setup();
+    rates(0.0417, '625');
+    h.config.set('EARN_DEPOSITS_KILLSWITCH', true);
+    await expect(h.service.offer()).resolves.toBeNull();
+  });
+
+  it('offers nothing while USDC is not open for new moves', async () => {
+    const h = setup();
+    rates(0.0417, '625');
+    h.config.set('EARN_ENABLED_ASSETS', 'USDT');
+    await expect(h.service.offer()).resolves.toBeNull();
+  });
+
+  it('offers nothing off mainnet', async () => {
+    const h = setup();
+    h.config.set('SOLANA_CLUSTER', 'devnet');
+    await expect(h.service.offer()).resolves.toBeNull();
+  });
+
+  it("reads each vault's spendable USDC, and drops one it cannot trust", async () => {
+    const h = setup();
+    const funded = Keypair.generate().publicKey,
+      empty = Keypair.generate().publicKey,
+      forged = Keypair.generate().publicKey;
+    const usdc = earnAsset('jupiter', 'USDC');
+    const account = (owner: PublicKey, amount: bigint, program: PublicKey) => {
+      const data = Buffer.alloc(165);
+      usdc.mint.toBuffer().copy(data);
+      owner.toBuffer().copy(data, 32);
+      data.writeBigUInt64LE(amount, 64);
+      return {
+        executable: false,
+        owner: program,
+        lamports: 1,
+        data,
+        rentEpoch: 0,
+      };
+    };
+    const getMultipleAccountsInfo = jest.fn((keys: PublicKey[]) =>
+      Promise.resolve(
+        keys.map((k) => {
+          if (
+            k.equals(
+              associatedTokenAddress(funded, usdc.mint, usdc.tokenProgram),
+            )
+          )
+            return account(funded, 42_500_000n, usdc.tokenProgram);
+          if (
+            k.equals(
+              associatedTokenAddress(forged, usdc.mint, usdc.tokenProgram),
+            )
+          )
+            return account(forged, 9_000_000_000n, PublicKey.default);
+          return null;
+        }),
+      ),
+    );
+    (h.service as unknown as { rpc: unknown }).rpc = {
+      getMultipleAccountsInfo,
+    };
+
+    const balances = await h.service.usdcBalances(
+      [funded, empty, forged].map((k) => k.toBase58()),
+    );
+    expect(balances).toEqual(
+      new Map([
+        [funded.toBase58(), 42_500_000n],
+        [empty.toBase58(), 0n],
+      ]),
+    );
+  });
+});
