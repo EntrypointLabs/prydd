@@ -28,6 +28,7 @@ import {
 } from "@prydd/smart-account";
 
 import { useAccount } from "@/hooks/useAccount";
+import { PLUS_QUERY_KEY } from "@/utils/plus";
 import { SIGN_PROMPT } from "@/modules/hardware-key/src";
 import { signWithApprovalSigner } from "@/modules/hardware-key/src/turnkeySign";
 import { apiClient } from "@/utils/apiClient";
@@ -311,6 +312,8 @@ function followToOutcome(
     queryClient.invalidateQueries({ queryKey: ["balances"] });
     queryClient.invalidateQueries({ queryKey: ["transfers"] });
     if (outcome === "landed") {
+      // A sale paid on to a bank is a spend, and can be the one that unlocks Plus.
+      queryClient.invalidateQueries({ queryKey: PLUS_QUERY_KEY });
       flow.succeeded();
       // The same check that flips the toast settles the swap in Activity, so
       // the two change together instead of Activity waiting on the indexer.

@@ -23,18 +23,21 @@ export interface PlusStatus {
  */
 export function plusStatus(spends: readonly PlusSpend[]): PlusStatus {
   const ordered = [...spends].sort((a, b) => a.at.getTime() - b.at.getTime());
-  let cents = 0;
+  // Rounded once, on the running total: rounding each spend first would let
+  // many sub-cent sends add up to nothing.
+  const toCents = (usd: number) => Math.round(usd * 100);
+  let usd = 0;
   let memberSince: Date | null = null;
   for (const spend of ordered) {
     if (!Number.isFinite(spend.usd) || spend.usd <= 0) continue;
-    cents += Math.round(spend.usd * 100);
-    if (!memberSince && cents >= PLUS_THRESHOLD_USD * 100) {
+    usd += spend.usd;
+    if (!memberSince && toCents(usd) >= PLUS_THRESHOLD_USD * 100) {
       memberSince = spend.at;
     }
   }
   return {
     member: memberSince !== null,
-    spentUsd: cents / 100,
+    spentUsd: toCents(usd) / 100,
     thresholdUsd: PLUS_THRESHOLD_USD,
     memberSince: memberSince?.toISOString() ?? null,
   };

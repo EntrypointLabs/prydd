@@ -240,7 +240,11 @@ export class SendLimitsService {
     const limit = bankDeposit
       ? SEND_LIMITS.newBankDepositsPerDay
       : mine >= SEND_LIMITS.newRecipientsPerDay &&
-          (await this.plus.isMember(userId))
+          // On the caller's executor: inside the reservation that is the
+          // connection already holding the send lock, and asking the pool for
+          // another while every other reservation waits on that lock can
+          // starve it.
+          (await this.plus.isMember(userId, db))
         ? SEND_LIMITS.plusNewRecipientsPerDay
         : SEND_LIMITS.newRecipientsPerDay;
     if (mine >= limit) return true;

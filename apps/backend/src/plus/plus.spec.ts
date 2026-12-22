@@ -50,6 +50,16 @@ describe('plusStatus', () => {
     expect(status.member).toBe(true);
   });
 
+  it('lets sub-cent spends add up instead of rounding each away', () => {
+    const spends = Array.from({ length: 25_000 }, () => ({
+      usd: 0.004,
+      at: at(1),
+    }));
+    const status = plusStatus(spends);
+    expect(status.spentUsd).toBe(100);
+    expect(status.member).toBe(true);
+  });
+
   it('ignores values that are not a positive amount', () => {
     const status = plusStatus([
       { usd: Number.NaN, at: at(1) },

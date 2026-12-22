@@ -7,6 +7,9 @@ import { Pool } from 'pg';
 import { DbService } from '../db/db.service';
 import {
   earnOperations,
+  merchants,
+  paymentAttempts,
+  paymentIntents,
   smartAccounts,
   swaps,
   transfers,
@@ -177,6 +180,72 @@ describePg('Prydd Plus spending, on PostgreSQL', () => {
     });
 
     expect((await service.status(userId)).spentUsd).toBe(80);
+  });
+
+  it('leaves out a swap whose label never saved', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'unlabelled-swap', '300', { to: 'route' });
+    await leg(accountId, 'unlabelled-swap', '299', {
+      direction: 'RECEIVE',
+      to: 'vault',
+    });
+
+    expect((await service.status(userId)).spentUsd).toBe(0);
+  });
+
+  it('still counts a sale to a bank and a checkout that paid the Account back on the way', async () => {
+    const { userId, accountId } = await consumer();
+    await leg(accountId, 'bank-sale', '40', { to: 'route' });
+    await leg(accountId, 'bank-sale', '40', {
+      direction: 'RECEIVE',
+      to: 'vault',
+    });
+    await db.client.insert(swaps).values({
+      userId,
+      signature: 'bank-sale',
+      inputMint: 'sol',
+      outputMint: 'usdc',
+      amountInRaw: '500000000',
+      amountOutRaw: '40000000',
+      payoutOrderId: 'order',
+    });
+
+    await leg(accountId, 'token-checkout', '25', { to: 'route' });
+    await leg(accountId, 'token-checkout', '25', {
+      direction: 'RECEIVE',
+      to: 'vault',
+    });
+    await leg(accountId, 'token-checkout', '25', { to: 'merchant' });
+    const [merchant] = await db.client
+      .insert(merchants)
+      .values({ name: `shop-${n}`, displayName: 'Shop' })
+      .returning({ id: merchants.id });
+    const [intent] = await db.client
+      .insert(paymentIntents)
+      .values({
+        merchantId: merchant.id,
+        consumerId: userId,
+        usdcSettlementRaw: '25000000',
+        displayCurrency: 'USD',
+        displayAmountMinor: '2500',
+        expiresAt: day(2),
+      })
+      .returning({ id: paymentIntents.id });
+    await db.client.insert(paymentAttempts).values({
+      intentId: intent.id,
+      txSignature: 'token-checkout',
+    });
+
+    expect((await service.status(userId)).spentUsd).toBe(65);
+  });
+
+  it('adds sub-cent spends up before rounding', async () => {
+    const { userId, accountId } = await consumer();
+    for (const i of [1, 2, 3]) {
+      await leg(accountId, `dust-${n}-${i}`, '0.004');
+    }
+
+    expect((await service.status(userId)).spentUsd).toBe(0.01);
   });
 
   it('counts only the Consumer it is asked about', async () => {

@@ -16,6 +16,8 @@ describePg('SendLimitsService (Postgres)', () => {
   let service: SendLimitsService;
   let n = 0;
   const members = new Set<string>();
+  let client: unknown;
+  const membershipReaders: unknown[] = [];
 
   beforeAll(async () => {
     pool = new Pool({
@@ -33,10 +35,14 @@ describePg('SendLimitsService (Postgres)', () => {
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
+    client = drizzle(pool, { schema });
     service = new SendLimitsService(
-      { client: drizzle(pool, { schema }) } as unknown as DbService,
+      { client } as unknown as DbService,
       {
-        isMember: (userId: string) => Promise.resolve(members.has(userId)),
+        isMember: (userId: string, reader: unknown) => {
+          membershipReaders.push(reader);
+          return Promise.resolve(members.has(userId));
+        },
       } as unknown as PlusService,
     );
   });
@@ -48,6 +54,7 @@ describePg('SendLimitsService (Postgres)', () => {
 
   beforeEach(async () => {
     members.clear();
+    membershipReaders.length = 0;
     await pool.query(`TRUNCATE users, sponsored_sends, fiat_orders CASCADE`);
     await pool.query(`INSERT INTO users (id) VALUES ('ada'), ('obi')`);
   });
@@ -112,6 +119,18 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('ada')).rejects.toMatchObject(
       code('NEW_RECIPIENT_LIMIT'),
     );
+  });
+
+  it('asks about Plus on the connection that holds the send lock', async () => {
+    members.add('ada');
+    for (let i = 0; i <= SEND_LIMITS.newRecipientsPerDay; i++) {
+      await send('ada');
+      await aMomentLater();
+    }
+
+    expect(membershipReaders.length).toBeGreaterThan(0);
+    expect(membershipReaders).not.toContain(client);
+    expect(membershipReaders).not.toContain(undefined);
   });
 
   it('never charges a bank deposit', async () => {
