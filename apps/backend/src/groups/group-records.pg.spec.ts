@@ -133,15 +133,15 @@ describePg('Group records, on PostgreSQL', () => {
     expect(await records.forUser(chi)).toEqual([]);
     await group([bayo, chi]);
     // Someone else's group counts against a member only once it is set up.
-    const counts = await records.countFor([ada, bayo, chi]);
-    expect([counts.get(ada), counts.get(bayo), counts.get(chi)]).toEqual([
-      1,
-      1,
-      undefined,
-    ]);
+    expect((await records.joinedCounts([ada, bayo, chi])).size).toBe(0);
+    expect(await records.startedCount(ada)).toBe(1);
+    expect(await records.startedCount(bayo)).toBe(1);
     await records.activate(created.id, new Date());
     expect(await records.find(created.id)).toMatchObject({ status: 'active' });
-    expect((await records.countFor([bayo])).get(bayo)).toBe(2);
+    const joined = await records.joinedCounts([ada, bayo]);
+    expect([joined.get(ada), joined.get(bayo)]).toEqual([undefined, 1]);
+    // Being added to one leaves their own count alone.
+    expect(await records.startedCount(bayo)).toBe(1);
   });
 
   it('holds someone to emptying only the groups they can act in', async () => {
@@ -271,7 +271,7 @@ describePg('Group records, on PostgreSQL', () => {
     ]);
     expect(await records.memberCounts([id])).toEqual(new Map([[id, 2]]));
     expect(await records.forUser(chi)).toEqual([]);
-    expect((await records.countFor([chi])).get(chi)).toBeUndefined();
+    expect((await records.joinedCounts([chi])).get(chi)).toBeUndefined();
     expect(await groupVaultsToEmpty(db.client, chi)).toEqual([]);
     // The seat stays taken, so the policies keep their addresses.
     expect(await records.find(id)).toMatchObject({ seats: 3 });
@@ -296,7 +296,8 @@ describePg('Group records, on PostgreSQL', () => {
     expect(await records.find(id)).toMatchObject({ status: 'closed' });
     expect(await records.forUser(ada)).toEqual([]);
     expect(await records.forUser(bayo)).toEqual([]);
-    expect((await records.countFor([ada])).get(ada)).toBeUndefined();
+    expect(await records.startedCount(ada)).toBe(0);
+    expect((await records.joinedCounts([bayo])).get(bayo)).toBeUndefined();
     // Closed, so not even the one who started it is held to emptying it.
     expect(await groupVaultsToEmpty(db.client, ada)).toEqual([]);
   });

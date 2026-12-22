@@ -44,7 +44,9 @@ import {
   groupLeaveActions,
   groupPolicySeeds,
   deriveGroupPaymentAddress,
+  groupCashAddress,
   groupPaymentMessage,
+  groupPaymentSteps,
   readGroupPaymentMessage,
   type AccountAddresses,
   type GroupAccounts,
@@ -326,6 +328,7 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
         const info = read(address);
         return info ? [{ address, info }] : [];
       }),
+      cash: read(groupCashAddress(g.addresses.settings, g.mint)),
     };
   }
 
@@ -696,6 +699,59 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
     );
   });
 
+  it("tells a payment that went out from one only closed", () => {
+    const g = group(2);
+    const transfers = [
+      transferChecked({
+        source: groupCashAddress(g.addresses.settings, g.mint),
+        mint: g.mint,
+        destination: g.outsiderCash,
+        authority: g.addresses.vault,
+        amount: 1n,
+        decimals: 6,
+        tokenProgram: TOKEN_PROGRAM,
+      }),
+    ];
+    const payment = { policy: g.policies.shared, transactionIndex: 1n };
+    const close = buildCloseGroupPayment({
+      ...payment,
+      rentCollector: g.payer.publicKey,
+    });
+    const approve = buildApproveGroupPayment({
+      ...payment,
+      addresses: g.addresses,
+      approver: g.members[1]!.publicKey,
+      transfers,
+    });
+    const decline = buildDeclineGroupPayment({
+      ...payment,
+      signer: g.members[1]!.publicKey,
+    });
+    const steps = (ixs: TransactionInstruction[], index = 1n) =>
+      groupPaymentSteps(
+        new TransactionMessage({
+          payerKey: g.payer.publicKey,
+          recentBlockhash: PublicKey.default.toBase58(),
+          instructions: ixs,
+        }).compileToV0Message(),
+        undefined,
+        getProposalPda({
+          settingsPda: g.policies.shared,
+          transactionIndex: index,
+        })[0],
+      );
+    expect(steps([...approve, close])).toEqual({
+      executed: true,
+      closed: true,
+    });
+    expect(steps([decline, close])).toEqual({ executed: false, closed: true });
+    expect(steps([decline])).toEqual({ executed: false, closed: false });
+    expect(steps([...approve, close], 2n)).toEqual({
+      executed: false,
+      closed: false,
+    });
+  });
+
   it("refuses a leave that would remove the limit of someone staying", () => {
     const g = group(3);
     const index = nextSettingsIndex(g);
@@ -983,6 +1039,43 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
         ...leave(g, 1),
       }),
     ).toThrow("a group keeps at least 2 members");
+  });
+
+  it("refuses a group whose money account someone else can use", () => {
+    const g = group(2);
+    const address = groupCashAddress(g.addresses.settings, g.mint);
+    const outsider = Keypair.generate().publicKey.toBuffer();
+    const changed = (change: (data: Buffer) => void) => {
+      const read = groupAccounts(g);
+      const data = Buffer.from(g.svm.getAccount(address)!.data);
+      change(data);
+      return checkGroupAccounts(
+        { ...read, cash: { ...read.cash!, data } },
+        termsOf(g),
+        true,
+      );
+    };
+    expect(changed(() => {})).toBeNull();
+    const usable = "Someone outside the group can use its money account";
+    expect(
+      changed((data) => {
+        data.writeUInt32LE(1, 72);
+        outsider.copy(data, 76);
+        data.writeBigUInt64LE(1n, 121);
+      }),
+    ).toBe(usable);
+    expect(
+      changed((data) => {
+        data.writeUInt32LE(1, 129);
+        outsider.copy(data, 133);
+      }),
+    ).toBe(usable);
+    expect(changed((data) => void outsider.copy(data, 32))).toBe(
+      "The group does not own its money account",
+    );
+    expect(
+      checkGroupAccounts({ ...groupAccounts(g), cash: null }, termsOf(g), true),
+    ).toBeNull();
   });
 
   it("lets each member spend alone up to their own limit and no further", () => {

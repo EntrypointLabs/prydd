@@ -244,6 +244,7 @@ export {
   deriveGroupPaymentAddress,
   deriveGroupPolicies,
   groupPaymentMessage,
+  groupPaymentSteps,
   groupPaymentTransfers,
   GROUP_MAX_MEMBERS,
   GROUP_MIN_MEMBERS,
@@ -268,6 +269,7 @@ export {
 
 export {
   checkGroupAccounts,
+  groupCashAddress,
   type GroupAccounts,
   type GroupAccountTerms,
 } from "./group-check.js";

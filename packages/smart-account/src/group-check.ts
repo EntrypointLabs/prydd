@@ -8,6 +8,10 @@ import {
   type GroupPolicyCreate,
 } from "./group.js";
 
+import { deriveVaultAddress } from "./describe.js";
+import { TOKEN_PROGRAM_ID } from "./programs.js";
+import { associatedTokenAddress } from "./spend.js";
+
 const { Permissions } = types;
 
 /** What the chain holds for one group. */
@@ -19,6 +23,8 @@ export interface GroupAccounts {
    * spending limit anyone made for it.
    */
   attached: { address: PublicKey; info: AccountInfo<Buffer> }[];
+  /** The token account the group's money is kept in, once it exists. */
+  cash: AccountInfo<Buffer> | null;
 }
 
 export interface GroupAccountTerms {
@@ -64,6 +70,44 @@ export function checkGroupAccounts(
     if (!samePolicy(info, action, terms.settings))
       return `Policy ${address.toBase58()} is not the one setup creates`;
   }
+  return checkCash(read.cash, terms);
+}
+
+/** Where a group keeps its money in `mint`. */
+export function groupCashAddress(settings: PublicKey, mint: PublicKey) {
+  return associatedTokenAddress(
+    deriveVaultAddress(settings),
+    mint,
+    TOKEN_PROGRAM_ID,
+  );
+}
+
+/**
+ * A delegate or a new owner set while the creator was the only signer lives
+ * on the token account, so it outlasts the group's own rules and could take
+ * the money without any member's approval.
+ */
+function checkCash(
+  info: AccountInfo<Buffer> | null,
+  terms: GroupAccountTerms,
+): string | null {
+  if (!info || (info.data.length === 0 && !info.owner.equals(TOKEN_PROGRAM_ID)))
+    return null;
+  const { data } = info;
+  if (!info.owner.equals(TOKEN_PROGRAM_ID) || data.length !== 165)
+    return "The group's money account could not be read";
+  const key = (offset: number) =>
+    new PublicKey(data.subarray(offset, offset + 32));
+  if (
+    !key(0).equals(terms.mint) ||
+    !key(32).equals(deriveVaultAddress(terms.settings))
+  )
+    return "The group does not own its money account";
+  const delegate = data.readUInt32LE(72);
+  const delegated = data.readBigUInt64LE(121);
+  const closeAuthority = data.readUInt32LE(129);
+  if (delegate !== 0 || delegated !== 0n || closeAuthority !== 0)
+    return "Someone outside the group can use its money account";
   return null;
 }
 

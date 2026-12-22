@@ -4,15 +4,18 @@ import {
   TransactionMessage,
   type AccountInfo,
   type AccountMeta,
+  type LoadedAddresses,
+  type VersionedMessage,
 } from "@solana/web3.js";
 import {
   accounts,
+  generated,
   getTransactionPda,
   instructions,
+  PROGRAM_ID,
   types,
   utils,
 } from "@sqds/smart-account";
-import type { generated } from "@sqds/smart-account";
 
 import { deriveAccountAddresses, derivePolicyAddress } from "./pda.js";
 import { buildCloseSettingsChange, type LimitPeriod } from "./policy.js";
@@ -700,6 +703,26 @@ export function buildCloseGroupPayment({
     transactionIndex,
     transactionRentCollector: rentCollector,
   });
+}
+
+/** What a landed transaction did to the payment `proposal` belongs to. */
+export function groupPaymentSteps(
+  message: VersionedMessage,
+  loaded: LoadedAddresses | undefined,
+  proposal: PublicKey,
+): { executed: boolean; closed: boolean } {
+  const keys = message.getAccountKeys({ accountKeysFromLookups: loaded });
+  const ran = (discriminator: number[]) =>
+    message.compiledInstructions.some(
+      (ix) =>
+        keys.get(ix.programIdIndex)?.equals(PROGRAM_ID) &&
+        ix.accountKeyIndexes.some((i) => keys.get(i)?.equals(proposal)) &&
+        discriminator.every((byte, i) => ix.data[i] === byte),
+    );
+  return {
+    executed: ran(generated.executeTransactionInstructionDiscriminator),
+    closed: ran(generated.closeTransactionInstructionDiscriminator),
+  };
 }
 
 /**

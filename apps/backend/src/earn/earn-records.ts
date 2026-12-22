@@ -35,10 +35,16 @@ import {
   type EarnSnapshot,
   type ProviderEarnings,
 } from './earn-history';
-import { redeemableShares, type EarnMove } from './jars';
+import { asOfBalance, redeemableShares, type EarnMove } from './jars';
 const EXPIRY_MARGIN_BLOCKS = 150;
 const WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
 export const EARN_RECORDS = Symbol('EarnRecords');
+/** What the vault holds of the receipt Jars share with plain Earn. */
+export interface SharesHeld {
+  shares: bigint;
+  /** The withdrawals already counted as done before `shares` was read. */
+  settledBefore: ReadonlySet<string>;
+}
 export interface EarnPending {
   userId: string;
   signature: string;
@@ -64,12 +70,16 @@ export interface EarnRecords {
     quote: Record<string, string | number>;
     blockHeight: number;
   } | null>;
+  settledRedemptions(
+    userId: string,
+    provider: EarnPending['provider'],
+    mint: string,
+  ): Promise<ReadonlySet<string>>;
   /**
-   * `sharesHeld` is what the vault holds of the receipt Jars share with plain
-   * Earn, read before the last reconcile. Given it, a redemption is refused
+   * Given `held`, read before the last reconcile, a redemption is refused
    * unless its shares are still its own to take.
    */
-  pending(record: EarnPending, sharesHeld?: bigint): Promise<void>;
+  pending(record: EarnPending, held?: SharesHeld): Promise<void>;
   reconcile(userId: string, rpc: Connection): Promise<void>;
   /** Each position's income, in that position's asset base units. */
   earnings(
@@ -213,10 +223,30 @@ export class DrizzleEarnRecords implements EarnRecords {
       .limit(1);
     return row ?? null;
   }
-  async pending(record: EarnPending, sharesHeld?: bigint) {
+  /** The withdrawals the ledger already counts as done. */
+  async settledRedemptions(
+    userId: string,
+    provider: EarnPending['provider'],
+    mint: string,
+  ): Promise<ReadonlySet<string>> {
+    const rows = await this.db.client
+      .select({ signature: earnOperations.signature })
+      .from(earnOperations)
+      .where(
+        and(
+          eq(earnOperations.userId, userId),
+          eq(earnOperations.provider, provider),
+          eq(earnOperations.mint, mint),
+          eq(earnOperations.action, 'redeem'),
+          eq(earnOperations.status, 'confirmed'),
+        ),
+      );
+    return new Set(rows.map((r) => r.signature));
+  }
+  async pending(record: EarnPending, held?: SharesHeld) {
     const { jarId } = record;
     const inserted = await this.db.client.transaction(async (tx) => {
-      if (sharesHeld !== undefined) {
+      if (held) {
         // One at a time per Consumer, so two redemptions approved together
         // each count the other.
         await tx.execute(
@@ -233,9 +263,12 @@ export class DrizzleEarnRecords implements EarnRecords {
             ),
           );
         const free = redeemableShares(
-          moves.map(toEarnMove),
+          asOfBalance(
+            moves.map((m) => ({ ...toEarnMove(m), signature: m.signature })),
+            held.settledBefore,
+          ),
           jarId ?? null,
-          sharesHeld,
+          held.shares,
         );
         // A retry already has its shares, and may have landed and spent them.
         const retried = moves.some((m) => m.signature === record.signature);

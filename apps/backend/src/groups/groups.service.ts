@@ -64,7 +64,9 @@ import {
   MOVEMENT_LIMIT,
   GROUPS_STARTED,
   LEAVES_ASKED,
-  MAX_GROUPS_PER_USER,
+  MAX_GROUPS_JOINED,
+  MAX_GROUPS_STARTED,
+  closedAs,
   settledAs,
   shortAddress,
   USDC_DECIMALS,
@@ -227,7 +229,7 @@ export class GroupsService {
         canCreate: await this.canStart(userId),
       };
     const ids = groups.map((g) => g.id);
-    const [balances, others, memberCounts, moved, counts] = await Promise.all([
+    const [balances, others, memberCounts, moved, started] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(ids, userId),
       this.records.memberCounts(ids),
@@ -236,7 +238,7 @@ export class GroupsService {
         this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
         MOVEMENT_LIMIT,
       ),
-      this.roomUsed([userId]),
+      this.records.startedCount(userId),
     ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
@@ -272,11 +274,7 @@ export class GroupsService {
       // The chart replays nothing older, so it never walks past a movement
       // the limit left out.
       movementsCompleteAfter: moved.completeAfter?.toISOString() ?? null,
-      // Counted the way creating one is checked: a group someone else is
-      // still setting up does not use up this member's room.
-      canCreate:
-        (counts.get(userId) ?? 0) < MAX_GROUPS_PER_USER &&
-        (await this.canStart(userId)),
+      canCreate: started < MAX_GROUPS_STARTED && (await this.canStart(userId)),
     };
   }
 
@@ -371,17 +369,20 @@ export class GroupsService {
     ];
 
     return this.records.oneAtATime(userId, async () => {
-      const counts = await this.roomUsed(members.map((m) => m.userId));
-      const full = members.find(
-        (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_PER_USER,
+      if ((await this.records.startedCount(userId)) >= MAX_GROUPS_STARTED)
+        throw new GroupError(
+          'GROUP_LIMIT',
+          `You can have up to ${MAX_GROUPS_STARTED} groups you started.`,
+        );
+      const counts = await this.roomUsed(others.map((m) => m.userId));
+      const full = others.find(
+        (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_JOINED,
       );
       if (full)
         throw new GroupError(
           'GROUP_LIMIT',
-          full.name
-            ? `${full.name} is already in ${MAX_GROUPS_PER_USER} groups.`
-            : `You can be in up to ${MAX_GROUPS_PER_USER} groups.`,
-          full.name ? { name: full.name } : {},
+          `${full.name} is already in ${MAX_GROUPS_JOINED} groups.`,
+          { name: full.name! },
         );
 
       if (!(await this.canStart(userId)))
@@ -1085,11 +1086,6 @@ export class GroupsService {
   }
 
   /**
-   * A group counts against its other members only once it is set up, so
-   * nobody can use up someone's groups with ones never finished. The last
-   * step, which adds them, is where their room is checked.
-   */
-  /**
    * Checks there is room for each member the last setup step adds, and holds
    * it until that step has had time to land. Groups someone else is setting
    * up do not count against a member, so without the hold two creators could
@@ -1113,11 +1109,11 @@ export class GroupsService {
   }
 
   /**
-   * How many groups count against each Consumer's limit: what `countFor`
+   * How many groups others started each Consumer is in: what `joinedCounts`
    * finds, plus groups still being set up whose step adding them is out.
    */
   private async roomUsed(userIds: string[], except?: string) {
-    const counts = new Map(await this.records.countFor(userIds));
+    const counts = new Map(await this.records.joinedCounts(userIds));
     const now = Date.now();
     await Promise.all(
       userIds.map(async (id) => {
@@ -1127,7 +1123,7 @@ export class GroupsService {
             .filter(([groupId, until]) => groupId !== except && until > now)
             .map(([groupId]) => this.records.find(groupId)),
         );
-        // Once open, a group is already in countFor.
+        // Once open, a group is already in joinedCounts.
         const extra = pending.filter((g) => g?.status === 'setting-up').length;
         if (extra) counts.set(id, (counts.get(id) ?? 0) + extra);
       }),
@@ -1141,7 +1137,7 @@ export class GroupsService {
       groupId,
     );
     const full = members.find(
-      (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_PER_USER,
+      (m) => (counts.get(m.userId) ?? 0) >= MAX_GROUPS_JOINED,
     );
     if (!full) return;
     const name = (await this.nameRecords.activeNamesFor([full.userId])).get(
@@ -1150,8 +1146,8 @@ export class GroupsService {
     throw new GroupError(
       'GROUP_LIMIT',
       name
-        ? `${name} is already in ${MAX_GROUPS_PER_USER} groups.`
-        : `Someone in this group is already in ${MAX_GROUPS_PER_USER} groups.`,
+        ? `${name} is already in ${MAX_GROUPS_JOINED} groups.`
+        : `Someone in this group is already in ${MAX_GROUPS_JOINED} groups.`,
       name ? { name } : {},
     );
   }
@@ -1346,6 +1342,22 @@ export class GroupsService {
       policy.toBase58(),
       shared.map((p) => p.transactionIndex!),
     );
+    // An approval executes and closes in one transaction, so a payment that
+    // went out looks just like one that was voided. Only its history tells.
+    const closed = new Map(
+      await Promise.all(
+        shared
+          .map((p) => p.transactionIndex!)
+          .filter((index) => !proposals.has(index))
+          .map(
+            async (index) =>
+              [
+                index,
+                await this.chain.closedPayment(policy.toBase58(), index),
+              ] as const,
+          ),
+      ),
+    );
     const still: { payment: GroupPayment; proposal?: ProposalState }[] = [];
     for (const payment of waiting) {
       const proposal =
@@ -1354,9 +1366,11 @@ export class GroupsService {
           : proposals.get(payment.transactionIndex);
       const voided =
         payment.transactionIndex !== null && payment.transactionIndex <= stale;
-      const status =
-        (proposal && settledAs(proposal.status)) ??
-        (voided ? 'cancelled' : null);
+      const status = proposal
+        ? (settledAs(proposal.status) ?? (voided ? 'cancelled' : null))
+        : payment.transactionIndex === null
+          ? null
+          : closedAs(closed.get(payment.transactionIndex) ?? null, voided);
       if (!status) {
         still.push({ payment, proposal });
         continue;

@@ -6,6 +6,8 @@ import type {
   SpendingLimit,
 } from '@prydd/smart-account';
 
+import type { ClosedPayment } from './groups';
+
 export const GROUPS_CHAIN = Symbol('GroupsChain');
 
 export interface CreatedGroup {
@@ -76,6 +78,11 @@ export interface GroupsChain {
     policy: string,
     indexes: bigint[],
   ): Promise<Map<bigint, ProposalState>>;
+  /**
+   * How a payment ended whose proposal is closed, from its history on chain.
+   * Null when the history does not show it closing.
+   */
+  closedPayment(policy: string, index: bigint): Promise<ClosedPayment | null>;
   /**
    * Adds the fee payer's signature without sending. The signature names the
    * transaction, so it can be kept before the transaction goes out.

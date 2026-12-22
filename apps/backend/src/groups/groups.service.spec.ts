@@ -177,7 +177,8 @@ function setup({
   const records = {
     oneAtATime: jest.fn((_: string, fn: () => Promise<unknown>) => fn()),
     withRoomOf: jest.fn((_: string[], fn: () => Promise<unknown>) => fn()),
-    countFor: jest.fn().mockResolvedValue(new Map()),
+    joinedCounts: jest.fn().mockResolvedValue(new Map()),
+    startedCount: jest.fn().mockResolvedValue(0),
     create: jest.fn().mockResolvedValue(group),
     forUser: jest.fn().mockResolvedValue([group]),
     find: jest.fn((id: string) => Promise.resolve(id === GROUP ? group : null)),
@@ -240,6 +241,7 @@ function setup({
     }),
     readSetup: jest.fn(),
     checkAccounts: jest.fn().mockResolvedValue(null),
+    closedPayment: jest.fn().mockResolvedValue(null),
     tokenBalances: jest.fn((owners: string[]) =>
       Promise.resolve(new Map(owners.map((o) => [o, balance]))),
     ),
@@ -486,15 +488,20 @@ describe('GroupsService', () => {
       ).rejects.toMatchObject({ code: 'GROUP_MEMBER_REPEATED' });
     });
 
-    it('refuses a member already in ten groups', async () => {
+    it('refuses a member already in thirty groups, and an eleventh of your own', async () => {
       const { service, records, chain } = setup();
-      records.countFor.mockResolvedValue(new Map([['bayo', 10]]));
+      records.joinedCounts.mockResolvedValue(new Map([['bayo', 30]]));
       await expect(
         service.create('ada', { ...input, memberNames: ['bayo'] }),
       ).rejects.toMatchObject({
         code: 'GROUP_LIMIT',
         detail: { name: 'bayo' },
       });
+      records.joinedCounts.mockResolvedValue(new Map([['ada', 30]]));
+      records.startedCount.mockResolvedValue(10);
+      await expect(
+        service.create('ada', { ...input, memberNames: ['bayo'] }),
+      ).rejects.toMatchObject({ code: 'GROUP_LIMIT', detail: {} });
       expect(chain.createGroup).not.toHaveBeenCalled();
     });
 
@@ -1251,14 +1258,14 @@ describe('GroupsService', () => {
       expect(chain.tokenBalances).toHaveBeenCalledTimes(1);
     });
 
-    it('says whether there is room for another group, counted the way creating one is', async () => {
+    it('says whether there is room to start another group, whatever others added them to', async () => {
       const { service, records } = setup();
-      records.countFor.mockResolvedValue(new Map([['bayo', 9]]));
+      records.joinedCounts.mockResolvedValue(new Map([['bayo', 30]]));
+      records.startedCount.mockResolvedValue(9);
       await expect(service.list('bayo')).resolves.toMatchObject({
         canCreate: true,
       });
-      expect(records.countFor).toHaveBeenLastCalledWith(['bayo']);
-      records.countFor.mockResolvedValue(new Map([['bayo', 10]]));
+      records.startedCount.mockResolvedValue(10);
       await expect(service.list('bayo')).resolves.toMatchObject({
         canCreate: false,
       });
@@ -1341,12 +1348,12 @@ describe('GroupsService', () => {
         ),
         membersAdded: false,
       });
-      records.countFor.mockResolvedValue(new Map([['bayo', 10]]));
+      records.joinedCounts.mockResolvedValue(new Map([['bayo', 30]]));
       await expect(service.prepareSetup('ada', GROUP)).rejects.toMatchObject({
         code: 'GROUP_LIMIT',
         detail: { name: 'bayo' },
       });
-      expect(records.countFor).toHaveBeenCalledWith(
+      expect(records.joinedCounts).toHaveBeenCalledWith(
         expect.not.arrayContaining(['ada']),
       );
 
@@ -1376,7 +1383,7 @@ describe('GroupsService', () => {
           id === GROUP ? group : id === other ? { ...group, id: other } : null,
         ),
       );
-      records.countFor.mockResolvedValue(new Map([['bayo', 9]]));
+      records.joinedCounts.mockResolvedValue(new Map([['bayo', 29]]));
 
       // Another creator was handed the step adding bayo to their group first.
       await prepared.set(
@@ -1407,9 +1414,6 @@ describe('GroupsService', () => {
           (await prepared.get<Record<string, number>>('groups:room:bayo'))!,
         ),
       ).toEqual([GROUP]);
-      await expect(service.list('bayo')).resolves.toMatchObject({
-        canCreate: false,
-      });
     });
 
     it('checks the group was not changed outside Prydd before adding the members', async () => {
@@ -2055,6 +2059,7 @@ describe('GroupsService', () => {
       });
       records.members.mockResolvedValue(members.slice(0, 2));
       chain.readStaleIndex.mockResolvedValue(5n);
+      chain.closedPayment.mockResolvedValue('unexecuted');
       const detail = await service.get('ada', GROUP);
       expect(records.decide).toHaveBeenCalledWith(
         PAYMENT,
@@ -2062,6 +2067,35 @@ describe('GroupsService', () => {
       );
       expect(detail.waiting).toHaveLength(0);
       expect(chain.closePayment).not.toHaveBeenCalled();
+    });
+
+    it.each([5n, 0n])(
+      'records a payment that went out unseen as sent (stale index %s)',
+      async (stale) => {
+        const { service, records, chain, members } = setup({
+          payments: [{ status: 'waiting', transactionIndex: 3n }],
+        });
+        records.members.mockResolvedValue(members.slice(0, 2));
+        chain.readStaleIndex.mockResolvedValue(stale);
+        chain.closedPayment.mockResolvedValue('executed');
+        const detail = await service.get('ada', GROUP);
+        expect(records.decide).toHaveBeenCalledWith(
+          PAYMENT,
+          expect.objectContaining({ status: 'sent' }),
+        );
+        expect(detail.waiting).toHaveLength(0);
+      },
+    );
+
+    it('keeps a payment waiting while its history cannot say how it ended', async () => {
+      const { service, records, chain, members } = setup({
+        payments: [{ status: 'waiting', transactionIndex: 3n }],
+      });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      chain.readStaleIndex.mockResolvedValue(5n);
+      const detail = await service.get('ada', GROUP);
+      expect(records.decide).not.toHaveBeenCalled();
+      expect(detail.waiting).toHaveLength(1);
     });
 
     it('cancels a payment the leave made stale', async () => {

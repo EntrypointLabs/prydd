@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -22,7 +22,7 @@ export default function GroupAddScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const queries = useQueryClient();
-  const { data: group } = useGroup(id);
+  const { data: group, refetch: refetchGroup } = useGroup(id);
   const { usdc } = useBalances();
   const { sendCrypto } = useSendExecutor();
   const [input, setInput] = useState("");
@@ -32,7 +32,7 @@ export default function GroupAddScreen() {
   const fee = useQuery({
     queryKey: ["transfer-fee", group?.vaultAddress, mint],
     queryFn: () => apiClient.transferFee(group!.vaultAddress, mint),
-    enabled: !!group,
+    enabled: group?.status === "active",
     staleTime: 0,
   });
   const feeRaw = fee.data ?? 0n;
@@ -42,6 +42,11 @@ export default function GroupAddScreen() {
       <FeatureScreen>
         <ActivityIndicator className="mt-24" />
       </FeatureScreen>
+    );
+
+  if (group.status !== "active")
+    return (
+      <Redirect href={{ pathname: "/groups/[id]", params: { id: group.id } }} />
     );
 
   const amount = Number(input || "0");
@@ -63,6 +68,11 @@ export default function GroupAddScreen() {
   const submit = async () => {
     if (SEED_DEMO) return router.back();
     setSending(true);
+    const latest = await refetchGroup();
+    if (latest.isError || latest.data?.status !== "active") {
+      setSending(false);
+      return setMessage("We could not check this group. Try again.");
+    }
     const result = await sendCrypto(group.vaultAddress, input, {
       mint,
       decimals: 6,

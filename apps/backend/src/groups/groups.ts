@@ -5,11 +5,15 @@ export type GroupKind = (typeof GROUP_KINDS)[number];
 export type GroupStatus = 'setting-up' | 'active' | 'closed';
 export type GroupPaymentRoute = 'alone' | 'shared';
 export type GroupPaymentStatus = 'waiting' | 'sent' | 'declined' | 'cancelled';
+/** Whether a payment had gone out when its proposal was closed. */
+export type ClosedPayment = 'executed' | 'unexecuted';
 export type GroupLeaveStatus = 'waiting' | 'done' | 'void';
 
 export const USDC_DECIMALS = 6;
+/** Open groups a Consumer started. Groups others add them to never count here. */
+export const MAX_GROUPS_STARTED = 10;
 /** Every group a Consumer is in is read on each list, so the list stays small. */
-export const MAX_GROUPS_PER_USER = 10;
+export const MAX_GROUPS_JOINED = 30;
 /**
  * How many a Consumer may start, whether or not they are still open. Prydd
  * pays to open one and never gets that back.
@@ -30,6 +34,19 @@ export const MOVEMENT_LIMIT = 200;
 
 export function shortAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
+}
+
+/**
+ * How a payment whose proposal is gone ended, or null while its history
+ * cannot say.
+ */
+export function closedAs(
+  outcome: ClosedPayment | null,
+  voided: boolean,
+): Exclude<GroupPaymentStatus, 'waiting'> | null {
+  if (!outcome) return null;
+  if (outcome === 'executed') return 'sent';
+  return voided ? 'cancelled' : 'declined';
 }
 
 /** Where a payment ended up, from its proposal on chain, or null while it still waits. */

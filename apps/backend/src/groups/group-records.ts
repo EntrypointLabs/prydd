@@ -140,10 +140,12 @@ export interface GroupRecords {
    */
   withRoomOf<T>(userIds: string[], fn: () => Promise<T>): Promise<T>;
   /**
-   * How many groups each of these Consumers is in, where a group still being
-   * set up counts only for whoever started it. Absent means none.
+   * How many groups someone else started each of these Consumers is in. One
+   * still being set up does not count yet. Absent means none.
    */
-  countFor(userIds: string[]): Promise<Map<string, number>>;
+  joinedCounts(userIds: string[]): Promise<Map<string, number>>;
+  /** How many open groups this Consumer started and is in, set up or not. */
+  startedCount(userId: string): Promise<number>;
   /** Every group this Consumer started since then, closed ones included. */
   startedSince(userId: string, since: Date): Promise<number>;
   create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
@@ -224,7 +226,23 @@ export class DrizzleGroupRecords implements GroupRecords {
     );
   }
 
-  async countFor(userIds: string[]) {
+  async startedCount(userId: string) {
+    const [row] = await this.db.client
+      .select({ n: count() })
+      .from(groupMembers)
+      .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          eq(groups.createdBy, userId),
+          isNull(groupMembers.leftAt),
+          ne(groups.status, 'closed'),
+        ),
+      );
+    return Number(row.n);
+  }
+
+  async joinedCounts(userIds: string[]) {
     if (!userIds.length) return new Map<string, number>();
     const rows = await this.db.client
       .select({ userId: groupMembers.userId, n: count() })
@@ -234,13 +252,8 @@ export class DrizzleGroupRecords implements GroupRecords {
         and(
           inArray(groupMembers.userId, userIds),
           isNull(groupMembers.leftAt),
-          or(
-            eq(groups.status, 'active'),
-            and(
-              eq(groups.status, 'setting-up'),
-              eq(groups.createdBy, groupMembers.userId),
-            ),
-          ),
+          eq(groups.status, 'active'),
+          ne(groups.createdBy, groupMembers.userId),
         ),
       )
       .groupBy(groupMembers.userId);

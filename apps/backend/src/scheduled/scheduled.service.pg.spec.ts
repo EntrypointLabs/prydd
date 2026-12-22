@@ -533,6 +533,33 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     ).rejects.toMatchObject({ response: { code: 'UNSUPPORTED_MINT' } });
   });
 
+  it('neither approves, extends, sends nor retries one already set up in it', async () => {
+    const receipt = earnAsset('jupiter', 'USDC').receipt.toBase58();
+    const toReceipt = () =>
+      pool.query('UPDATE scheduled_transfers SET mint = $1', [receipt]);
+    const refused = { response: { code: 'UNSUPPORTED_MINT' } };
+    const created = await create('daily');
+    await toReceipt();
+    await expect(approveAll(created)).rejects.toMatchObject(refused);
+    await expect(
+      service.extend('ada', created.scheduleId),
+    ).rejects.toMatchObject(refused);
+
+    await pool.query('UPDATE scheduled_transfers SET mint = $1', [USDC]);
+    await approveAll(created);
+    await toReceipt();
+    await makeDue();
+    await service.tick();
+    expect(chain.broadcasts).toHaveLength(0);
+    expect((await statuses())[0]).toBe('failed');
+    await expect(
+      service.retry('ada', created.runs[0].id),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      service.cancel('ada', created.scheduleId),
+    ).resolves.toBeDefined();
+  });
+
   it('sets up one bank schedule however often the phone asks, for its owner only', async () => {
     const ask = (userId: string) =>
       service.createBank(userId, {

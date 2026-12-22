@@ -25,6 +25,8 @@ import {
   deriveProposalAddress,
   fetchProgramConfig,
   fetchSettings,
+  groupCashAddress,
+  groupPaymentSteps,
   nextSettingsSeed,
   PROGRAM_ID,
   readTransaction,
@@ -42,6 +44,7 @@ import {
 import { withPriorityFee } from '../solana/priority-fee';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import { compilePricedPacket } from '../solana/transaction-packet';
+import type { ClosedPayment } from './groups';
 import { GroupError } from './groups.errors';
 import type {
   CreatedGroup,
@@ -51,6 +54,8 @@ import type {
 
 /** getMultipleAccounts takes at most this many addresses. */
 const MAX_ACCOUNTS_PER_READ = 100;
+/** Far more transactions than a payment ever needs. */
+const HISTORY_LIMIT = 100;
 
 /**
  * Where a Policy account keeps its transaction index: after the
@@ -164,18 +169,30 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
   ): Promise<string | null> {
     let read: GroupAccounts;
     try {
+      // Settings first and the rest no older than it: once they show the
+      // members joined, the creator can no longer change anything alone.
+      const { context, value: settings } =
+        await this.rpc.getAccountInfoAndContext(terms.settings, 'confirmed');
+      const asOf = {
+        commitment: 'confirmed',
+        minContextSlot: context.slot,
+      } as const;
       // Every account type the program makes names its settings first.
-      const [settings, attached] = await Promise.all([
-        this.rpc.getAccountInfo(terms.settings, 'confirmed'),
+      const [attached, cash] = await Promise.all([
         this.rpc.getProgramAccounts(PROGRAM_ID, {
-          commitment: 'confirmed',
+          ...asOf,
           filters: [
             { memcmp: { offset: 8, bytes: terms.settings.toBase58() } },
           ],
         }),
+        this.rpc.getAccountInfo(
+          groupCashAddress(terms.settings, terms.mint),
+          asOf,
+        ),
       ]);
       read = {
         settings,
+        cash,
         attached: attached.map(({ pubkey, account }) => ({
           address: pubkey,
           info: account,
@@ -287,6 +304,39 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
       if (info) proposals.set(index, decodeProposal(info));
     });
     return proposals;
+  }
+
+  async closedPayment(
+    policy: string,
+    index: bigint,
+  ): Promise<ClosedPayment | null> {
+    const proposal = deriveProposalAddress(new PublicKey(policy), index);
+    try {
+      const history = await this.rpc.getSignaturesForAddress(
+        proposal,
+        { limit: HISTORY_LIMIT },
+        'confirmed',
+      );
+      let closed = false;
+      for (const { signature, err } of history) {
+        if (err) continue;
+        const tx = await this.rpc.getTransaction(signature, {
+          commitment: 'confirmed',
+          maxSupportedTransactionVersion: 0,
+        });
+        if (!tx) return null;
+        const steps = groupPaymentSteps(
+          tx.transaction.message,
+          tx.meta?.loadedAddresses,
+          proposal,
+        );
+        if (steps.executed) return 'executed';
+        closed ||= steps.closed;
+      }
+      return closed && history.length < HISTORY_LIMIT ? 'unexecuted' : null;
+    } catch (cause) {
+      throw chainFailed(`Could not read the payment: ${describe(cause)}`);
+    }
   }
 
   async sign(

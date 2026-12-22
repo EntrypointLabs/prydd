@@ -231,6 +231,7 @@ function setup() {
       durable.set(p.messageHash, p);
       return Promise.resolve();
     }),
+    settledRedemptions: jest.fn().mockResolvedValue(new Set<string>()),
     reconcile: jest.fn().mockResolvedValue(undefined),
     earnings: jest.fn(
       (_userId: string, positions: { provider: string; mint: string }[]) =>
@@ -1541,6 +1542,11 @@ describe('Jars inside Earn', () => {
     );
     tx.sign([h.primary, h.approval]);
     const order: string[] = [];
+    const settled = new Set(['earlier']);
+    h.records.settledRedemptions.mockImplementation(() => {
+      order.push('settled');
+      return Promise.resolve(settled);
+    });
     jest
       .spyOn(
         h.service as unknown as { tokenBalance: () => Promise<bigint> },
@@ -1555,10 +1561,10 @@ describe('Jars inside Earn', () => {
       return Promise.resolve();
     });
     await h.service.submit('a', Buffer.from(tx.serialize()).toString('base64'));
-    expect(order).toEqual(['balance', 'reconcile']);
+    expect(order).toEqual(['settled', 'balance', 'reconcile']);
     expect(h.records.pending).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'redeem' }),
-      77n,
+      { shares: 77n, settledBefore: settled },
     );
   });
   it('lets a Jar give back only what it owns', async () => {
