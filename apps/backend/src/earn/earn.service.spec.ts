@@ -1528,6 +1528,39 @@ describe('Jars inside Earn', () => {
       }),
     ).rejects.toThrow('Amount exceeds your position');
   });
+  it('reads the balance, then reconciles, before a withdrawal takes its shares', async () => {
+    const h = withJar(null);
+    const quote = await h.service.quote('a', {
+      provider: 'jupiter',
+      action: 'redeem',
+      amountMinor: '1000000',
+    });
+    const prep = await h.service.prepare('a', quote.quoteId);
+    const tx = VersionedTransaction.deserialize(
+      Buffer.from(prep.unsignedTxBase64, 'base64'),
+    );
+    tx.sign([h.primary, h.approval]);
+    const order: string[] = [];
+    jest
+      .spyOn(
+        h.service as unknown as { tokenBalance: () => Promise<bigint> },
+        'tokenBalance',
+      )
+      .mockImplementation(() => {
+        order.push('balance');
+        return Promise.resolve(77n);
+      });
+    h.records.reconcile.mockImplementation(() => {
+      order.push('reconcile');
+      return Promise.resolve();
+    });
+    await h.service.submit('a', Buffer.from(tx.serialize()).toString('base64'));
+    expect(order).toEqual(['balance', 'reconcile']);
+    expect(h.records.pending).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'redeem' }),
+      77n,
+    );
+  });
   it('lets a Jar give back only what it owns', async () => {
     const h = withJar(null);
     const q = await h.service.quote('a', {

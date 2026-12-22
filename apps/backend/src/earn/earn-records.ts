@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Optional,
@@ -34,6 +35,8 @@ import {
   type EarnSnapshot,
   type ProviderEarnings,
 } from './earn-history';
+import { redeemableShares, type EarnMove } from './jars';
+const EXPIRY_MARGIN_BLOCKS = 150;
 const WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
 export const EARN_RECORDS = Symbol('EarnRecords');
 export interface EarnPending {
@@ -61,7 +64,12 @@ export interface EarnRecords {
     quote: Record<string, string | number>;
     blockHeight: number;
   } | null>;
-  pending(record: EarnPending): Promise<void>;
+  /**
+   * `sharesHeld` is what the vault holds of the receipt Jars share with plain
+   * Earn, read before the last reconcile. Given it, a redemption is refused
+   * unless its shares are still its own to take.
+   */
+  pending(record: EarnPending, sharesHeld?: bigint): Promise<void>;
   reconcile(userId: string, rpc: Connection): Promise<void>;
   /** Each position's income, in that position's asset base units. */
   earnings(
@@ -81,6 +89,21 @@ export interface EarnRecords {
     fromDay: string | null,
   ): Promise<{ day: string; valueMinor: string; netDepositedMinor: string }[]>;
   usersWithEarn(): Promise<string[]>;
+}
+function toEarnMove(row: typeof earnOperations.$inferSelect): EarnMove {
+  const raw = (key: string) =>
+    typeof row.quote[key] === 'string' ? row.quote[key] : null;
+  return {
+    jarId: row.jarId,
+    action: row.action,
+    status: row.status,
+    cashDeltaRaw: row.cashDeltaRaw,
+    shareDeltaRaw: row.shareDeltaRaw,
+    inputAmountRaw: raw('inputAmountRaw'),
+    expectedOutRaw: raw('expectedOutRaw'),
+    confirmedAt: row.confirmedAt,
+    createdAt: row.createdAt,
+  };
 }
 /**
  * The vault's change in the lent asset and in its receipt shares.
@@ -190,9 +213,38 @@ export class DrizzleEarnRecords implements EarnRecords {
       .limit(1);
     return row ?? null;
   }
-  async pending(record: EarnPending) {
+  async pending(record: EarnPending, sharesHeld?: bigint) {
     const { jarId } = record;
     const inserted = await this.db.client.transaction(async (tx) => {
+      if (sharesHeld !== undefined) {
+        // One at a time per Consumer, so two redemptions approved together
+        // each count the other.
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`earn-shares:${record.userId}`}, 0))`,
+        );
+        const moves = await tx
+          .select()
+          .from(earnOperations)
+          .where(
+            and(
+              eq(earnOperations.userId, record.userId),
+              eq(earnOperations.provider, record.provider),
+              eq(earnOperations.mint, record.mint),
+            ),
+          );
+        const free = redeemableShares(
+          moves.map(toEarnMove),
+          jarId ?? null,
+          sharesHeld,
+        );
+        // A retry already has its shares, and may have landed and spent them.
+        const retried = moves.some((m) => m.signature === record.signature);
+        if (!retried && BigInt(record.quote.inputAmountRaw) > free)
+          throw new ConflictException({
+            code: 'EARN_SHARES_IN_USE',
+            message: 'Another withdrawal is using this money. Try again soon.',
+          });
+      }
       if (jarId) {
         // The lock closing a Jar takes too: a move signed before it closed
         // must not put money in it afterwards.
@@ -215,6 +267,25 @@ export class DrizzleEarnRecords implements EarnRecords {
         .returning({ signature: earnOperations.signature });
     });
     if (inserted.length) this.report('server_earn_submitted', record);
+  }
+  /**
+   * A transaction past its last valid block can never land. The margin and
+   * reading the height first leave a node running behind time to show one
+   * that did.
+   */
+  private async neverLanded(
+    row: { signature: string; blockHeight: number },
+    rpc: Connection,
+  ): Promise<boolean> {
+    if (
+      (await rpc.getBlockHeight('finalized')) <=
+      row.blockHeight + EXPIRY_MARGIN_BLOCKS
+    )
+      return false;
+    const { value } = await rpc.getSignatureStatus(row.signature, {
+      searchTransactionHistory: true,
+    });
+    return value === null;
   }
   async reconcile(userId: string, rpc: Connection) {
     // Keyset pages keep unresolved newer broadcasts from hiding older ones.
@@ -240,8 +311,8 @@ export class DrizzleEarnRecords implements EarnRecords {
               commitment: 'confirmed',
               maxSupportedTransactionVersion: 0,
             });
-            if (!tx?.meta) return;
-            if (tx.meta.err) {
+            if (!tx?.meta && !(await this.neverLanded(row, rpc))) return;
+            if (!tx?.meta || tx.meta.err) {
               const failed = await this.db.client
                 .update(earnOperations)
                 .set({ status: 'failed', wire: null })

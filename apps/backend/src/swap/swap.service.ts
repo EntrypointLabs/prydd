@@ -34,6 +34,7 @@ import {
 import { AccountCreationError } from '../account/account.errors';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
+import { JarSharesService } from '../earn/jar-shares';
 import { PlusService } from '../plus/plus.service';
 import {
   ABOVE_LIMIT_POLICY_SEED,
@@ -165,6 +166,7 @@ export class SwapService {
     @Inject(SWAP_RECORDS) private readonly records: SwapRecords,
     @Inject(SWAP_PAYEES) private readonly payees: SwapPayees,
     private readonly plus: PlusService,
+    private readonly jarShares: JarSharesService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {}
 
@@ -197,6 +199,7 @@ export class SwapService {
     ) {
       throw new NoSwapRouteError('A payout is made in a token, not SOL');
     }
+    await this.jarShares.assertMovable(userId, request.inputMint);
     const account = await this.accountOf(userId);
     const shape = await this.shapeFor(account);
     const charged =
@@ -716,6 +719,8 @@ export class SwapService {
     if (missing) {
       throw new SwapMismatchError('the swap is missing a signature');
     }
+
+    await this.jarShares.assertMovable(userId, prepared.inputMint);
 
     // Labelled before it can land. Unlabelled, a swap's outgoing leg reads as
     // a payment out, which Activity shows and Prydd Plus counts as spending.

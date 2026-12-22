@@ -3,6 +3,7 @@ import { View, useWindowDimensions } from "react-native";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import * as Crypto from "expo-crypto";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
@@ -23,7 +24,7 @@ import {
   tokenAmount,
 } from "@/components/scheduled/ScheduleParts";
 import { SCHEDULES_KEY, useScheduleSigning } from "@/hooks/useScheduled";
-import { apiClient } from "@/utils/apiClient";
+import { apiClient, apiErrorStatus } from "@/utils/apiClient";
 import {
   BANK_REMINDER_MINUTES,
   dayLabel,
@@ -82,6 +83,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const prepared = useRef<{ key: string; runs: UnsignedRuns } | null>(null);
+  const asked = useRef<{ key: string; id: string } | null>(null);
   const dateSheet = useRef<BottomSheetModal>(null);
   const repeatSheet = useRef<BottomSheetModal>(null);
   const timeSheet = useRef<BottomSheetModal>(null);
@@ -147,7 +149,18 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
     setFailure(null);
     try {
       if (draft.rail === "bank") {
+        const key = `${repeat} ${start.toISOString()}`;
+        // The last try may have been saved without the phone hearing so. The
+        // same id finds it again; a changed date has to replace it.
+        if (asked.current && asked.current.key !== key) {
+          await cancel(asked.current.id).catch((error) => {
+            if (apiErrorStatus(error) !== 404) throw error;
+          });
+          asked.current = null;
+        }
+        asked.current ??= { key, id: Crypto.randomUUID() };
         await apiClient.createBankSchedule({
+          id: asked.current.id,
           recipientLabel: draft.accountName,
           routeId: draft.routeId,
           bankCode: draft.bankCode,
@@ -203,7 +216,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
       setStep("done");
     } catch {
       setFailure(
-        prepared.current
+        prepared.current || asked.current
           ? "Something went wrong. Try again."
           : "Something went wrong. Nothing has been scheduled."
       );
