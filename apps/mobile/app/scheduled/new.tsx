@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -29,7 +29,6 @@ import {
   dayLabel,
   deviceTimeZone,
   earliestSlot,
-  parseDraft,
   repeatPhrase,
   REPEATS,
   RUNS_PER_APPROVAL,
@@ -41,6 +40,7 @@ import {
   type ScheduleDraft,
   type UnsignedRuns,
 } from "@/utils/scheduled";
+import { takeDraft } from "@/utils/scheduleDraft";
 
 type Step = "when" | "review" | "done";
 
@@ -57,10 +57,10 @@ function toDay(date: Date): Day {
  * the first payment goes and how often, then a review, then one approval.
  */
 export default function NewScheduleScreen() {
-  const { draft: raw } = useLocalSearchParams<{ draft: string }>();
-  const draft = useMemo(() => parseDraft(raw), [raw]);
+  const { draft: id } = useLocalSearchParams<{ draft: string }>();
+  const [draft] = useState(() => takeDraft(id));
   if (!draft) return <Redirect href="/scheduled" />;
-  return <NewSchedule key={raw} draft={draft} />;
+  return <NewSchedule draft={draft} />;
 }
 
 function NewSchedule({ draft }: { draft: ScheduleDraft }) {
