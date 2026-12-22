@@ -7,8 +7,10 @@ export type GroupPaymentRoute = 'alone' | 'shared';
 export type GroupPaymentStatus = 'waiting' | 'sent' | 'declined';
 
 export const USDC_DECIMALS = 6;
+/** Open groups a Consumer started. Groups others add them to never count here. */
+export const MAX_GROUPS_STARTED = 10;
 /** Every group a Consumer is in is read on each list, so the list stays small. */
-export const MAX_GROUPS_PER_USER = 10;
+export const MAX_GROUPS_JOINED = 30;
 export const ACTIVITY_LIMIT = 30;
 /**
  * How many movements each way the group list hands the balance chart. The

@@ -30,6 +30,8 @@ Chosen option: **"One Squads Account per group, signed by each member's primary 
 
 - The fee payer creates the group with only the creator as signer, then the creator signs the setup steps: a daily Spending Limit for each member, one shared policy that lets any two members move USDC through the token program, and a closing step that adds the other members, sets the threshold to two and sets the 24-hour time lock on settings changes.
 - A group has two to five members, fixed when it is made. Each member signs with the primary key of their personal Account, which signs from their session, so every payment also needs the device presence proof that a Send needs.
+- Before a group opens, Prydd reads every account it holds, its USDC account included, and refuses one with a rule, a delegate or an owner that setup did not put there. Until then the creator is its only signer and could have left themselves a way in.
+- A person can have 10 groups they started and be in 30 that others started. The two are counted apart, so being added to groups never stops someone starting their own.
 - A payment within the member's own daily limit goes alone. Anything bigger becomes a proposal under the shared policy; the first other member to approve also executes it and closes the proposal, with the rent going back to the fee payer.
 - A decline is a vote. In a group of two it settles the proposal and closes it in the same transaction. In a bigger group the others can still approve, so the payment keeps waiting until enough members decline that two approvals are out of reach.
 - Changing who is in a group goes through the group's own settings: two members and the 24-hour lock, the same as a personal Account.

@@ -36,6 +36,7 @@ import {
   checkGroupAccounts,
   decodeProposal,
   deriveGroupPaymentAddress,
+  groupCashAddress,
   groupPaymentMessage,
   readGroupPaymentMessage,
   type AccountAddresses,
@@ -317,6 +318,7 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
         const info = read(address);
         return info ? [{ address, info }] : [];
       }),
+      cash: read(groupCashAddress(g.addresses.settings, g.mint)),
     };
   }
 
@@ -402,6 +404,43 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
     expect(checkGroupAccounts(read, termsOf(g), true)).toBe(
       "The group holds accounts setup did not create",
     );
+  });
+
+  it("refuses a group whose money account someone else can use", () => {
+    const g = group(2);
+    const address = groupCashAddress(g.addresses.settings, g.mint);
+    const outsider = Keypair.generate().publicKey.toBuffer();
+    const changed = (change: (data: Buffer) => void) => {
+      const read = groupAccounts(g);
+      const data = Buffer.from(g.svm.getAccount(address)!.data);
+      change(data);
+      return checkGroupAccounts(
+        { ...read, cash: { ...read.cash!, data } },
+        termsOf(g),
+        true,
+      );
+    };
+    expect(changed(() => {})).toBeNull();
+    const usable = "Someone outside the group can use its money account";
+    expect(
+      changed((data) => {
+        data.writeUInt32LE(1, 72);
+        outsider.copy(data, 76);
+        data.writeBigUInt64LE(1n, 121);
+      }),
+    ).toBe(usable);
+    expect(
+      changed((data) => {
+        data.writeUInt32LE(1, 129);
+        outsider.copy(data, 133);
+      }),
+    ).toBe(usable);
+    expect(changed((data) => void outsider.copy(data, 32))).toBe(
+      "The group does not own its money account",
+    );
+    expect(
+      checkGroupAccounts({ ...groupAccounts(g), cash: null }, termsOf(g), true),
+    ).toBeNull();
   });
 
   it("lets each member spend alone up to their own limit and no further", () => {

@@ -261,6 +261,7 @@ export {
 
 export {
   checkGroupAccounts,
+  groupCashAddress,
   type GroupAccounts,
   type GroupAccountTerms,
 } from "./group-check.js";

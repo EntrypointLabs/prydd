@@ -24,6 +24,7 @@ import {
   deriveProposalAddress,
   fetchProgramConfig,
   fetchSettings,
+  groupCashAddress,
   nextSettingsSeed,
   PROGRAM_ID,
   readTransaction,
@@ -168,18 +169,30 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
   ): Promise<string | null> {
     let read: GroupAccounts;
     try {
+      // Settings first and the rest no older than it: once they show the
+      // members joined, the creator can no longer change anything alone.
+      const { context, value: settings } =
+        await this.rpc.getAccountInfoAndContext(terms.settings, 'confirmed');
+      const asOf = {
+        commitment: 'confirmed',
+        minContextSlot: context.slot,
+      } as const;
       // Every account type the program makes names its settings first.
-      const [settings, attached] = await Promise.all([
-        this.rpc.getAccountInfo(terms.settings, 'confirmed'),
+      const [attached, cash] = await Promise.all([
         this.rpc.getProgramAccounts(PROGRAM_ID, {
-          commitment: 'confirmed',
+          ...asOf,
           filters: [
             { memcmp: { offset: 8, bytes: terms.settings.toBase58() } },
           ],
         }),
+        this.rpc.getAccountInfo(
+          groupCashAddress(terms.settings, terms.mint),
+          asOf,
+        ),
       ]);
       read = {
         settings,
+        cash,
         attached: attached.map(({ pubkey, account }) => ({
           address: pubkey,
           info: account,

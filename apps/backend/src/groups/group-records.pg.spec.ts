@@ -133,15 +133,15 @@ describePg('Group records, on PostgreSQL', () => {
     expect(await records.forUser(chi)).toEqual([]);
     await group([bayo, chi]);
     // Someone else's group counts against a member only once it is set up.
-    const counts = await records.countFor([ada, bayo, chi]);
-    expect([counts.get(ada), counts.get(bayo), counts.get(chi)]).toEqual([
-      1,
-      1,
-      undefined,
-    ]);
+    expect((await records.joinedCounts([ada, bayo, chi])).size).toBe(0);
+    expect(await records.startedCount(ada)).toBe(1);
+    expect(await records.startedCount(bayo)).toBe(1);
     await records.activate(created.id, new Date());
     expect(await records.find(created.id)).toMatchObject({ status: 'active' });
-    expect((await records.countFor([bayo])).get(bayo)).toBe(2);
+    const joined = await records.joinedCounts([ada, bayo]);
+    expect([joined.get(ada), joined.get(bayo)]).toEqual([undefined, 1]);
+    // Being added to one leaves their own count alone.
+    expect(await records.startedCount(bayo)).toBe(1);
   });
 
   it('holds someone to emptying only the groups they can act in', async () => {
