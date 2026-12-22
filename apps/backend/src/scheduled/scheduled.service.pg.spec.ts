@@ -198,6 +198,9 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     await pool.query(
       `ALTER TABLE scheduled_transfers ADD COLUMN hold_seconds integer`,
     );
+    await pool.query(
+      `ALTER TABLE scheduled_transfer_runs ADD COLUMN approved_at timestamptz`,
+    );
   });
 
   afterAll(async () => {
@@ -1259,6 +1262,54 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     lockSeconds = 21_600;
     await approveOne(second);
     expect(leavingSoon).toEqual([{ fresh: 1_000, committed: 1_000 }]);
+  });
+
+  it('makes a failed payment sent again wait out what is left of the time lock', async () => {
+    chain.result = { kind: 'refused', reason: 'insufficient_balance' };
+    chain.fate = 'unlanded';
+    const created = await create('daily');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() - interval '1 minute' WHERE sequence = 0`,
+    );
+    const [first] = created.runs;
+    await service.approve('ada', created.scheduleId, [
+      { runId: first.id, signedTxBase64: sign(first.unsignedTxBase64) },
+    ]);
+    await service.tick();
+    expect((await statuses())[0]).toBe('failed');
+    const approvedAgo = (hours: number) =>
+      pool.query(
+        `UPDATE scheduled_transfer_runs SET approved_at = now() - make_interval(hours => $1) WHERE id = $2`,
+        [hours, first.id],
+      );
+
+    lockSeconds = 86_400;
+    chain.result = { kind: 'broadcast' };
+    await approvedAgo(20);
+    pushes.length = 0;
+    await expect(service.retry('ada', first.id)).resolves.toEqual({
+      status: 'approved',
+    });
+    expect(leavingSoon).toEqual([{ fresh: 1_000, committed: 0 }]);
+    expect(pushes.map((p) => p.title)).toEqual([
+      'Your payment to Landlord is waiting',
+    ]);
+    const { runs: after } = await service.get('ada', created.scheduleId);
+    expect((Date.parse(after[0].dueAt) - Date.now()) / 1000).toBeCloseTo(
+      4 * 3_600,
+      -1,
+    );
+    await service.tick();
+    expect((await statuses())[0]).toBe('approved');
+
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET status = 'failed' WHERE id = $1`,
+      [first.id],
+    );
+    await approvedAgo(25);
+    await expect(service.retry('ada', first.id)).resolves.toEqual({
+      status: 'sending',
+    });
   });
 
   it('leaves a schedule alone that already starts later than the wait', async () => {

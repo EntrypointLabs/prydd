@@ -652,32 +652,16 @@ export class ScheduledTransfersService {
           ]);
           if (waiting) fresh.push(run);
         }
-        const dueWithin = (rows: RunRow[], ms: number) =>
-          rows.filter((r) => r.dueAt.getTime() < now.getTime() + ms);
-        const committed = [...runs.values()].filter(
-          (r) =>
-            ['approving', 'approved', 'sending'].includes(r.status) ||
-            (r.status === 'sent' && r.dueAt.getTime() > now.getTime() - DAY_MS),
-        );
         const waitSeconds =
           fresh.length === 0
             ? null
             : (holdSeconds ??
-              (await this.limits.waitFromApproval(
-                tx,
-                userId,
-                `scheduled:${scheduleId}`,
-                (ms) => {
-                  const soon = dueWithin(fresh, ms).length;
-                  if (soon === 0) return { fresh: 0, committed: 0 };
-                  if (usdValue === null) return null;
-                  return {
-                    fresh: Number(usdValue) * soon,
-                    committed:
-                      Number(usdValue) * dueWithin(committed, ms).length,
-                  };
-                },
-              )));
+              (await this.waitFor(tx, schedule, {
+                going: fresh,
+                runs: [...runs.values()],
+                usdValue,
+                now,
+              })));
         // Counted from here: a prompt left open would otherwise use up the wait.
         const goesOutAt =
           waitSeconds === null
@@ -685,7 +669,7 @@ export class ScheduledTransfersService {
             : new Date(now.getTime() + waitSeconds * 1000);
         const held = goesOutAt
           ? holdSeconds === null
-            ? dueWithin(fresh, waitSeconds! * 1000)
+            ? dueWithin(fresh, now, waitSeconds! * 1000)
             : fresh
           : [];
         for (const run of fresh) {
@@ -696,6 +680,7 @@ export class ScheduledTransfersService {
               signedTxBase64: byRun.get(run.id),
               failureReason: null,
               dueAt: held.includes(run) ? goesOutAt : undefined,
+              approvedAt: now,
               updatedAt: now,
             })
             .where(eq(scheduledTransferRuns.id, run.id));
@@ -724,18 +709,68 @@ export class ScheduledTransfersService {
         );
       }
     }
-    if (waitSeconds !== null) {
-      const hours = Math.round(waitSeconds / 3_600);
-      await this.notifications.notifyScheduled(userId, {
-        scheduleId,
-        title: `Your payment to ${recipientLabel} is waiting`,
-        body: `It goes out in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, open it and cancel.`,
-      });
-    }
+    if (waitSeconds !== null)
+      await this.tellItWaits(userId, scheduleId, recipientLabel, waitSeconds);
     this.logger.log(
       `scheduled.approved schedule=${scheduleId} runs=${accepted.length}`,
     );
     return { approved: byRun.size };
+  }
+
+  /** The seconds the time lock makes `going` wait, or null when they may go. */
+  private waitFor(
+    tx: Parameters<SendLimitsService['waitFromApproval']>[0],
+    schedule: ScheduleRow,
+    {
+      going,
+      runs,
+      usdValue,
+      now,
+    }: {
+      going: RunRow[];
+      runs: RunRow[];
+      usdValue: string | null;
+      now: Date;
+    },
+  ): Promise<number | null> {
+    const since = now.getTime() - DAY_MS;
+    // A failed run with a signature was broadcast and may still land.
+    const committed = runs.filter(
+      (r) =>
+        !going.some((g) => g.id === r.id) &&
+        (['approving', 'approved', 'sending'].includes(r.status) ||
+          (r.updatedAt.getTime() > since &&
+            (r.status === 'sent' ||
+              (r.status === 'failed' && r.signature !== null)))),
+    );
+    return this.limits.waitFromApproval(
+      tx,
+      schedule.userId,
+      `scheduled:${schedule.id}`,
+      (ms) => {
+        const soon = dueWithin(going, now, ms).length;
+        if (soon === 0) return { fresh: 0, committed: 0 };
+        if (usdValue === null) return null;
+        return {
+          fresh: Number(usdValue) * soon,
+          committed: Number(usdValue) * dueWithin(committed, now, ms).length,
+        };
+      },
+    );
+  }
+
+  private async tellItWaits(
+    userId: string,
+    scheduleId: string,
+    recipientLabel: string,
+    waitSeconds: number,
+  ): Promise<void> {
+    const hours = Math.max(1, Math.round(waitSeconds / 3_600));
+    await this.notifications.notifyScheduled(userId, {
+      scheduleId,
+      title: `Your payment to ${recipientLabel} is waiting`,
+      body: `It goes out in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, open it and cancel.`,
+    });
   }
 
   /** Approves each run whose nonce the primary signer now holds. */
@@ -1477,7 +1512,9 @@ export class ScheduledTransfersService {
   /**
    * Sends a failed run now, at the Consumer's request: the same signed Spend,
    * which is still valid because a refused simulation moved nothing. The
-   * status is `sending` until the chain confirms it.
+   * status is `sending` until the chain confirms it. A time lock it has not
+   * waited out since it was approved puts it back to `approved`, to go out when
+   * the wait is over.
    */
   async retry(userId: string, runId: string): Promise<{ status: string }> {
     const [row] = await this.db.client
@@ -1498,6 +1535,56 @@ export class ScheduledTransfersService {
         code: 'RUN_NOT_FAILED',
         message: 'only a failed run can be sent again',
       });
+    }
+    const { mint, amountRaw, decimals, recipientLabel } = row.schedule;
+    const usdValue =
+      row.schedule.holdSeconds === null && mint && amountRaw
+        ? await this.valueOf(mint, amountRaw, decimals)
+        : null;
+    const putOff = await this.withSchedule(
+      row.schedule.id,
+      async (tx, schedule) => {
+        if (schedule.status !== 'active' || schedule.holdSeconds !== null)
+          return null;
+        const runs = await this.runsOf(schedule.id, tx);
+        const run = runs.find((r) => r.id === runId && r.status === 'failed');
+        if (!run) return null;
+        const now = new Date();
+        const waited = now.getTime() - (run.approvedAt ?? now).getTime();
+        const wait = await this.waitFor(tx, schedule, {
+          // As if approved now, less the time it has waited already.
+          going: [{ ...run, dueAt: new Date(now.getTime() + waited) }],
+          runs,
+          usdValue,
+          now,
+        });
+        if (wait === null) return null;
+        const goesOutAt = new Date(now.getTime() + wait * 1000 - waited);
+        await tx
+          .update(scheduledTransferRuns)
+          .set({
+            status: 'approved',
+            failureReason: null,
+            dueAt: goesOutAt,
+            updatedAt: now,
+          })
+          .where(eq(scheduledTransferRuns.id, runId));
+        if (schedule.repeat === 'once')
+          await tx
+            .update(scheduledTransfers)
+            .set({ startsAt: goesOutAt })
+            .where(eq(scheduledTransfers.id, schedule.id));
+        return { seconds: wait - waited / 1000 };
+      },
+    );
+    if (putOff) {
+      await this.tellItWaits(
+        userId,
+        row.schedule.id,
+        recipientLabel,
+        putOff.seconds,
+      );
+      return { status: 'approved' };
     }
     const claimed = await this.claimForSending(row.run, 'failed');
     if (claimed) {
@@ -1950,6 +2037,10 @@ export class ScheduledTransfersService {
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function dueWithin(runs: RunRow[], now: Date, ms: number): RunRow[] {
+  return runs.filter((r) => r.dueAt.getTime() < now.getTime() + ms);
 }
 
 function assertActive(schedule: ScheduleRow): void {

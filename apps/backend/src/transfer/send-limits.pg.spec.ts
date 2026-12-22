@@ -40,6 +40,7 @@ describePg('SendLimitsService (Postgres)', () => {
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
     await pool.query(`CREATE TABLE scheduled_transfers (id text)`);
+    await pool.query(`CREATE TABLE scheduled_transfer_runs (id text)`);
     await pool.query(
       `CREATE TABLE transfers (intent_id text, usd_value numeric(24, 6))`,
     );

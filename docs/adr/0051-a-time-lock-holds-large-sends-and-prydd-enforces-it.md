@@ -34,7 +34,7 @@ The rules:
 - Bank sends at or above the amount are refused. Their deposit address lasts minutes, so they cannot wait.
 - The wait is counted from the approval, so a prompt left open does not use it up.
 - A lock needs an Account. Before one is set up, sends leave the login wallet directly and cannot be held.
-- A scheduled transfer that would start sooner than the wait is refused. If it was fine when it was set up but is approved so late that a payment is now due sooner than the wait, that payment moves to the end of the wait. Later dates keep their place.
+- A scheduled transfer that would start sooner than the wait is refused. If it was fine when it was set up but is approved so late that a payment is now due sooner than the wait, that payment moves to the end of the wait. Later dates keep their place. A failed payment sent again waits out whatever is left of the wait since it was approved, unless the allowance covers it.
 - A held payment has no fee. The Consumer can also choose to hold a large first send with no time lock on.
 
 ### Consequences

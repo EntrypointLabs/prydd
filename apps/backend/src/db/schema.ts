@@ -2445,6 +2445,8 @@ export const scheduledTransferRuns = pgTable(
     }),
     /** When the nonce's rent came back to the fee payer. */
     rentReclaimedAt: timestamp('rent_reclaimed_at', { withTimezone: true }),
+    /** When the Consumer last signed it. A time lock's wait counts from here. */
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
