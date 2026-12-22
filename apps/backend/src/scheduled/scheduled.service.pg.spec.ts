@@ -560,6 +560,28 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     ).resolves.toBeDefined();
   });
 
+  it('never broadcasts one again that was already going out, but notices if it lands', async () => {
+    await approveAll(await create('once'));
+    await makeDue();
+    await service.tick();
+    expect(chain.broadcasts).toHaveLength(1);
+    await pool.query('UPDATE scheduled_transfers SET mint = $1', [
+      earnAsset('jupiter', 'USDC').receipt.toBase58(),
+    ]);
+    chain.fate = 'unlanded';
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET updated_at = now() - interval '1 hour'`,
+    );
+    await service.tick();
+    await service.tick();
+    expect(chain.broadcasts).toHaveLength(1);
+    expect(await statuses()).toEqual(['failed']);
+
+    chain.fate = 'landed';
+    await service.tick();
+    expect(await statuses()).toEqual(['sent']);
+  });
+
   it('sets up one bank schedule however often the phone asks, for its owner only', async () => {
     const ask = (userId: string) =>
       service.createBank(userId, {
