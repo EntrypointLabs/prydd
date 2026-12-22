@@ -1,5 +1,9 @@
 import { encodePacket } from '../solana/transaction-packet';
-import { readTransaction, WRAPPED_SOL_MINT } from '@prydd/smart-account';
+import {
+  looksLikeAddress,
+  readTransaction,
+  WRAPPED_SOL_MINT,
+} from '@prydd/smart-account';
 import {
   Inject,
   Injectable,
@@ -80,6 +84,7 @@ import type {
   TransferFeeResponse,
   TransferRow,
 } from './dtos';
+import { paidAddresses } from './paid-addresses';
 import { ReconcilerService } from '../activity/reconciler.service';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
@@ -557,7 +562,7 @@ export class TransferService {
 
   // ── fee ────────────────────────────────────────────────────────────
 
-  /** What a send to this recipient would be charged, to show before it. */
+  /** What to show before a send to this recipient: its fee, and who they are. */
   async fee(
     userId: string,
     req: { toAddress: string; mint: string },
@@ -567,11 +572,30 @@ export class TransferService {
     } catch {
       throw new InvalidRecipientError('toAddress is not a valid Solana pubkey');
     }
+    const known = await this.recipientHistory(userId, req.toAddress);
     const squads = await this.accounts.findByUserId(userId);
     if (!squads || squads.vaultAddress === req.toAddress)
-      return { feeRaw: '0' };
+      return { feeRaw: '0', ...known };
     const fee = await this.newRecipientFee(userId, req.toAddress, req.mint);
-    return { feeRaw: fee.toString() };
+    return { feeRaw: fee.toString(), ...known };
+  }
+
+  private async recipientHistory(
+    userId: string,
+    toAddress: string,
+  ): Promise<Pick<TransferFeeResponse, 'paidBefore' | 'resembles'>> {
+    const [account] = await this.db.client
+      .select()
+      .from(smartAccounts)
+      .where(eq(smartAccounts.userId, userId))
+      .limit(1);
+    if (!account) return { paidBefore: false, resembles: null };
+    const paid = await paidAddresses(this.db.client, account.id);
+    if (paid.includes(toAddress)) return { paidBefore: true, resembles: null };
+    return {
+      paidBefore: false,
+      resembles: paid.find((past) => looksLikeAddress(toAddress, past)) ?? null,
+    };
   }
 
   /**

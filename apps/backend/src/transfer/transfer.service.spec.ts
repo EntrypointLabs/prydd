@@ -145,6 +145,9 @@ function makeFakeDb(store: FakeStore): DbService {
     select: () => ({
       from: (tbl: unknown) => makeSelectChain(collectionFor(tbl)),
     }),
+    selectDistinct: () => ({
+      from: (tbl: unknown) => makeSelectChain(collectionFor(tbl)),
+    }),
     insert: (tbl: unknown) => {
       const collection = collectionFor(tbl);
       return {
@@ -601,6 +604,42 @@ describe('TransferService.prepare', () => {
 });
 
 // ── submit ────────────────────────────────────────────────────────────
+
+describe('TransferService.fee', () => {
+  const ends = (middle: string) => `7xKX${middle.repeat(36)}9fQ2`;
+  const PAID = ends('a');
+  const after = (toAddress: string, paid: string[]) =>
+    makeService({
+      solana: makeSolana({}),
+      store: {
+        smartAccounts: [makeAccount()],
+        transfers: paid.map((past) => ({ toAddress: past }) as TransfersRow),
+      },
+    }).service.fee('u_test', { toAddress, mint: usdcMint });
+
+  it('knows an address this Account has paid', async () => {
+    await expect(after(PAID, [PAID, ends('b')])).resolves.toEqual({
+      feeRaw: '0',
+      paidBefore: true,
+      resembles: null,
+    });
+  });
+
+  it('names the paid address a new one could be mistaken for', async () => {
+    await expect(after(ends('b'), [PAID])).resolves.toMatchObject({
+      paidBefore: false,
+      resembles: PAID,
+    });
+  });
+
+  it('says an unrelated address is new and nothing more', async () => {
+    const stranger = Keypair.generate().publicKey.toBase58();
+    await expect(after(stranger, [PAID])).resolves.toMatchObject({
+      paidBefore: false,
+      resembles: null,
+    });
+  });
+});
 
 describe('TransferService.submit', () => {
   it('stamps what the send is worth as it leaves', async () => {

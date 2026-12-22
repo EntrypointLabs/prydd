@@ -210,3 +210,4 @@ export {
   serializePacket,
   TransactionSizeError,
 } from "./packet.js";
+export { looksLikeAddress } from "./lookalike.js";

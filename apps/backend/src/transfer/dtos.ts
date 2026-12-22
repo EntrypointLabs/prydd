@@ -54,6 +54,10 @@ export type TransferFeeQuery = z.infer<typeof TransferFeeQuerySchema>;
 
 export interface TransferFeeResponse {
   feeRaw: string;
+  /** Whether this Account has sent to the address before. */
+  paidBefore: boolean;
+  /** An address it has sent to that this one could be mistaken for. */
+  resembles: string | null;
 }
 
 // ── POST /transfers/submit ──────────────────────────────────────────
