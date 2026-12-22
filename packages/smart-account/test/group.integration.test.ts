@@ -553,6 +553,81 @@ describe.skipIf(!HAVE_FIXTURES)("Group Account", () => {
     ).toBeNull();
   });
 
+  it("lets two members move the group's dollars, never hand the account to someone", () => {
+    const g = group(3);
+    const token = (data: number[], keys: PublicKey[]) =>
+      new TransactionInstruction({
+        programId: TOKEN_PROGRAM,
+        keys: [
+          ...keys.map((pubkey) => ({
+            pubkey,
+            isSigner: false,
+            isWritable: true,
+          })),
+          { pubkey: g.addresses.vault, isSigner: true, isWritable: false },
+        ],
+        data: Buffer.from(data),
+      });
+    const amount = [0, 0, 0, 0, 0, 0, 0, 1];
+    const other = Keypair.generate().publicKey;
+    const otherCash = Keypair.generate().publicKey;
+    const otherOut = Keypair.generate().publicKey;
+    writeAccount(
+      g.svm,
+      other,
+      TOKEN_PROGRAM,
+      Buffer.from(g.svm.getAccount(g.mint)!.data),
+    );
+    writeTokenAccount(g.svm, otherCash, other, g.addresses.vault, 5n);
+    writeTokenAccount(g.svm, otherOut, other, g.outsider, 0n);
+    const before = Buffer.from(g.svm.getAccount(g.cash)!.data);
+    for (const ix of [
+      token([4, ...amount], [g.cash, g.outsider]),
+      token([13, ...amount, 6], [g.cash, g.mint, g.outsider]),
+      token([6, 2, 1, ...g.outsider.toBytes()], [g.cash]),
+      transferChecked({
+        source: otherCash,
+        mint: other,
+        destination: otherOut,
+        authority: g.addresses.vault,
+        amount: 5n,
+        decimals: 6,
+        tokenProgram: TOKEN_PROGRAM,
+      }),
+    ]) {
+      const terms = {
+        addresses: g.addresses,
+        policy: g.policies.shared,
+        transactionIndex: nextPaymentIndex(g),
+        transfers: [ix],
+      };
+      const proposed = send(
+        g.svm,
+        g.payer,
+        buildProposeGroupPayment({
+          ...terms,
+          proposer: g.members[0]!.publicKey,
+          rentPayer: g.payer.publicKey,
+        }),
+        [g.members[0]!],
+      );
+      const approved = send(
+        g.svm,
+        g.payer,
+        buildApproveGroupPayment({
+          ...terms,
+          approver: g.members[1]!.publicKey,
+        }),
+        [g.members[1]!],
+      );
+      expect(failed(proposed.result) || failed(approved.result)).toBe(true);
+    }
+    expect(Buffer.from(g.svm.getAccount(g.cash)!.data).equals(before)).toBe(
+      true,
+    );
+    expect(tokenBalance(g.svm, otherOut)).toBe(0n);
+  });
+
   it("lets a second member decline, and a declined payment never moves money", () => {
     const g = group(2);
     const index = nextPaymentIndex(g);

@@ -181,39 +181,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
         'SELECT pg_advisory_lock(hashtextextended($1, 0))',
         [key],
       );
-      return await this.runLocked(connection, [key], fn);
-    } finally {
-      connection.release();
-    }
-  }
-
-  /**
-   * `withAdvisoryLock` over several keys, all held on one connection. They
-   * are taken in one fixed order, so two callers sharing some keys queue
-   * rather than each holding what the other waits for.
-   */
-  async withAdvisoryLocks<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
-    const ordered = [...new Set(keys)].sort();
-    const connection = await this.pool.connect();
-    const held: string[] = [];
-    try {
-      for (const key of ordered) {
-        await connection.query(
-          'SELECT pg_advisory_lock(hashtextextended($1, 0))',
-          [key],
-        );
-        held.push(key);
-      }
-      return await this.runLocked(connection, held, fn);
-    } catch (error) {
-      // Taking a later key failed, so runLocked never released the earlier.
-      if (held.length < ordered.length)
-        for (const key of held.reverse())
-          await connection.query(
-            'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
-            [key],
-          );
-      throw error;
+      return await this.runLocked(connection, key, fn);
     } finally {
       connection.release();
     }
@@ -234,7 +202,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
         [key],
       );
       if (!rows[0]?.locked) return false;
-      await this.runLocked(connection, [key], fn);
+      await this.runLocked(connection, key, fn);
       return true;
     } finally {
       connection.release();
@@ -243,7 +211,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
 
   private async runLocked<T>(
     connection: PoolClient,
-    keys: string[],
+    key: string,
     fn: () => Promise<T>,
   ): Promise<T> {
     const scope = { client: drizzle(connection, { schema }), active: true };
@@ -254,11 +222,10 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     } finally {
       // Detached work must return to the pool after the lock is released.
       scope.active = false;
-      for (const key of [...keys].reverse())
-        await connection.query(
-          'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
-          [key],
-        );
+      await connection.query(
+        'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
+        [key],
+      );
     }
   }
 }
