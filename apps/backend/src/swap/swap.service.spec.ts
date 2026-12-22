@@ -540,6 +540,29 @@ describe('SwapService', () => {
       expect(described.payment?.amount.toString()).toBe(quote.feeRaw);
     });
 
+    it('pays the configured fee wallet, not the signer, and records what was kept', async () => {
+      const elsewhere = Keypair.generate().publicKey.toBase58();
+      const { service, kept } = setUp({ env: { SWAP_FEE_WALLET: elsewhere } });
+      const quote = await service.quote('consumer', {
+        ...solToUsdc,
+        fee: true,
+      });
+
+      expect(quote.feeTo).toBe(elsewhere);
+      const prepared = await service.prepare('consumer', quote.quoteId);
+      const described = describeTransaction(prepared.unsignedTxBase64, {
+        addresses,
+      });
+      if (described.kind !== 'swap') throw new Error('not a swap');
+      expect(described.payment?.to.toBase58()).toBe(elsewhere);
+      const record = [...kept.values()].find(
+        (v) => (v as { amountOutRaw?: string }).amountOutRaw,
+      ) as { amountOutRaw: string };
+      expect(
+        (BigInt(record.amountOutRaw) + BigInt(quote.feeRaw ?? 0)).toString(),
+      ).toBe(quote.amountOutRaw);
+    });
+
     it('charges nothing to a build that did not ask', async () => {
       const { service } = setUp({});
       const quote = await service.quote('consumer', solToUsdc);

@@ -163,6 +163,10 @@ export class SwapService {
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {}
 
+  private get feeWallet(): string {
+    return this.config.get<string>('SWAP_FEE_WALLET') || this.chain.feePayer;
+  }
+
   /**
    * Prices a swap the Consumer could actually make.
    *
@@ -282,7 +286,7 @@ export class SwapService {
         venues: price.venues,
         expiresAt,
         ...(feeRaw > 0n
-          ? { feeRaw: feeRaw.toString(), feeTo: this.chain.feePayer }
+          ? { feeRaw: feeRaw.toString(), feeTo: this.feeWallet }
           : {}),
       };
     }
@@ -327,7 +331,12 @@ export class SwapService {
         inputMint: price.inputMint,
         outputMint: price.outputMint,
         amountInRaw: price.amountInRaw,
-        amountOutRaw: price.amountOutRaw,
+        amountOutRaw:
+          payment && !payFiatOrderId
+            ? (
+                BigInt(price.amountOutRaw) - BigInt(stored.feeRaw ?? 0)
+              ).toString()
+            : price.amountOutRaw,
         venues: price.venues,
         inputDecimals,
         outputDecimals,
@@ -423,7 +432,7 @@ export class SwapService {
       this.chain.decimalsFor(mint),
     ]);
     return {
-      to: new PublicKey(this.chain.feePayer),
+      to: new PublicKey(this.feeWallet),
       mint,
       tokenProgram,
       decimals,
