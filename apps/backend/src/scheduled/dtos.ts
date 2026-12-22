@@ -39,6 +39,8 @@ export const HoldSchema = CreateWalletScheduleSchema.pick({
 export type HoldRequest = z.infer<typeof HoldSchema>;
 
 export const CreateBankScheduleSchema = z.object({
+  /** Chosen by the phone, so a retry whose reply was lost finds the first. */
+  id: z.string().uuid().optional(),
   recipientLabel: z.string().min(1).max(80),
   routeId: z.string().min(1),
   bankCode: z.string().min(1).max(16),
