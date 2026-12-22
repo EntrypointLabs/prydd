@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, eq, inArray, min, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { DbService } from '../../db/db.service';
 import { fiatNamedAccountEntries, fiatNamedAccounts } from '../../db/schema';
 import {
@@ -19,8 +19,13 @@ import type { NamedAccountView } from './named-accounts.types';
 const PROVIDER = 'paj';
 const NAIRA_DECIMALS = 2;
 const PAGE_SIZE = 30;
-/** A catch-up stops here even if PAJ keeps returning pages. */
+/** Pages read for one account in one go; a longer catch-up resumes next hour. */
 const MAX_PAGES = 20;
+/**
+ * How far before its last complete pass the hourly catch-up reads again, to
+ * pick up payments whose status changed since, such as a reversal.
+ */
+const RECHECK_MS = 7 * 24 * 60 * 60_000;
 /** A balance read this recently is shown without asking PAJ again. */
 const BALANCE_FRESH_MS = 30_000;
 const CATCH_UP_BATCH = 500;
@@ -101,8 +106,8 @@ export class NamedAccountsService {
 
   /**
    * Acts on a PAJ payment webhook that has already proved itself. The body
-   * only names whose account to look at again; false means it named no
-   * account of ours.
+   * only names whose account to look at again and which payment to look for;
+   * false means it named no account of ours.
    */
   async applyHook(body: Record<string, unknown>): Promise<boolean> {
     if (!this.enabled()) return false;
@@ -122,114 +127,164 @@ export class NamedAccountsService {
     if (!row || row.status === 'opening' || row.status === 'closed') {
       return false;
     }
-    await this.catchUp(row);
+    const transactionId =
+      typeof body.transactionId === 'string' ? body.transactionId : null;
+    await this.recordUntilSeen(row, transactionId);
+    await this.refresh(row);
     return true;
   }
 
   /**
    * Webhooks are retried only five times, so this reads every open account
-   * once an hour for anything they missed.
+   * once an hour for anything they missed, in batches that walk the whole
+   * table.
    */
   @Cron(CronExpression.EVERY_HOUR)
   async scheduledCatchUp(): Promise<void> {
     if (!this.enabled()) return;
-    const rows = await this.db.client
-      .select()
-      .from(fiatNamedAccounts)
-      .where(
-        and(
-          eq(fiatNamedAccounts.provider, PROVIDER),
-          inArray(fiatNamedAccounts.status, ['opening', 'enabled', 'disabled']),
-        ),
-      )
-      .limit(CATCH_UP_BATCH);
-    for (const row of rows) {
-      try {
-        if (row.status === 'opening') await this.finishOpening(row);
-        else await this.catchUp(row);
-      } catch (error) {
-        this.logger.warn(
-          `named_account.catch_up_failed account=${row.id} error=${describe(error)}`,
-        );
+    let after = '';
+    for (;;) {
+      const rows = await this.db.client
+        .select()
+        .from(fiatNamedAccounts)
+        .where(
+          and(
+            eq(fiatNamedAccounts.provider, PROVIDER),
+            inArray(fiatNamedAccounts.status, [
+              'opening',
+              'enabled',
+              'disabled',
+            ]),
+            gt(fiatNamedAccounts.id, after),
+          ),
+        )
+        .orderBy(asc(fiatNamedAccounts.id))
+        .limit(CATCH_UP_BATCH);
+      for (const row of rows) {
+        try {
+          if (row.status === 'opening') await this.finishOpening(row);
+          else await this.catchUp(row);
+        } catch (error) {
+          this.logger.warn(
+            `named_account.catch_up_failed account=${row.id} error=${describe(error)}`,
+          );
+        }
       }
+      if (rows.length < CATCH_UP_BATCH) return;
+      after = rows[rows.length - 1].id;
     }
   }
 
   /** Records any payment not yet recorded, then PAJ's figures after them. */
   async catchUp(row: AccountRow): Promise<AccountRow> {
-    await this.recordEntries(row);
+    await this.recordSinceLastPass(row);
     return this.refresh(row);
   }
 
   /**
-   * PAJ lists newest first. Paging stops at a page that changed nothing,
-   * unless a payment still pending here is older than that page.
+   * Reads every payment since the last complete pass, less RECHECK_MS. The
+   * range ends at a fixed `to`, so its pages hold still while new payments
+   * arrive; a range longer than MAX_PAGES resumes from the next page an hour
+   * later, and only a finished range moves the starting point on.
    */
-  async recordEntries(row: AccountRow): Promise<number> {
-    const [held] = await this.db.client
-      .select({ oldestPending: min(fiatNamedAccountEntries.occurredAt) })
-      .from(fiatNamedAccountEntries)
-      .where(
-        and(
-          eq(fiatNamedAccountEntries.accountId, row.id),
-          eq(fiatNamedAccountEntries.status, 'pending'),
-        ),
+  async recordSinceLastPass(row: AccountRow): Promise<void> {
+    const until = row.entriesSyncUntil ?? new Date();
+    const from = row.entriesSyncedThrough
+      ? new Date(row.entriesSyncedThrough.getTime() - RECHECK_MS)
+      : undefined;
+    const first = row.entriesSyncNextPage ?? 1;
+    for (let page = first; page < first + MAX_PAGES; page++) {
+      const list = await this.paj.listVirtualAccountTransactions(
+        row.externalUserId,
+        { page, size: PAGE_SIZE, from, to: until },
       );
-    const oldestPending = held?.oldestPending ?? null;
-    let changed = 0;
+      await this.recordEntries(row.id, list.data);
+      if (list.data.length === 0 || page * PAGE_SIZE >= list.total) {
+        await this.saveProgress(row.id, {
+          entriesSyncedThrough: until,
+          entriesSyncUntil: null,
+          entriesSyncNextPage: null,
+        });
+        return;
+      }
+    }
+    await this.saveProgress(row.id, {
+      entriesSyncUntil: until,
+      entriesSyncNextPage: first + MAX_PAGES,
+    });
+    this.logger.warn(
+      `named_account.catch_up_continues account=${row.id} next_page=${first + MAX_PAGES}`,
+    );
+  }
+
+  /**
+   * Reads newest first until it reaches the payment a webhook named, so a
+   * status change on an older payment is found too. With no payment named it
+   * reads one page; the hourly pass covers anything else.
+   */
+  async recordUntilSeen(
+    row: AccountRow,
+    transactionId: string | null,
+  ): Promise<void> {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const list = await this.paj.listVirtualAccountTransactions(
         row.externalUserId,
-        page,
-        PAGE_SIZE,
+        { page, size: PAGE_SIZE },
       );
-      let changedOnPage = 0;
-      for (const tx of list.data) {
-        if (await this.recordEntry(row.id, tx)) changedOnPage++;
+      await this.recordEntries(row.id, list.data);
+      if (!transactionId || list.data.some((tx) => tx.id === transactionId)) {
+        return;
       }
-      changed += changedOnPage;
-      if (list.data.length === 0 || page * PAGE_SIZE >= list.total) break;
-      const oldestOnPage = Math.min(
-        ...list.data.map((tx) => Date.parse(tx.time)),
-      );
-      if (
-        changedOnPage === 0 &&
-        (!oldestPending || oldestPending.getTime() >= oldestOnPage)
-      ) {
-        break;
-      }
+      if (list.data.length === 0 || page * PAGE_SIZE >= list.total) return;
     }
-    return changed;
   }
 
-  private async recordEntry(
+  private async saveProgress(
+    id: string,
+    progress: Partial<
+      Pick<
+        AccountRow,
+        'entriesSyncedThrough' | 'entriesSyncUntil' | 'entriesSyncNextPage'
+      >
+    >,
+  ): Promise<void> {
+    await this.db.client
+      .update(fiatNamedAccounts)
+      .set({ ...progress, updatedAt: new Date() })
+      .where(eq(fiatNamedAccounts.id, id));
+  }
+
+  /** One statement per page; a payment already held only changes status. */
+  private async recordEntries(
     accountId: string,
-    tx: PajVirtualAccountTransaction,
-  ): Promise<boolean> {
-    const status = ENTRY_STATUS[tx.status];
-    const written = await this.db.client
+    transactions: PajVirtualAccountTransaction[],
+  ): Promise<void> {
+    const byId = new Map(transactions.map((tx) => [tx.id, tx]));
+    if (byId.size === 0) return;
+    await this.db.client
       .insert(fiatNamedAccountEntries)
-      .values({
-        accountId,
-        providerTransactionId: tx.id,
-        direction: tx.type === 'CREDIT' ? 'credit' : 'debit',
-        status,
-        amountMinor: toMinor(tx.amount),
-        feeMinor: toMinor(tx.fee),
-        counterpartyName: tx.counterparty?.accountName ?? null,
-        counterpartyBank: tx.counterparty?.bankName ?? null,
-        occurredAt: new Date(tx.time),
-      })
+      .values(
+        [...byId.values()].map((tx) => ({
+          accountId,
+          providerTransactionId: tx.id,
+          direction:
+            tx.type === 'CREDIT' ? ('credit' as const) : ('debit' as const),
+          status: ENTRY_STATUS[tx.status],
+          amountMinor: toMinor(tx.amount),
+          feeMinor: toMinor(tx.fee),
+          counterpartyName: tx.counterparty?.accountName ?? null,
+          counterpartyBank: tx.counterparty?.bankName ?? null,
+          occurredAt: new Date(tx.time),
+        })),
+      )
       .onConflictDoUpdate({
         target: [
           fiatNamedAccountEntries.accountId,
           fiatNamedAccountEntries.providerTransactionId,
         ],
-        set: { status, updatedAt: new Date() },
-        setWhere: sql`${fiatNamedAccountEntries.status} <> ${status}`,
-      })
-      .returning({ id: fiatNamedAccountEntries.id });
-    return written.length > 0;
+        set: { status: sql`excluded.status`, updatedAt: new Date() },
+        setWhere: sql`${fiatNamedAccountEntries.status} <> excluded.status`,
+      });
   }
 
   /**

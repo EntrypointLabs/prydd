@@ -196,6 +196,13 @@ export const fiatNamedAccounts = pgTable(
     availableMinor: bigint('available_minor', { mode: 'bigint' }),
     withdrawalFeeMinor: bigint('withdrawal_fee_minor', { mode: 'bigint' }),
     observedAt: timestamp('observed_at', { withTimezone: true }),
+    /** Every payment PAJ recorded before this has been read. */
+    entriesSyncedThrough: timestamp('entries_synced_through', {
+      withTimezone: true,
+    }),
+    /** The end of a catch-up still in progress, which holds its pages still. */
+    entriesSyncUntil: timestamp('entries_sync_until', { withTimezone: true }),
+    entriesSyncNextPage: integer('entries_sync_next_page'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),

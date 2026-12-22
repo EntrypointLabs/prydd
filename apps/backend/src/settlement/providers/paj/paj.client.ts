@@ -329,13 +329,20 @@ export class PajClient {
     }
   }
 
-  /** Newest first; `page` counts from 1. */
+  /**
+   * Newest first; `page` counts from 1. `from` is inclusive and `to`
+   * exclusive, both by when PAJ recorded the payment.
+   */
   async listVirtualAccountTransactions(
     externalUserId: string,
-    page: number,
-    size: number,
+    range: { page: number; size: number; from?: Date; to?: Date },
   ): Promise<PajVirtualAccountTransactions> {
-    const query = new URLSearchParams({ page: `${page}`, size: `${size}` });
+    const query = new URLSearchParams({
+      page: `${range.page}`,
+      size: `${range.size}`,
+    });
+    if (range.from) query.set('from', range.from.toISOString());
+    if (range.to) query.set('to', range.to.toISOString());
     return VirtualAccountTransactionsSchema.parse(
       await this.request(
         `${virtualAccountPath(externalUserId)}/transactions?${query}`,

@@ -47,6 +47,22 @@ function credit(
   };
 }
 
+function minutesAgo(n: number): string {
+  return new Date(Date.now() - n * 60_000).toISOString();
+}
+
+/** Newest first, as PAJ lists them. */
+function history(length: number): PajVirtualAccountTransaction[] {
+  return Array.from({ length }, (_, i) => credit(`tx_${i}`, minutesAgo(i + 1)));
+}
+
+interface ListRange {
+  page: number;
+  size: number;
+  from?: Date;
+  to?: Date;
+}
+
 describePg('NamedAccountsService (Postgres)', () => {
   const name = `named_accounts_${process.pid}`;
   let pool: Pool;
@@ -106,14 +122,22 @@ describePg('NamedAccountsService (Postgres)', () => {
     paj.getVirtualAccount.mockReset().mockResolvedValue(ACCOUNT);
     paj.listVirtualAccountTransactions
       .mockReset()
-      .mockImplementation((_ext: string, page: number, size: number) =>
-        Promise.resolve({
-          data: transactions.slice((page - 1) * size, page * size),
-          total: transactions.length,
+      .mockImplementation((_ext: string, range: ListRange) => {
+        const inRange = transactions.filter((tx) => {
+          const at = Date.parse(tx.time);
+          return (
+            (!range.from || at >= range.from.getTime()) &&
+            (!range.to || at < range.to.getTime())
+          );
+        });
+        const { page, size } = range;
+        return Promise.resolve({
+          data: inRange.slice((page - 1) * size, page * size),
+          total: inRange.length,
           page,
           size,
-        }),
-      );
+        });
+      });
   });
 
   const entries = async () =>
@@ -208,10 +232,11 @@ describePg('NamedAccountsService (Postgres)', () => {
 
   it('records a payment once, whether a webhook or the hourly pass sees it', async () => {
     await service.open('ada');
-    transactions = [credit('tx_1', '2026-12-14T11:02:31.000Z')];
+    transactions = [credit('tx_1', minutesAgo(5))];
     const hook = {
       event: 'virtual_account.credited',
       externalUserId: 'ext_ada',
+      transactionId: 'tx_1',
     };
 
     await expect(service.applyHook(hook)).resolves.toBe(true);
@@ -245,54 +270,107 @@ describePg('NamedAccountsService (Postgres)', () => {
 
   it('moves a held payment on when PAJ changes its status', async () => {
     await service.open('ada');
-    const row = await accountRow();
-    transactions = [credit('tx_1', '2026-12-14T11:02:31.000Z', 'PENDING')];
-    await service.catchUp(row);
+    transactions = [credit('tx_1', minutesAgo(5), 'PENDING')];
+    await service.scheduledCatchUp();
 
-    transactions = [credit('tx_1', '2026-12-14T11:02:31.000Z', 'SUCCESSFUL')];
-    await expect(service.recordEntries(row)).resolves.toBe(1);
-    await expect(service.recordEntries(row)).resolves.toBe(0);
+    transactions = [credit('tx_1', minutesAgo(5), 'SUCCESSFUL')];
+    await service.scheduledCatchUp();
 
     expect((await entries())[0].status).toBe('successful');
   });
 
-  it('stops paging at a page with nothing new', async () => {
+  it('finds a reversal on an older page even when the newest page is unchanged', async () => {
     await service.open('ada');
-    const row = await accountRow();
-    transactions = Array.from({ length: 90 }, (_, i) =>
-      credit(
-        `tx_${i}`,
-        new Date(Date.UTC(2026, 11, 14, 12) - i * 60_000).toISOString(),
-      ),
+    transactions = history(90);
+    await service.scheduledCatchUp();
+
+    transactions[70] = { ...transactions[70], status: 'REVERSED' };
+    await service.scheduledCatchUp();
+
+    const reversed = await pool.query<{ provider_transaction_id: string }>(
+      `SELECT provider_transaction_id FROM fiat_named_account_entries WHERE status = 'reversed'`,
     );
-    await service.recordEntries(row);
-    expect((await entries()).length).toBe(90);
+    expect(reversed.rows).toEqual([{ provider_transaction_id: 'tx_70' }]);
+  });
+
+  it('finishes a history too long for one pass on the next hour', async () => {
+    await service.open('ada');
+    transactions = history(650);
+
+    await service.scheduledCatchUp();
+    expect((await entries()).length).toBe(600);
+    expect((await accountRow()).entriesSyncNextPage).toBe(21);
+
+    transactions = [
+      credit('tx_new', new Date().toISOString()),
+      ...transactions,
+    ];
+    await service.scheduledCatchUp();
+    expect((await entries()).length).toBe(650);
+    expect(await accountRow()).toMatchObject({
+      entriesSyncUntil: null,
+      entriesSyncNextPage: null,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await service.scheduledCatchUp();
+    expect((await entries()).length).toBe(651);
+  }, 30_000);
+
+  it('reads back to the payment a webhook names', async () => {
+    await service.open('ada');
+    transactions = history(60);
+    await service.scheduledCatchUp();
+    transactions[45] = { ...transactions[45], status: 'REVERSED' };
     paj.listVirtualAccountTransactions.mockClear();
 
-    await service.recordEntries(row);
+    await service.applyHook({
+      event: 'virtual_account.withdrawal_updated',
+      externalUserId: 'ext_ada',
+      transactionId: 'tx_45',
+    });
+
+    expect(paj.listVirtualAccountTransactions).toHaveBeenCalledTimes(2);
+    const [{ status }] = (
+      await pool.query<{ status: string }>(
+        `SELECT status FROM fiat_named_account_entries WHERE provider_transaction_id = 'tx_45'`,
+      )
+    ).rows;
+    expect(status).toBe('reversed');
+  });
+
+  it('reads one page for a webhook that names no payment', async () => {
+    await service.open('ada');
+    transactions = history(60);
+
+    await service.applyHook({
+      event: 'virtual_account.credited',
+      externalUserId: 'ext_ada',
+    });
 
     expect(paj.listVirtualAccountTransactions).toHaveBeenCalledTimes(1);
+    expect((await entries()).length).toBe(30);
   });
 
-  it('pages back to an older payment still pending', async () => {
-    await service.open('ada');
-    const row = await accountRow();
-    const times = Array.from({ length: 60 }, (_, i) =>
-      new Date(Date.UTC(2026, 11, 14, 12) - i * 60_000).toISOString(),
+  it('reaches every open account in the hourly pass, past the first batch', async () => {
+    await pool.query(
+      `INSERT INTO users SELECT 'bulk_' || n FROM generate_series(1, 501) n ON CONFLICT DO NOTHING`,
     );
-    transactions = times.map((time, i) =>
-      credit(`tx_${i}`, time, i === 45 ? 'PENDING' : 'SUCCESSFUL'),
+    await pool.query(
+      `INSERT INTO fiat_named_accounts (id, user_id, provider, external_user_id, status)
+       SELECT 'acct_' || lpad(n::text, 4, '0'), 'bulk_' || n, 'paj', 'ext_bulk_' || n, 'enabled'
+       FROM generate_series(1, 501) n`,
     );
-    await service.recordEntries(row);
 
-    transactions = times.map((time, i) => credit(`tx_${i}`, time));
-    await expect(service.recordEntries(row)).resolves.toBe(1);
+    await service.scheduledCatchUp();
 
-    const pending = await pool.query(
-      `SELECT count(*)::int AS n FROM fiat_named_account_entries WHERE status = 'pending'`,
+    const read = new Set(
+      paj.listVirtualAccountTransactions.mock.calls.map(
+        ([externalUserId]) => externalUserId as string,
+      ),
     );
-    expect(pending.rows[0]).toEqual({ n: 0 });
-  });
+    expect(read.size).toBe(501);
+  }, 30_000);
 
   it('marks an account closed when PAJ no longer has it', async () => {
     await service.open('ada');

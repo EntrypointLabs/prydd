@@ -211,14 +211,18 @@ describe('PajClient', () => {
 
       const list = await makeClient().listVirtualAccountTransactions(
         'ext_ada',
-        2,
-        30,
+        {
+          page: 2,
+          size: 30,
+          from: new Date('2026-12-01T00:00:00.000Z'),
+          to: new Date('2026-12-22T10:00:00.000Z'),
+        },
       );
 
       expect(list.data[0]).toMatchObject({ id: 'tx_1', amount: 5000 });
       const [listUrl] = fetchMock.mock.calls[0] as [string];
       expect(listUrl).toBe(
-        'https://api.paj.test/pub/v2/customers/ext_ada/virtual-account/transactions?page=2&size=30',
+        'https://api.paj.test/pub/v2/customers/ext_ada/virtual-account/transactions?page=2&size=30&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-22T10%3A00%3A00.000Z',
       );
     });
   });

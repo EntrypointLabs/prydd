@@ -28,6 +28,9 @@ CREATE TABLE "fiat_named_accounts" (
 	"available_minor" bigint,
 	"withdrawal_fee_minor" bigint,
 	"observed_at" timestamp with time zone,
+	"entries_synced_through" timestamp with time zone,
+	"entries_sync_until" timestamp with time zone,
+	"entries_sync_next_page" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "fiat_named_accounts_status_check" CHECK ("fiat_named_accounts"."status" IN ('opening', 'enabled', 'disabled', 'closed'))

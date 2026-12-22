@@ -1,5 +1,5 @@
 {
-  "id": "cef793e9-6921-4935-8b6d-9078032fc49e",
+  "id": "7b8d10a1-92f7-4610-9805-0f5b8a4ec33e",
   "prevId": "b450986f-c82d-40f4-8f24-7276b1af0501",
   "version": "7",
   "dialect": "postgresql",
@@ -2049,6 +2049,24 @@
         "observed_at": {
           "name": "observed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entries_synced_through": {
+          "name": "entries_synced_through",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entries_sync_until": {
+          "name": "entries_sync_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entries_sync_next_page": {
+          "name": "entries_sync_next_page",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
