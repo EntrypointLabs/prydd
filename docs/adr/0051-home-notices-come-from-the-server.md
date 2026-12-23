@@ -41,7 +41,9 @@ endpoint is unauthenticated and never cached, like `GET /features`.
 
 The app reads it at launch and on return to the foreground, keeps the last
 answer for a launch with no network, and drops any notice it cannot read rather
-than failing the lot, so a kind added later does not break older builds.
+than failing the lot, so a kind added later does not break older builds. Each
+notice carries its end time, so a phone that stays offline past it stops
+showing it.
 
 Order on Home: a `security` notice goes ahead of every other banner. An `info`
 notice goes after anything that needs the Consumer (a Payment waiting, a pending

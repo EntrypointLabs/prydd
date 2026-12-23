@@ -8,6 +8,8 @@ export interface NoticeResponse {
   subtitle: string;
   body: string[];
   link: NoticeLink | null;
+  /** When it stops running, so a phone holding it offline can drop it. */
+  until: string;
 }
 
 /**
@@ -29,6 +31,7 @@ export class NoticesController {
       subtitle: notice.subtitle,
       body: notice.body,
       link: notice.link ?? null,
+      until: notice.until.toISOString(),
     }));
   }
 }

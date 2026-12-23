@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQuery } from "@tanstack/react-query";
 
 import { apiClient } from "@/utils/apiClient";
-import { loadNotices, type HomeNotice } from "@/utils/notices";
+import { loadNotices, runningNotices, type HomeNotice } from "@/utils/notices";
 
 const NONE: HomeNotice[] = [];
 
@@ -15,6 +15,9 @@ export function useNotices(): HomeNotice[] {
     queryKey: ["notices"],
     queryFn: () => loadNotices(() => apiClient.getNotices(), AsyncStorage),
     staleTime: 60_000,
+    // Checked on every read, not only on fetch: the last answer may be hours
+    // old by the time Home draws again.
+    select: (notices) => runningNotices(notices, Date.now()),
   });
   return data ?? NONE;
 }

@@ -14,6 +14,9 @@ const NoticeSchema = z.object({
     })
     .nullable()
     .catch(null),
+  // When it stops running. A server that does not say leaves it to its own
+  // next answer to withdraw the notice.
+  until: z.string().datetime().nullable().catch(null),
 });
 export type HomeNotice = z.infer<typeof NoticeSchema>;
 
@@ -34,6 +37,16 @@ export function parseNotices(payload: unknown): HomeNotice[] {
     const parsed = NoticeSchema.safeParse(item);
     return parsed.success ? [parsed.data] : [];
   });
+}
+
+/** Those still running at `now`: a phone offline past a notice's end drops it. */
+export function runningNotices(
+  notices: HomeNotice[],
+  now: number
+): HomeNotice[] {
+  return notices.filter(
+    (notice) => notice.until === null || now < Date.parse(notice.until)
+  );
 }
 
 /**

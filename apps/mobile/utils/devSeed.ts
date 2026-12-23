@@ -690,6 +690,7 @@ export function seedNotices(): unknown {
           "If you shared anything, move your money to a new Account and tell us from Settings.",
         ],
         link: { label: "Read more", url: "https://prydd.co" },
+        until: null,
       },
     ];
   }
@@ -705,6 +706,7 @@ export function seedNotices(): unknown {
           "Everything else works as usual, and your money stays where it is.",
         ],
         link: null,
+        until: null,
       },
     ];
   }

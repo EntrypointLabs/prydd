@@ -1,5 +1,6 @@
 import { homeNudges } from "@/utils/homeNudges";
 import {
+  runningNotices,
   loadNotices,
   NOTICES_STORE,
   parseNotices,
@@ -13,6 +14,7 @@ const notice: HomeNotice = {
   subtitle: "Prydd never asks for your keys",
   body: ["One.", "Two."],
   link: { label: "Read more", url: "https://prydd.co/safety" },
+  until: "2026-12-27T00:00:00.000Z",
 };
 
 function memoryStore(initial: Record<string, string> = {}) {
@@ -39,6 +41,16 @@ describe("parseNotices", () => {
       { ...notice, link: { label: "Open", url: "http://prydd.co" } },
     ]);
     expect(parsed).toEqual({ ...notice, link: null });
+  });
+});
+
+describe("runningNotices", () => {
+  it("drops a remembered notice once its end has passed", () => {
+    const open = { ...notice, id: "open", until: null };
+    const before = Date.parse("2026-12-26T23:59:00Z");
+    const after = Date.parse("2026-12-27T00:00:00Z");
+    expect(runningNotices([notice, open], before)).toEqual([notice, open]);
+    expect(runningNotices([notice, open], after)).toEqual([open]);
   });
 });
 
