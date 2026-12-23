@@ -87,6 +87,21 @@ export const minorToDollars = (minor: string | null | undefined) =>
   minor == null ? null : Number(minor) / 1e6;
 
 /**
+ * What a typed amount takes out of a Jar. The keypad stops at cents and a
+ * balance does not, so an amount within a cent of it means all of it.
+ */
+export function jarWithdrawal(amount: number, availableMinor: string) {
+  const available = BigInt(availableMinor);
+  const cents = BigInt(Math.round(amount * 100));
+  const all = cents > 0n && cents >= available / 10_000n;
+  return {
+    all,
+    over: cents > (available + 9_999n) / 10_000n,
+    minor: all ? available : cents * 10_000n,
+  };
+}
+
+/**
  * What breaking a kept Jar early costs on `amountMinor`: the interest that
  * share of the Jar earned, plus 1% of it. The server computes the charge at
  * the live price, so the phone pads its estimate before agreeing to it.

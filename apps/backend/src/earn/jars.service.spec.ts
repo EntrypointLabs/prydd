@@ -99,25 +99,8 @@ describe('JarsService', () => {
       ).rejects.toMatchObject({ response: { code: 'JAR_KEEP_UNTIL_INVALID' } });
   });
 
-  it('closes only an empty Jar with nothing in flight', async () => {
-    await expect(
-      setup(null, [{}]).service.close('a', ID),
-    ).rejects.toMatchObject({ response: { code: 'JAR_NOT_EMPTY' } });
-    await expect(
-      setup(null, [
-        {},
-        {
-          action: 'redeem',
-          cashDeltaRaw: '10000000',
-          shareDeltaRaw: '-5000000',
-        },
-        { status: 'pending', shareDeltaRaw: null },
-      ]).service.close('a', ID),
-    ).rejects.toMatchObject({ response: { code: 'JAR_NOT_EMPTY' } });
-    const { service, records } = setup(null, [
-      {},
-      { action: 'redeem', cashDeltaRaw: '10000000', shareDeltaRaw: '-5000000' },
-    ]);
+  it('closes a Jar only when the records find it empty', async () => {
+    const { service, records } = setup(null);
     await service.close('a', ID);
     expect(records.close).toHaveBeenCalledWith('a', ID);
     records.close.mockResolvedValue(false);

@@ -112,6 +112,7 @@ function toEarnMove(row: typeof earnOperations.$inferSelect): EarnMove {
     inputAmountRaw: raw('inputAmountRaw'),
     expectedOutRaw: raw('expectedOutRaw'),
     confirmedAt: row.confirmedAt,
+    slot: row.slot,
     createdAt: row.createdAt,
   };
 }
@@ -385,6 +386,7 @@ export class DrizzleEarnRecords implements EarnRecords {
                 shareDeltaRaw: delta.shares.toString(),
                 usdValue,
                 confirmedAt: new Date(tx.blockTime * 1000),
+                slot: tx.slot,
               })
               .where(
                 and(
