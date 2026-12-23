@@ -63,7 +63,7 @@ export function useSheetStack() {
 
   const motion = useAnimatedStyle(() => {
     const progress = interpolate(
-      index.value,
+      index.get(),
       [-1, 0],
       [0, 1],
       Extrapolation.CLAMP
@@ -73,11 +73,11 @@ export function useSheetStack() {
     // The covering sheet's top moves in step with its index, so where it will
     // rest is known from where it is now. Scaled toward the target by the same
     // progress, the covered sheet arrives exactly as the other one settles.
-    const coveringTravel = screenHeight - position.value;
+    const coveringTravel = screenHeight - position.get();
     const settle =
       progress * (screenHeight - COVERED_PEEK) -
       coveringTravel -
-      progress * ownPosition.value * scale;
+      progress * ownPosition.get() * scale;
     return {
       transform: [{ translateY: settle }, { scale }],
     };

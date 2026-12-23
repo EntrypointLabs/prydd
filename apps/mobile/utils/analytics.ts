@@ -21,7 +21,7 @@ const ENABLED =
   !SEED_DEMO &&
   (!__DEV__ || process.env.EXPO_PUBLIC_POSTHOG_IN_DEV === "true");
 
-export const posthog: PostHog | null = ENABLED
+const posthog: PostHog | null = ENABLED
   ? new PostHog(API_KEY!, {
       host: HOST,
       customStorage: AsyncStorage,

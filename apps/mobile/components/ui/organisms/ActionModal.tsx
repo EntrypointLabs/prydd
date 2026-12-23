@@ -1,7 +1,6 @@
 import React, { ReactElement, useEffect } from "react";
 import {
   Modal,
-  StyleSheet,
   View,
   TouchableOpacity,
   Dimensions,
@@ -9,7 +8,7 @@ import {
 } from "react-native";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
-import { ThemedText } from "@/components/ui/atoms";
+import { ThemedText } from "@/components/ui/atoms/ThemedText";
 import { usePalette } from "@/hooks/usePalette";
 import { OnPhotoProvider } from "@/components/ui/glass";
 import Animated, {
@@ -24,13 +23,11 @@ import {
   GestureHandlerRootView,
 } from "react-native-gesture-handler";
 
-export interface ActionModalProps {
+interface ActionModalProps {
   visible: boolean;
   onClose: () => void;
   title?: string;
   children: React.ReactNode;
-  useStarburstModal?: boolean;
-  primaryColor?: string;
   /**
    * iOS only: runs once the modal has fully left the screen. A route pushed
    * while the native modal is still up is dropped, so navigation waits here.
@@ -41,77 +38,41 @@ export interface ActionModalProps {
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 const SWIPE_THRESHOLD = 150;
 
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    alignItems: "center",
-  },
-  modalContainer: {
-    width: "93%",
-    borderRadius: 32,
-    paddingHorizontal: 24,
-    paddingVertical: 20,
-    margin: 21,
-    overflow: "hidden",
-    position: "relative",
-  },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-    zIndex: 1,
-  },
-  contentContainer: {
-    zIndex: 1,
-  },
-  closeButton: {
-    opacity: 0.25,
-  },
-  closeText: {
-    fontSize: 28,
-  },
-});
-
 export function ActionModal({
   visible,
   onClose,
   title = "",
   children,
-  useStarburstModal = false,
   onDismissed,
 }: ActionModalProps): ReactElement {
   const palette = usePalette();
-  const backgroundColor = palette.card;
-  const textColor = palette.foreground;
 
   const translateY = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
-      translateY.value = withSpring(0, { damping: 15 });
+      translateY.set(withSpring(0, { damping: 15 }));
     } else {
-      translateY.value = SCREEN_HEIGHT;
+      translateY.set(SCREEN_HEIGHT);
     }
   }, [visible, translateY]);
 
   const handleClose = () => {
-    translateY.value = 0;
+    translateY.set(0);
     onClose();
   };
 
   const pan = Gesture.Pan()
     .onChange((event) => {
       if (event.translationY > 0) {
-        translateY.value = event.translationY;
+        translateY.set(event.translationY);
       }
     })
     .onEnd((event) => {
       if (event.translationY > SWIPE_THRESHOLD || event.velocityY > 500) {
         runOnJS(handleClose)();
       } else {
-        translateY.value = withSpring(0);
+        translateY.set(withSpring(0));
       }
     });
 
@@ -131,7 +92,7 @@ export function ActionModal({
       statusBarTranslucent
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <FrostBlurView style={[styles.overlay, StyleSheet.absoluteFill]}>
+        <FrostBlurView className="absolute inset-0 items-center justify-end">
           {/* A sibling behind the card, not its parent: as a parent, any tap
               on the card that no child claimed bubbled up and closed it. */}
           <Pressable
@@ -141,41 +102,21 @@ export function ActionModal({
             accessibilityLabel="Close"
           />
           <GestureDetector gesture={pan}>
-            {/* REANIMATED-EXCEPTION */}
             <Animated.View
-              style={[
-                styles.modalContainer,
-                {
-                  backgroundColor: useStarburstModal ? "#000" : backgroundColor,
-                },
-                // animatedStyle,
-              ]}
+              className="relative m-[21px] w-[93%] overflow-hidden rounded-[32px] bg-card px-[24px] py-[20px]"
+              // style={animatedStyle}
             >
               {title ? (
-                <View style={styles.header}>
+                <View className="z-[1] mb-[8px] flex-row items-center justify-between">
                   <ThemedText
                     type="subtitle"
-                    // DYNAMIC-COLOR
-                    style={{
-                      color: useStarburstModal ? "white" : textColor,
-                    }}
+                    // DYNAMIC-COLOR (ThemedText follows the screen's theme; this card does not)
+                    style={{ color: palette.foreground }}
                   >
                     {title}
                   </ThemedText>
-                  <TouchableOpacity
-                    onPress={onClose}
-                    style={styles.closeButton}
-                  >
-                    <Typography
-                      weight="300"
-                      // DYNAMIC-COLOR
-                      style={[
-                        styles.closeText,
-                        {
-                          color: useStarburstModal ? "white" : textColor,
-                        },
-                      ]}
-                    >
+                  <TouchableOpacity onPress={onClose} className="opacity-25">
+                    <Typography weight="300" className="text-[28px]">
                       ×
                     </Typography>
                   </TouchableOpacity>
@@ -185,7 +126,7 @@ export function ActionModal({
               {/* A solid card, so nothing in it is on the photo even when
                       the screen that opened it is. */}
               <OnPhotoProvider value={false}>
-                <View style={styles.contentContainer}>{children}</View>
+                <View className="z-[1]">{children}</View>
               </OnPhotoProvider>
             </Animated.View>
           </GestureDetector>

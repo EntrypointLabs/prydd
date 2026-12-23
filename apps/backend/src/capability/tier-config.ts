@@ -7,7 +7,7 @@ export const TierBandSchema = z.object({
   dailyCapRaw: RawU64,
   monthlyCapRaw: RawU64,
 });
-export const TierTableSchema = z.record(z.string(), TierBandSchema);
+const TierTableSchema = z.record(z.string(), TierBandSchema);
 export type TierBand = z.infer<typeof TierBandSchema>;
 
 export function parseTierTable(

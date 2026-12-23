@@ -147,7 +147,7 @@ export const EARN_PROVIDER_NAMES: Record<EarnMovement["provider"], string> = {
   jupiter: "Jupiter Lend",
 };
 
-export interface ActivitySection {
+interface ActivitySection {
   title: string;
   data: ActivityEntry[];
 }
@@ -161,7 +161,7 @@ export function activityDetailTimestamp(
     : entry.createdAt;
 }
 
-export interface MapTransferContext {
+interface MapTransferContext {
   selfAddress: string;
   decimalsByMint: Record<string, number>;
   /**
@@ -405,7 +405,7 @@ function earnEntry(
 }
 
 /** "Deposit" or "Withdrawal". */
-export function earnActionLabel(earn: EarnMovement): string {
+function earnActionLabel(earn: EarnMovement): string {
   return earn.action === "deposit" ? "Deposit" : "Withdrawal";
 }
 

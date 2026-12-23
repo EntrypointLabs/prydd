@@ -1,4 +1,4 @@
-import React, {
+import {
   useEffect,
   useMemo,
   useCallback,
@@ -34,11 +34,6 @@ import { getUsdcMint } from "@/utils/cluster";
 import { trackFlow } from "@/utils/analytics";
 import { useBankSendRoute } from "@/hooks/useFiat";
 import type { BankRecipient, SendMode } from "./bankAccount";
-
-export interface SendFlowModalRef {
-  present: () => void;
-  dismiss: () => void;
-}
 
 interface SendFlowModalProps {
   mode?: SendMode;
@@ -89,7 +84,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
       setRecipient(linkRecipient.address);
       setRecipientLabel(linkRecipient.label);
       setStep("Amount");
-      translateX.value = -SCREEN_WIDTH;
+      translateX.set(-SCREEN_WIDTH);
     }, [linkRecipient, translateX]);
 
     const renderBackdrop = useCallback(
@@ -113,7 +108,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
             setRecipientLabel(undefined);
             setBankRecipient(null);
             setSendMint(initialMint ?? getUsdcMint());
-            translateX.value = 0;
+            translateX.set(0);
           }, 300);
         }
       },
@@ -129,7 +124,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
       else trackFlow("send", { rail: "wallet" }).started();
       setStep("Amount");
       Keyboard.dismiss();
-      translateX.value = withSpring(-SCREEN_WIDTH, springConfig);
+      translateX.set(withSpring(-SCREEN_WIDTH, springConfig));
     };
 
     const handleNext = (selectedRecipient: string) => {
@@ -145,7 +140,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
 
     const handleBack = useCallback(() => {
       setStep("Recipient");
-      translateX.value = withSpring(0, springConfig);
+      translateX.set(withSpring(0, springConfig));
     }, [translateX]);
 
     // Android back on the amount step returns to the recipient, like the
@@ -178,7 +173,7 @@ export const SendFlowModal = forwardRef<BottomSheetModal, SendFlowModalProps>(
 
     const requestLayout = useAnimatedStyle(() => {
       return {
-        transform: [{ translateX: translateX.value }],
+        transform: [{ translateX: translateX.get() }],
       };
     });
 

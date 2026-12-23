@@ -1,12 +1,4 @@
 /**
- * The intended relying party, matching mobile enrollment. These constants do
- * not configure Privy's web SDK: it uses the server-returned rp.id. Verify the
- * actual browser request before assuming subdomain Checkout compatibility.
- */
-export const RP_ID = 'prydd.co';
-export const RP_ORIGIN = 'https://prydd.co';
-
-/**
  * Base URL for the checkout HTTP endpoints. In production this is a same-origin
  * /pay/api path so the HttpOnly session cookie stays first-party on prydd.co.
  */

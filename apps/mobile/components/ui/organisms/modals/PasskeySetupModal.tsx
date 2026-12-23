@@ -1,5 +1,5 @@
 import React from "react";
-import { View, ActivityIndicator, Modal, StyleSheet } from "react-native";
+import { View, ActivityIndicator, Modal } from "react-native";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
@@ -26,7 +26,6 @@ export function PasskeySetupModal({
   skipLabel = "Skip for now",
 }: PasskeySetupModalProps) {
   const palette = usePalette();
-  const backgroundColor = palette.card;
 
   return (
     <Modal
@@ -35,8 +34,8 @@ export function PasskeySetupModal({
       animationType="fade"
       statusBarTranslucent
     >
-      <FrostBlurView style={[StyleSheet.absoluteFill, styles.overlay]}>
-        <View style={[styles.modalContainer, { backgroundColor }]}>
+      <FrostBlurView className="absolute inset-0 items-center justify-end">
+        <View className="m-[21px] w-[93%] overflow-hidden rounded-[32px] bg-card px-[24px] py-[28px]">
           <View className="items-center">
             <View className="mb-4">
               <Typography weight="700" className="text-[40px]">
@@ -129,19 +128,3 @@ export function PasskeySetupModal({
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    alignItems: "center",
-  },
-  modalContainer: {
-    width: "93%",
-    borderRadius: 32,
-    paddingHorizontal: 24,
-    paddingVertical: 28,
-    margin: 21,
-    overflow: "hidden",
-  },
-});

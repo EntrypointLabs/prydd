@@ -1,4 +1,4 @@
-/** Canonical statuses (Phase 5 contract): single-l 'canceled'. */
+/** Canonical statuses (ADR 0016 contract): single-l 'canceled'. */
 export type CheckoutStatus = "succeeded" | "failed" | "canceled" | "expired";
 
 /**

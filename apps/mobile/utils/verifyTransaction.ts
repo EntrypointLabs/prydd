@@ -46,7 +46,7 @@ export class TransactionMismatchError extends Error {
   }
 }
 
-export interface ExpectedSpend {
+interface ExpectedSpend {
   /** The Account the money leaves. */
   vault: string;
   destination: string;
@@ -62,7 +62,7 @@ export interface ExpectedSpend {
  * this Account, into the USDC account of the wallet the store publishes on its
  * own site, and nothing else.
  */
-export interface ExpectedPayment {
+interface ExpectedPayment {
   vault: string;
   mint: string;
   amountRaw: string;
@@ -70,7 +70,7 @@ export interface ExpectedPayment {
 }
 
 /** The Account's two phone-held keys, as they stand once a change lands. */
-export interface AccountSigners {
+interface AccountSigners {
   primary: string;
   approval: string;
 }
@@ -80,7 +80,7 @@ export interface AccountSigners {
  * holds beyond this is a mismatch, which is what keeps a rotation from also
  * quietly moving a signer nobody named.
  */
-export interface ExpectedSettings {
+interface ExpectedSettings {
   vault: string;
   /**
    * The only keys a spending rule may name, and the keys an unnamed removal
@@ -150,7 +150,7 @@ export interface ExpectedSettings {
  * Prydd's guard key together, paying out only USDC and only into Prydd's
  * settlement account.
  */
-export interface ExpectedCheckoutSwap {
+interface ExpectedCheckoutSwap {
   guard: string;
   /** The owner of Prydd's settlement account, whose USDC account is the only payee. */
   settlementOwner: string;
@@ -425,7 +425,7 @@ export function checkSwap(
   return null;
 }
 
-export interface ExpectedTransfer {
+interface ExpectedTransfer {
   /** The ordinary key the money leaves. */
   source: string;
   /** Who is paid. A token transfer may name only their associated account. */
@@ -1195,7 +1195,7 @@ export function pairedProposals(
   }
 }
 
-export interface ExpectedProvisioning {
+interface ExpectedProvisioning {
   vault: string;
   signers: AccountSigners;
   setTimeLockSeconds: number;
@@ -1423,16 +1423,6 @@ export function assertProvisioning(
   expected: ExpectedProvisioning
 ): void {
   const reason = checkProvisioning(base64, expected);
-  if (reason) throw new TransactionMismatchError(reason);
-}
-
-export function assertSpend(base64: string, expected: ExpectedSpend): void {
-  const reason = checkSpend(base64, expected);
-  if (reason) throw new TransactionMismatchError(reason);
-}
-
-export function assertPayment(base64: string, expected: ExpectedPayment): void {
-  const reason = checkPayment(base64, expected);
   if (reason) throw new TransactionMismatchError(reason);
 }
 

@@ -18,7 +18,7 @@ import type { Request } from 'express';
 interface AuthenticatedRequest extends Request {
   user: { userId: string };
 }
-export const EarnQuoteRequestSchema = z
+const EarnQuoteRequestSchema = z
   .object({
     provider: z.enum(['kamino', 'jupiter']),
     mint: z.string().min(32).max(44).optional(),
@@ -27,7 +27,7 @@ export const EarnQuoteRequestSchema = z
     withdrawAll: z.boolean().optional(),
   })
   .strict();
-export const EarnHistoryQuerySchema = z
+const EarnHistoryQuerySchema = z
   .object({
     provider: z.enum(['kamino', 'jupiter']),
     mint: z.string().min(32).max(44).optional(),

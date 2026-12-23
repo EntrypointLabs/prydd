@@ -13,7 +13,7 @@ export const MERCHANT_CATEGORIES = [
 
 export type MerchantCategory = (typeof MERCHANT_CATEGORIES)[number];
 
-export type MerchantMark =
+type MerchantMark =
   | { kind: "logo"; uri: string }
   | { kind: "category"; category: MerchantCategory }
   | { kind: "generic" };

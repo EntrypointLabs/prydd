@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -24,7 +24,7 @@ import Svg, {
   Text as SvgText,
 } from "react-native-svg";
 
-export type PhonePlatform = "ios" | "android";
+type PhonePlatform = "ios" | "android";
 
 /** The stage's own coordinate space; the Svg scales it to the width it gets. */
 const W = 354;
@@ -63,33 +63,37 @@ export function PhoneLinkArt({
   const run = useSharedValue(0);
 
   useEffect(() => {
-    tick.value = ready
-      ? reduceMotion
-        ? 1
-        : withDelay(150, withSpring(1, { damping: 12, stiffness: 170 }))
-      : 0;
+    tick.set(
+      ready
+        ? reduceMotion
+          ? 1
+          : withDelay(150, withSpring(1, { damping: 12, stiffness: 170 }))
+        : 0
+    );
   }, [ready, reduceMotion, tick]);
 
   useEffect(() => {
     if (reduceMotion || ready) return;
-    run.value = withRepeat(
-      withTiming(1, { duration: 1600, easing: Easing.inOut(Easing.cubic) }),
-      -1
+    run.set(
+      withRepeat(
+        withTiming(1, { duration: 1600, easing: Easing.inOut(Easing.cubic) }),
+        -1
+      )
     );
   }, [reduceMotion, ready, run]);
 
   const scale = width / W;
   const runnerStyle = useAnimatedStyle(() => ({
-    opacity: (1 - tick.value) * Math.sin(run.value * Math.PI),
+    opacity: (1 - tick.get()) * Math.sin(run.get() * Math.PI),
     transform: [
       {
-        translateX: (LINE_FROM + (LINE_TO - LINE_FROM) * run.value) * scale - 7,
+        translateX: (LINE_FROM + (LINE_TO - LINE_FROM) * run.get()) * scale - 7,
       },
     ],
   }));
   const tickStyle = useAnimatedStyle(() => ({
-    opacity: tick.value,
-    transform: [{ scale: 0.5 + tick.value * 0.5 }],
+    opacity: tick.get(),
+    transform: [{ scale: 0.5 + tick.get() * 0.5 }],
   }));
 
   return (

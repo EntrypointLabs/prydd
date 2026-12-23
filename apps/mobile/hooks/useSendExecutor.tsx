@@ -1,7 +1,7 @@
 import { serializePacket, readTransaction } from "@prydd/smart-account";
 import React, { useCallback } from "react";
 import { ActivityIndicator } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import * as Crypto from "expo-crypto";
 import * as Sentry from "@sentry/react-native";
@@ -47,7 +47,7 @@ export type SendStart =
   | { status: "sending" };
 
 /** Where preparing a bank send left off: ready to review, or blocked. */
-export type BankPrepared =
+type BankPrepared =
   | { status: "review"; order: FiatOrder }
   | { status: "verify" }
   | { status: "failed"; reason: string };
@@ -72,7 +72,7 @@ const NOT_ENOUGH_PLAIN_SOL =
   "Some of your SOL is wrapped and cannot be sent. Send a little less.";
 
 /** The token a crypto send moves: its mint, and the decimals amounts use. */
-export interface SendToken {
+interface SendToken {
   mint: string;
   decimals: number;
   /** The new-recipient fee the Consumer was shown, out of the amount. */
@@ -81,7 +81,7 @@ export interface SendToken {
 const FEE_CHANGED = "The fee for this send changed. Check it and try again.";
 const NOT_READY = "Your Account is not ready yet. Try again in a moment.";
 
-export type SendTracking = {
+type SendTracking = {
   flow: ReturnType<typeof trackFlow>;
   /** The caller reports success itself, as a bank payout settles off chain. */
   settlesElsewhere?: boolean;

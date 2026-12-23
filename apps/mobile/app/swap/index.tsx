@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Redirect, useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
@@ -18,7 +18,7 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { TokenPickerSheet } from "@/components/swap/TokenPickerSheet";
 import { useFeature } from "@/hooks/useFeature";
 import { usePalette } from "@/hooks/usePalette";
@@ -125,31 +125,33 @@ function SwapScreen() {
   // the two together overflow the stack when the animation is inspected.
   const upperPillStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: travelled.value * (receiveRowY.value - payRowY.value) },
+      { translateY: travelled.get() * (receiveRowY.get() - payRowY.get()) },
       // Swings wide of the other pill on the way, so the two pass each other
       // instead of sliding through one another.
-      { translateX: -Math.sin(Math.PI * travelled.value) * PASSING_ROOM },
+      { translateX: -Math.sin(Math.PI * travelled.get()) * PASSING_ROOM },
     ],
   }));
   const lowerPillStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: travelled.value * (payRowY.value - receiveRowY.value) },
+      { translateY: travelled.get() * (payRowY.get() - receiveRowY.get()) },
     ],
   }));
   const switchIconStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${travelled.value * 180}deg` }],
+    transform: [{ rotate: `${travelled.get() * 180}deg` }],
   }));
 
   const switchPair = () => {
     const next = !switched;
     setSwitched(next);
     flipSwapPair();
-    travelled.value = reduceMotion
-      ? Number(next)
-      : withTiming(Number(next), {
-          duration: SWITCH_MS,
-          easing: Easing.bezier(0.65, 0, 0.35, 1),
-        });
+    travelled.set(
+      reduceMotion
+        ? Number(next)
+        : withTiming(Number(next), {
+            duration: SWITCH_MS,
+            easing: Easing.bezier(0.65, 0, 0.35, 1),
+          })
+    );
   };
   // The pill laid out in the upper row sits in the lower one once switched,
   // and so stands for the other side of the swap.
@@ -381,7 +383,7 @@ function SwapScreen() {
           pointerEvents="box-none"
           className="z-10 flex-row items-center justify-between"
           onLayout={(event) => {
-            payRowY.value = event.nativeEvent.layout.y;
+            payRowY.set(event.nativeEvent.layout.y);
             setRowWidth(event.nativeEvent.layout.width);
           }}
         >
@@ -451,7 +453,7 @@ function SwapScreen() {
           pointerEvents="box-none"
           className="z-10 flex-row items-center justify-between"
           onLayout={(event) => {
-            receiveRowY.value = event.nativeEvent.layout.y;
+            receiveRowY.set(event.nativeEvent.layout.y);
           }}
         >
           <Amount
@@ -690,18 +692,20 @@ function Caret() {
 
   useEffect(() => {
     if (reduceMotion) return;
-    shown.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 520 }),
-        withTiming(0, { duration: 120 }),
-        withTiming(0, { duration: 400 }),
-        withTiming(1, { duration: 120 })
-      ),
-      -1
+    shown.set(
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 520 }),
+          withTiming(0, { duration: 120 }),
+          withTiming(0, { duration: 400 }),
+          withTiming(1, { duration: 120 })
+        ),
+        -1
+      )
     );
   }, [reduceMotion, shown]);
 
-  const blink = useAnimatedStyle(() => ({ opacity: shown.value }));
+  const blink = useAnimatedStyle(() => ({ opacity: shown.get() }));
 
   return (
     <Animated.View style={blink}>

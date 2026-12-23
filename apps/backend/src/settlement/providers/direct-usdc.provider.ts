@@ -46,12 +46,13 @@ const TOKEN_ACCOUNT_SPACE = 165n;
 const USDC_DECIMALS = 6;
 
 /**
- * The pilot settlement adapter: USDC settles directly into a Prydd-authority-
- * owned classic-SPL token account (REQ-PLAIN-SPL, so the Phase 3 relayer
- * checks stay valid). Each Merchant gets a DISTINCT authority-owned token
- * account, enumerable from the authority root (REQ-ATTRIBUTABLE). Refunds
- * are authority-signed USDC transfers back to the Consumer. Blockradar
- * (naira, convert-at-settlement) is a separate adapter added in Phase 8
+ * The pilot settlement adapter: USDC settles directly into a classic-SPL
+ * token account (the plain-SPL invariant of ADR 0015). The pilot records the
+ * Merchant's own USDC account; when none is given, the Merchant gets a
+ * DISTINCT authority-owned token account, enumerable from the authority root
+ * (single-root attribution, ADR 0015). Refunds are authority-signed USDC
+ * transfers back to the Consumer, so only an authority-owned account can be
+ * reversed. Blockradar (naira, convert-at-settlement) is a separate adapter
  * behind this same seam.
  */
 @Injectable()
@@ -85,8 +86,8 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
   }): Promise<ProvisionedSettlementEndpoint> {
     const usdcMint = address(this.usdcMint);
 
-    // Recorded merchant-own variant: no funds under Prydd control, no
-    // attribution root, reverse() unsupported. Not the pilot default.
+    // Recorded merchant-own variant, the one the pilot uses: no funds under
+    // Prydd control, no attribution root, reverse() unsupported.
     if (params.merchantAddress) {
       const [ata] = await findAssociatedTokenPda({
         owner: address(params.merchantAddress),
@@ -221,9 +222,9 @@ export class DirectUsdcProvider implements SettlementProvider, OnModuleInit {
    * direct-USDC: the USDC landing on-chain IS settlement, so this returns
    * complete synchronously with the optionals undefined (they carry only on
    * the deferred naira path). Trivially idempotent per signature (no side
-   * effect). The Blockradar adapter (Phase 8) returns pending here and
-   * completes on the naira payout signal, and MUST make its convert-payout
-   * side effect idempotent per signature.
+   * effect). The Blockradar adapter returns pending here and completes on
+   * the naira payout signal, and MUST make its convert-payout side effect
+   * idempotent per signature.
    */
   handleIncomingSettlement(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars

@@ -3,7 +3,7 @@ import { ActivityIndicator, View } from "react-native";
 import { router } from "expo-router";
 
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { WaitingPill } from "@/components/ui/feature/FeatureIntro";
 import { ErrorState } from "@/components/ui/feature/ErrorState";

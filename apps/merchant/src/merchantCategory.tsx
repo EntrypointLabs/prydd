@@ -20,10 +20,6 @@ const LABELS = Object.fromEntries(MERCHANT_CATEGORIES) as Record<
   string
 >;
 
-export function categoryLabel(category: MerchantCategory): string {
-  return LABELS[category] ?? LABELS.other;
-}
-
 export function isMerchantCategory(value: string): value is MerchantCategory {
   return Object.hasOwn(LABELS, value);
 }

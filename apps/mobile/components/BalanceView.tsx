@@ -2,7 +2,7 @@ import { View } from "react-native";
 import React from "react";
 import { Typography, TypographyProps } from "./ui/atoms/Typography";
 import { RollingText } from "./ui/motion/RollingText";
-import { cn } from "@/utils/class";
+import { cn } from "@/utils/cn";
 import { useOnPhoto } from "./ui/glass";
 
 type BalanceViewProps = TypographyProps & {

@@ -11,7 +11,7 @@ import { CheckoutController } from './checkout.controller';
  * The consumer-facing Checkout HTTP surface. Consumes PaymentIntentService,
  * PaymentAuthorizationService, CapacityService, IdentityService, SessionService
  * and SettlementService; owns no new services (the signed return-URL scheme is
- * a pure function). No CORS machinery here (Phase 1 owns the exact-origin
+ * a pure function). No CORS machinery here (main.ts owns the exact-origin
  * allowlist). NotificationsModule is here for the one Payment this surface
  * cannot finish: the Consumer has to be told on the phone that can.
  */

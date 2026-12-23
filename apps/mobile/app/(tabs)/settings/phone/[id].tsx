@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { FloatingBackButton } from "@/components/ui/molecules/FloatingBackButton";

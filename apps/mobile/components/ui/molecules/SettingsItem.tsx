@@ -1,7 +1,7 @@
 import React, { isValidElement } from "react";
 import { View, Image, ImageSourcePropType } from "react-native";
 import { Typography } from "../atoms/Typography";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import HapticPressable from "../atoms/HapticPressable";
 import { GLASS_COLORS, useOnPhoto } from "@/components/ui/glass";
 import { cn } from "@/utils/cn";

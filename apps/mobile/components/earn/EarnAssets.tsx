@@ -6,7 +6,7 @@ import Animated, {
   SlideInDown,
   SlideOutDown,
 } from "react-native-reanimated";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";

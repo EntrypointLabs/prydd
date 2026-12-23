@@ -58,21 +58,21 @@ export interface OfframpWebhookEvent {
 
 /**
  * The Blockradar naira settlement adapter — the FIRST implementation of
- * Phase 4's frozen SettlementProvider interface (ADR 0015), registered by
+ * the frozen SettlementProvider interface (ADR 0015), registered by
  * APPENDING to the SETTLEMENT_PROVIDERS factory array. Convert-at-settlement:
  * the Consumer's USDC lands at a Blockradar-managed Solana child address under
  * Prydd's master wallet, Blockradar auto-sweeps + converts to naira + settles
  * to the Merchant bank; "paid" means naira landed. Blockradar owns the funds
  * path end to end — no merchant signer, no Prydd-initiated debit.
  *
- * GATED PER ADR 0019 (Flag #2): the three Solana confirmations are UNCONFIRMED
+ * GATED PER ADR 0019: the three Solana confirmations are UNCONFIRMED
  * against docs.blockradar.co (Solana off-ramp appears EVM-first; no auto/
  * pre-bound per-Merchant bank payout; no first-class reverse primitive). So the
  * Solana-native money-moving paths (convert-payout in handleIncomingSettlement,
  * reverse) are gated behind BLOCKRADAR_SOLANA_NATIVE_ENABLED (default OFF), and
- * refundSupport defaults false so Phase 6's capability gate keeps naira refunds
- * at REFUND_NOT_SUPPORTED (manual-ops) until confirmation (c) lands. The
- * documented API surface is coded and mocked in tests; no CCTP/cross-chain
+ * refundSupport defaults false so RefundService's capability gate keeps naira
+ * refunds at REFUND_NOT_SUPPORTED (manual-ops) until confirmation (c) lands.
+ * The documented API surface is coded and mocked in tests; no CCTP/cross-chain
  * bridge is built (Solana-only guardrail). Blockradar is the sole vendor
  * importer (ADR 0010 Grid rule): raw fetch stays inside this file.
  */
@@ -105,7 +105,7 @@ export class BlockradarSettlementProvider
       this.config.get<string>('BLOCKRADAR_MASTER_WALLET_ID') ?? '';
 
     // Fail loud only when the leg is actually turned on. While the Solana
-    // confirmations are open the leg is stubbed OFF (Flag #2), so requiring
+    // confirmations are open the leg is stubbed OFF (ADR 0019), so requiring
     // credentials would break boot for the USDC-only pilot; keep them optional
     // until BLOCKRADAR_SOLANA_NATIVE_ENABLED flips true.
     if (this.solanaNativeEnabled) {
@@ -166,10 +166,10 @@ export class BlockradarSettlementProvider
   /**
    * Handle an incoming USDC settlement at a Merchant's child address. Deferred:
    * kicks off convert-and-payout and returns { status: 'pending' } — naira
-   * lands asynchronously and the webhook drives completion via Phase 4's
-   * completeDeferredSettlement. Idempotent per signature: the partial-unique
-   * settlement_offramps_signature_idx makes a re-invocation a no-op so the
-   * convert-payout cannot double-fire.
+   * lands asynchronously and the webhook drives completion via
+   * SettlementConfirmationService.completeDeferredSettlement. Idempotent per
+   * signature: the partial-unique settlement_offramps_signature_idx makes a
+   * re-invocation a no-op so the convert-payout cannot double-fire.
    */
   async handleIncomingSettlement(params: {
     endpointAddress: string;
@@ -248,10 +248,10 @@ export class BlockradarSettlementProvider
 
   /**
    * Reverse a naira settlement (refund): naira -> USDC to the Consumer at the
-   * live rate, invoked by Phase 6's refund API (no merchant signer). Records a
+   * live rate, invoked by RefundService (no merchant signer). Records a
    * 'reversing' off-ramp row. The reverse primitive is UNCONFIRMED (ADR 0019),
    * so the provider call is gated OFF by default and refundSupport advertises
-   * false — Phase 6's capability gate keeps naira refunds at manual-ops.
+   * false: RefundService's capability gate keeps naira refunds at manual-ops.
    */
   async reverse(params: {
     endpointAddress: string;

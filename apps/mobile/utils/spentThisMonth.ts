@@ -1,6 +1,6 @@
 import type { ActivityEntry } from "@/utils/activity";
 
-export interface MonthlySpend {
+interface MonthlySpend {
   totalUsd: number;
   /** Running total at the end of each day so far, starting from zero. */
   cumulative: number[];

@@ -2,19 +2,19 @@ import React, { useRef, useState } from "react";
 import { Alert, Image, View } from "react-native";
 import { router } from "expo-router";
 import * as Clipboard from "expo-clipboard";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import {
   ContactActionsPopover,
-  PopoverAnchor,
-  ScreenActionFooter,
-} from "@/components/ui/molecules";
+  type PopoverAnchor,
+} from "@/components/ui/molecules/ContactActionsPopover";
+import { ScreenActionFooter } from "@/components/ui/molecules/ScreenActionFooter";
 import {
   AddContactSheet,
   AddContactSheetRef,
 } from "@/components/ui/organisms/modals/AddContactSheet";
 import { EditWalletModal } from "@/components/ui/organisms/modals/EditWalletModal";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Contact, useContacts } from "@/hooks/useContacts";
 import { useToast } from "@/contexts/ToastContext";

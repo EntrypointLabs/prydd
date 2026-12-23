@@ -88,6 +88,7 @@ export function useExecuteEarn() {
   useEffect(() => {
     let active = true;
     pending.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the last account's pending deposit is dropped before this account's is read from storage
     setPending(false);
     setReady(false);
     if (storageKey)

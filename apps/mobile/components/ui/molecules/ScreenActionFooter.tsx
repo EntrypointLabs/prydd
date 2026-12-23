@@ -1,6 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { GlassButton } from "../atoms/Glass";
 import { Typography } from "../atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";

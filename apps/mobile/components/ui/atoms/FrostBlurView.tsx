@@ -8,14 +8,14 @@ import { usePalette } from "@/hooks/usePalette";
  * Shared blur intensity for the app's frosted overlays (modals, menus, sheet
  * backdrops). Change it once here to retune every frost at the same time.
  */
-export const MODAL_BLUR_INTENSITY = 30;
+const MODAL_BLUR_INTENSITY = 30;
 
 /**
  * The grey laid over the blur behind a sheet. A white frost behind a white
  * sheet hides the sheet's edges; a grey one, as Fuse uses, lets the sheet
  * stand out. 26% matches the grey Fuse's backdrop measures over white.
  */
-export const FROST_VEIL = { light: "bg-black/[0.26]", dark: "bg-black/50" };
+const FROST_VEIL = { light: "bg-black/[0.26]", dark: "bg-black/50" };
 
 type FrostBlurViewProps = Omit<
   BlurViewProps,

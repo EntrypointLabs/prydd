@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useMemo } from "react";
 import {
   Animated,
   Easing,
@@ -7,6 +7,7 @@ import {
   PressableProps,
   StyleProp,
   ViewStyle,
+  useAnimatedValue,
 } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
@@ -46,7 +47,7 @@ export const PRESS_OUT_MS = 120;
 
 export const PRESSED_SCALE = 0.97;
 
-export type PressFeedback = "impact" | "selection" | "key" | "none";
+type PressFeedback = "impact" | "selection" | "key" | "none";
 
 function playKeyTap() {
   if (Platform.OS === "android") {
@@ -94,7 +95,7 @@ const HapticPressable = ({
   style,
   ...props
 }: HapticPressableProps) => {
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useAnimatedValue(1);
   const reduceMotion = useReducedMotion();
 
   const scaleTo = useCallback(

@@ -8,7 +8,7 @@ import {
 import { receivedBySwap } from "@/utils/swapOutcome";
 import type { SwapPair } from "@/utils/swapPair";
 import { ActivityIndicator } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import * as Sentry from "@sentry/react-native";
 import { useEmbeddedSolanaWallet } from "@privy-io/expo";
@@ -45,14 +45,14 @@ import { checkSwap, MISMATCH_MESSAGE } from "@/utils/verifyTransaction";
  * A payout the swap makes from its own proceeds, in the same transaction: the
  * partner's deposit for a bank payout order.
  */
-export interface SwapPayout {
+interface SwapPayout {
   orderId: string;
   to: string;
   mint: string;
   amountRaw: string;
 }
 
-export type SwapOutcome =
+type SwapOutcome =
   | { status: "submitted"; signature: string }
   | { status: "canceled" }
   | { status: "failed"; message: string };

@@ -17,7 +17,7 @@ type ActivityRow = ActivityEntry & {
   onPress?: () => void;
 };
 
-export interface ActivitySection {
+interface ActivitySection {
   title: string;
   data: ActivityRow[];
 }

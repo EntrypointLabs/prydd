@@ -33,7 +33,7 @@ export function BlurBackdrop({
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
-      animatedIndex.value,
+      animatedIndex.get(),
       [-1, 0],
       [0, 1],
       Extrapolation.CLAMP

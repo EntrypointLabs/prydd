@@ -47,7 +47,7 @@ import * as Joi from "joi";
 
         // Shared secret authenticating the internal co-sign channel. By
         // design this is also held by the Identity and Capability API caller
-        // (wired there in Phase 4, not here).
+        // (set in the backend's own config for RelayerClient, not here).
         RELAYER_INTERNAL_AUTH_SECRET: Joi.string().required(),
 
         SOLANA_CLUSTER: Joi.string()

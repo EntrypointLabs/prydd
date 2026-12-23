@@ -56,47 +56,15 @@ export function AuthAtmosphere({ variant = "hero" }: { variant?: Variant }) {
     if (reduceMotion) return;
 
     // Soft overlay swap — crypto fades in/out over an always-visible base.
-    sceneSwap.value = withRepeat(
-      withSequence(
-        withTiming(1, {
-          duration: SCENE_SWAP_MS,
-          easing: Easing.inOut(Easing.sin),
-        }),
-        withTiming(0, {
-          duration: SCENE_SWAP_MS,
-          easing: Easing.inOut(Easing.sin),
-        })
-      ),
-      -1,
-      false
-    );
-
-    drift.value = withRepeat(
-      withSequence(
-        withTiming(1, {
-          duration: KEN_BURNS_MS,
-          easing: Easing.inOut(Easing.quad),
-        }),
-        withTiming(0, {
-          duration: KEN_BURNS_MS,
-          easing: Easing.inOut(Easing.quad),
-        })
-      ),
-      -1,
-      false
-    );
-
-    // Extremely quiet bloom breathe — barely perceptible.
-    bloom.value = withDelay(
-      400,
+    sceneSwap.set(
       withRepeat(
         withSequence(
-          withTiming(0.55, {
-            duration: BLOOM_MS,
+          withTiming(1, {
+            duration: SCENE_SWAP_MS,
             easing: Easing.inOut(Easing.sin),
           }),
-          withTiming(0.3, {
-            duration: BLOOM_MS,
+          withTiming(0, {
+            duration: SCENE_SWAP_MS,
             easing: Easing.inOut(Easing.sin),
           })
         ),
@@ -105,20 +73,60 @@ export function AuthAtmosphere({ variant = "hero" }: { variant?: Variant }) {
       )
     );
 
+    drift.set(
+      withRepeat(
+        withSequence(
+          withTiming(1, {
+            duration: KEN_BURNS_MS,
+            easing: Easing.inOut(Easing.quad),
+          }),
+          withTiming(0, {
+            duration: KEN_BURNS_MS,
+            easing: Easing.inOut(Easing.quad),
+          })
+        ),
+        -1,
+        false
+      )
+    );
+
+    // Extremely quiet bloom breathe — barely perceptible.
+    bloom.set(
+      withDelay(
+        400,
+        withRepeat(
+          withSequence(
+            withTiming(0.55, {
+              duration: BLOOM_MS,
+              easing: Easing.inOut(Easing.sin),
+            }),
+            withTiming(0.3, {
+              duration: BLOOM_MS,
+              easing: Easing.inOut(Easing.sin),
+            })
+          ),
+          -1,
+          false
+        )
+      )
+    );
+
     // Soft beam/pulse: dim slightly, then return — never blackout.
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(0.82, {
-          duration: PULSE_MS,
-          easing: Easing.inOut(Easing.sin),
-        }),
-        withTiming(1, {
-          duration: PULSE_MS,
-          easing: Easing.inOut(Easing.sin),
-        })
-      ),
-      -1,
-      false
+    pulse.set(
+      withRepeat(
+        withSequence(
+          withTiming(0.82, {
+            duration: PULSE_MS,
+            easing: Easing.inOut(Easing.sin),
+          }),
+          withTiming(1, {
+            duration: PULSE_MS,
+            easing: Easing.inOut(Easing.sin),
+          })
+        ),
+        -1,
+        false
+      )
     );
   }, [reduceMotion, sceneSwap, drift, bloom, pulse]);
 
@@ -131,29 +139,29 @@ export function AuthAtmosphere({ variant = "hero" }: { variant?: Variant }) {
 
   // Life stays fully opaque as the base layer so the canvas never shows through.
   const lifeStyle = useAnimatedStyle(() => ({
-    opacity: pulse.value,
+    opacity: pulse.get(),
     transform: [
-      { scale: interpolate(drift.value, [0, 1], [1.04, 1.12]) },
+      { scale: interpolate(drift.get(), [0, 1], [1.04, 1.12]) },
       {
-        translateY: interpolate(drift.value, [0, 1], [0, -12]),
+        translateY: interpolate(drift.get(), [0, 1], [0, -12]),
       },
     ],
   }));
 
   // Crypto overlays on top (0 → ~0.88), never exposing black underneath.
   const cryptoStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(sceneSwap.value, [0, 1], [0, 0.88]) * pulse.value,
+    opacity: interpolate(sceneSwap.get(), [0, 1], [0, 0.88]) * pulse.get(),
     transform: [
-      { scale: interpolate(drift.value, [0, 1], [1.1, 1.04]) },
+      { scale: interpolate(drift.get(), [0, 1], [1.1, 1.04]) },
       {
-        translateX: interpolate(drift.value, [0, 1], [-8, 6]),
+        translateX: interpolate(drift.get(), [0, 1], [-8, 6]),
       },
     ],
   }));
 
   // Effective opacity ≈ bloomSV * multiplier → hero ~0.024–0.044, quiet ~0.015–0.028
   const bloomStyle = useAnimatedStyle(() => ({
-    opacity: bloom.value * (variant === "hero" ? 0.08 : 0.05),
+    opacity: bloom.get() * (variant === "hero" ? 0.08 : 0.05),
   }));
 
   return (

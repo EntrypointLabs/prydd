@@ -297,11 +297,11 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
 
   // Back onto the last banner when the one showing goes.
   useEffect(() => {
-    if (position.value > last) position.value = withSpring(last, SETTLE);
+    if (position.get() > last) position.set(withSpring(last, SETTLE));
   }, [last, position]);
 
   useAnimatedReaction(
-    () => Math.min(Math.max(Math.round(position.value), 0), last),
+    () => Math.min(Math.max(Math.round(position.get()), 0), last),
     (next, previous) => {
       if (next !== previous) runOnJS(setPage)(next);
     },
@@ -315,43 +315,45 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     .failOffsetY([-10, 10])
     // A banner still settling stops under the finger, so it can be caught.
     .onBegin(() => {
-      swiped.value = false;
-      caught.value =
-        Math.abs(position.value - Math.round(position.value)) > STILL;
+      swiped.set(false);
+      caught.set(Math.abs(position.get() - Math.round(position.get())) > STILL);
       cancelAnimation(position);
     })
     .onStart((event) => {
       // The press it might have been lets go as soon as it is a swipe, without
       // waiting on React Native to cancel the pressable: on a device that
       // cancel does not always arrive, and the release would open the banner.
-      swiped.value = true;
-      pressed.value = withTiming(0, {
-        duration: PRESS_OUT_MS,
-        easing: PRESS_EASING,
-      });
-      const at = position.value;
-      dragFrom.value =
-        at < 0 ? unband(at) : at > last ? last + unband(at - last) : at;
+      swiped.set(true);
+      pressed.set(
+        withTiming(0, {
+          duration: PRESS_OUT_MS,
+          easing: PRESS_EASING,
+        })
+      );
+      const at = position.get();
+      dragFrom.set(
+        at < 0 ? unband(at) : at > last ? last + unband(at - last) : at
+      );
       // Track from where the pan took over, not where the finger first landed,
       // so the card does not jump by the distance it took to recognise it.
-      grabX.value = event.translationX;
+      grabX.set(event.translationX);
     })
     .onUpdate((event) => {
-      const raw = dragFrom.value - (event.translationX - grabX.value) / width;
-      position.value =
-        raw < 0 ? band(raw) : raw > last ? last + band(raw - last) : raw;
+      const raw = dragFrom.get() - (event.translationX - grabX.get()) / width;
+      position.set(
+        raw < 0 ? band(raw) : raw > last ? last + band(raw - last) : raw
+      );
     })
     .onFinalize((event, success) => {
-      const at = position.value;
+      const at = position.get();
       if (!success) {
         // A tap or a vertical scroll only lands the banner where it is.
-        position.value = withSpring(
-          Math.min(Math.max(Math.round(at), 0), last),
-          SETTLE
+        position.set(
+          withSpring(Math.min(Math.max(Math.round(at), 0), last), SETTLE)
         );
         return;
       }
-      const from = Math.min(Math.max(Math.round(dragFrom.value), 0), last);
+      const from = Math.min(Math.max(Math.round(dragFrom.get()), 0), last);
       const release = -event.velocityX / width;
       const target = Math.min(
         Math.max(Math.round(at + release * PROJECTION), from - 1, 0),
@@ -361,22 +363,24 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
       // The release speed carries into the settle, capped where a critically
       // damped spring would start to overshoot and flash the banner beyond.
       const reach = SPRING_FREQUENCY * Math.abs(target - at);
-      position.value = withSpring(target, {
-        ...SETTLE,
-        velocity: Math.min(Math.max(release, -reach), reach),
-      });
+      position.set(
+        withSpring(target, {
+          ...SETTLE,
+          velocity: Math.min(Math.max(release, -reach), reach),
+        })
+      );
     });
 
   const turnTo = (target: number) => {
     const next = Math.min(Math.max(target, 0), last);
     setPage(next);
-    position.value = withSpring(next, SETTLE);
+    position.set(withSpring(next, SETTLE));
   };
 
   const pressStyle = useAnimatedStyle(() => ({
     transform: [
       {
-        scale: reduceMotion ? 1 : 1 - (1 - PRESSED_SCALE) * pressed.value,
+        scale: reduceMotion ? 1 : 1 - (1 - PRESSED_SCALE) * pressed.get(),
       },
     ],
   }));
@@ -386,20 +390,24 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   const current = Math.min(page, last);
   const showing = banners[current];
   const drift = reduceMotion ? 0 : DRIFT * width;
-  const notAPress = () => swipeable && (swiped.value || caught.value);
+  const notAPress = () => swipeable && (swiped.get() || caught.get());
 
   const pressIn = () => {
     if (notAPress() || !showing.onPress) return;
-    pressed.value = withTiming(1, {
-      duration: PRESS_IN_MS,
-      easing: PRESS_EASING,
-    });
+    pressed.set(
+      withTiming(1, {
+        duration: PRESS_IN_MS,
+        easing: PRESS_EASING,
+      })
+    );
   };
   const pressOut = () => {
-    pressed.value = withTiming(0, {
-      duration: PRESS_OUT_MS,
-      easing: PRESS_EASING,
-    });
+    pressed.set(
+      withTiming(0, {
+        duration: PRESS_OUT_MS,
+        easing: PRESS_EASING,
+      })
+    );
   };
   // The tick waits for the press itself, not the touch: a touch here may be
   // the start of a swipe, and a swipe should not feel like a tap.
@@ -520,7 +528,7 @@ interface LayerProps {
  */
 function WashLayer({ index, last, position, children }: LayerProps) {
   const layer = useAnimatedStyle(() => {
-    const at = Math.min(Math.max(position.value, 0), last);
+    const at = Math.min(Math.max(position.get(), 0), last);
     const below = Math.floor(at);
     return {
       opacity: index === below ? 1 : index === below + 1 ? at - below : 0,
@@ -549,7 +557,7 @@ function FaceLayer({
   children,
 }: LayerProps & { drift: number }) {
   const layer = useAnimatedStyle(() => {
-    const away = Math.min(Math.max(position.value, 0), last) - index;
+    const away = Math.min(Math.max(position.get(), 0), last) - index;
     return {
       opacity: interpolate(
         Math.abs(away),
@@ -560,7 +568,7 @@ function FaceLayer({
       transform: [
         {
           translateX: interpolate(
-            position.value - index,
+            position.get() - index,
             [-0.5, 0, 0.5],
             [drift, 0, -drift],
             Extrapolation.CLAMP
@@ -597,7 +605,7 @@ function PageDot({
   const rest = onPhoto ? DOT_REST.onPhoto : DOT_REST.plain;
   const lit = useAnimatedStyle(() => ({
     opacity: interpolate(
-      Math.abs(position.value - index),
+      Math.abs(position.get() - index),
       [0, 1],
       [1, rest],
       Extrapolation.CLAMP

@@ -7,11 +7,7 @@ export interface PendingEarnApproval {
   signature?: string;
   lastValidBlockHeight?: number;
 }
-export type EarnApprovalOutcome =
-  | "pending"
-  | "confirmed"
-  | "failed"
-  | "expired";
+type EarnApprovalOutcome = "pending" | "confirmed" | "failed" | "expired";
 type RecoveryRpc = Pick<
   Connection,
   "getSignatureStatus" | "getBlockHeight" | "isBlockhashValid"

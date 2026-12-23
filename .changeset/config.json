@@ -6,7 +6,6 @@
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "ignore": [
-    "@prydd/ui",
     "@prydd/eslint-config",
     "@prydd/typescript-config",
     "@prydd/checkout-protocol"

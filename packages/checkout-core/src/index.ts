@@ -254,8 +254,8 @@ export function mountPryddButton(config: PryddButtonConfig): PryddButtonHandle {
         }
 
         // Redirect: asked for, or forced by a blocked popup or an environment
-        // where a popup is unsafe (webview / Opera Mini). The signed return
-        // URL rides on the intent (Phase 6); the SDK only navigates.
+        // where a popup is unsafe (webview / Opera Mini). The return URL
+        // rides on the intent and the backend signs it; the SDK only navigates.
         goRedirect(
           reference,
           nonce,

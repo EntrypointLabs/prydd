@@ -1,6 +1,6 @@
 import type { TransferRow } from "@/utils/apiClient";
 
-export interface RecentRecipient {
+interface RecentRecipient {
   address: string;
   /** Sends to this address within the history that is loaded, never zero. */
   sends: number;
@@ -9,7 +9,7 @@ export interface RecentRecipient {
 }
 
 /** The fields of a feed row this needs, so a caller can pass a lighter shape. */
-export type SendRow = Pick<
+type SendRow = Pick<
   TransferRow,
   | "direction"
   | "kind"

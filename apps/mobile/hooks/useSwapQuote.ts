@@ -28,7 +28,7 @@ interface Params {
   fee?: boolean;
 }
 
-export interface SwapQuoteState {
+interface SwapQuoteState {
   quote: SwapQuote | null;
   isLoading: boolean;
   /** Present only when the Consumer asked for a quote that could not be made. */

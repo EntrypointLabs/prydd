@@ -14,14 +14,14 @@ import { FxRateInvalidError } from './fx.errors';
  * asset. The Consumer is shown dollars; USDC is a chain detail and never
  * appears on a surface anyone outside this repository reads.
  */
-export const DISPLAY_CURRENCIES = {
+const DISPLAY_CURRENCIES = {
   NGN: 2,
   USD: 2,
 } as const satisfies Record<string, number>;
 
-export type DisplayCurrency = keyof typeof DISPLAY_CURRENCIES;
+type DisplayCurrency = keyof typeof DISPLAY_CURRENCIES;
 
-export function isDisplayCurrency(value: string): value is DisplayCurrency {
+function isDisplayCurrency(value: string): value is DisplayCurrency {
   return value in DISPLAY_CURRENCIES;
 }
 

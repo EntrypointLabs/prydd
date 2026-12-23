@@ -2,9 +2,9 @@ import { GlassButton } from "@/components/ui/atoms/Glass";
 import React, { useRef, useState } from "react";
 import { Image, Platform, ScrollView, View } from "react-native";
 import { router } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { ActionModal } from "@/components/ui/organisms/ActionModal";

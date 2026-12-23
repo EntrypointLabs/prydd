@@ -3,13 +3,13 @@ import { z } from "zod";
 
 import { CLUSTER, type SolanaCluster } from "@/utils/cluster";
 
-export const PAYOUT_WALLET_PATH = "/.well-known/prydd.json";
+const PAYOUT_WALLET_PATH = "/.well-known/prydd.json";
 
 const PayoutFileSchema = z.object({
   payoutWallets: z.record(z.string(), z.string()),
 });
 
-export class PayoutWalletUnavailableError extends Error {
+class PayoutWalletUnavailableError extends Error {
   constructor(reason: string) {
     super(`the store's payout wallet could not be confirmed: ${reason}`);
     this.name = "PayoutWalletUnavailableError";

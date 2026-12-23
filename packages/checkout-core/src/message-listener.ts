@@ -32,7 +32,7 @@ const POPUP_POLL_MS = 400;
  *   1. reject event.origin === 'null'
  *   2. require event.origin === checkoutOrigin by STRICT equality
  *      (never includes/startsWith/regex)
- *   3. parse via the Phase 5 seam, matching BOTH reference and nonce
+ *   3. parse via the envelope adapter, matching BOTH reference and nonce
  * Unknown protocol versions and non-matching messages are ignored
  * silently. The mount handshake reports liveness and never resolves a
  * result. A cancel message resolves as status 'canceled'. If the popup

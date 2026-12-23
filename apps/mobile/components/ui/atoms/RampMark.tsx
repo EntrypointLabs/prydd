@@ -1,7 +1,7 @@
 import React from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
-import { FontAwesome6 } from "@expo/vector-icons";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";
 import { BANK_LOGOS } from "@/utils/bankLogos";

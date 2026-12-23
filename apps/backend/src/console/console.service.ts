@@ -117,10 +117,10 @@ export function formatDisplayAmount(
 }
 
 /**
- * Read-only console queries over the Pay tables (REQ-CONSOLE-READONLY). Every
- * query is newest-first and capped at 100 rows. No write path lives here; the
- * only mutation the console performs is Phase 6's manual webhook redelivery,
- * driven from the controller.
+ * Read-only console queries over the Pay tables (ADR 0022). Every query is
+ * newest-first and capped at 100 rows. No write path lives here; the
+ * console's mutations (manual webhook redelivery, the recovery freeze,
+ * closing a support request) are driven from the controller.
  */
 @Injectable()
 export class ConsoleService {

@@ -4,8 +4,6 @@ import { useTransfersInfinite } from "@/hooks/useTransfers";
 import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { recentRecipientsFrom } from "@/utils/recentRecipients";
 
-export type { RecentRecipient } from "@/utils/recentRecipients";
-
 /**
  * Recent recipients, derived from Activity rather than kept as a list of their
  * own.

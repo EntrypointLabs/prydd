@@ -14,7 +14,7 @@ import type { EventConsumer, EventHandler } from './event-consumer.interface';
  * Kafka-backed EventConsumer, the mirror of KafkaEventPublisher. kafkajs
  * never leaks past this module (ADR 0010). A handler throw does not commit the
  * offset, so kafkajs redelivers: at-least-once, and handlers must be
- * idempotent. The domain field is `payload`, matching Phase 1's PlatformEvent
+ * idempotent. The domain field is `payload`, matching the PlatformEvent
  * interface exactly (kafkajs `value` exists only inside the message envelope).
  *
  * A message that cannot be parsed, or whose handler keeps failing past

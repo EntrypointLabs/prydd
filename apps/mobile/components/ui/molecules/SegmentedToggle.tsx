@@ -67,31 +67,31 @@ export function SegmentedToggle<T extends string>({
 
   const glideTo = (stop: number) => {
     "worklet";
-    position.value = still ? stop : withSpring(stop, GLIDE);
+    position.set(still ? stop : withSpring(stop, GLIDE));
   };
   useAnimatedReaction(
     () => index,
     (stop, previous) => {
       if (previous === null || stop === previous) return;
-      nearest.value = stop;
+      nearest.set(stop);
       glideTo(stop);
     },
     [index, still]
   );
 
   const trail = useDerivedValue(() =>
-    still ? position.value : withSpring(position.value, TRAIL)
+    still ? position.get() : withSpring(position.get(), TRAIL)
   );
 
   const speed = useDerivedValue(() =>
-    Math.min(Math.abs(position.value - trail.value), 1)
+    Math.min(Math.abs(position.get() - trail.get()), 1)
   );
   const lifted = useDerivedValue(
     () =>
-      held.value + Math.max(0, 1 - held.value) * Math.min(1, speed.value * 4)
+      held.get() + Math.max(0, 1 - held.get()) * Math.min(1, speed.get() * 4)
   );
   useAnimatedReaction(
-    () => lifted.value > 0.08,
+    () => lifted.get() > 0.08,
     (now, before) => {
       if (LIQUID_GLASS && before !== null && now !== before) {
         runOnJS(setGlass)(now);
@@ -110,36 +110,36 @@ export function SegmentedToggle<T extends string>({
     .activeOffsetX([-5, 5])
     .failOffsetY([-12, 12])
     .onBegin(() => {
-      held.value = still ? 0 : withSpring(1, LIFT);
+      held.set(still ? 0 : withSpring(1, LIFT));
     })
     .onStart(() => {
-      grabbedAt.value = interpolate(position.value, stops, centres);
+      grabbedAt.set(interpolate(position.get(), stops, centres));
     })
     .onUpdate((event) => {
       const to = interpolate(
-        grabbedAt.value + event.translationX,
+        grabbedAt.get() + event.translationX,
         centres,
         stops
       );
       const within = Math.min(last, Math.max(0, to));
-      position.value = within;
-      pull.value = still ? 0 : Math.tanh((to - within) * 2);
+      position.set(within);
+      pull.set(still ? 0 : Math.tanh((to - within) * 2));
       const stop = Math.round(within);
-      if (stop !== nearest.value) {
-        nearest.value = stop;
+      if (stop !== nearest.get()) {
+        nearest.set(stop);
         runOnJS(tick)();
       }
     })
     .onEnd((event) => {
-      const flung = position.value + (event.velocityX / centres[last]) * 0.12;
+      const flung = position.get() + (event.velocityX / centres[last]) * 0.12;
       const stop = Math.min(last, Math.max(0, Math.round(flung)));
-      nearest.value = stop;
+      nearest.set(stop);
       glideTo(stop);
       runOnJS(choose)(stop);
     })
     .onFinalize(() => {
-      held.value = still ? 0 : withSpring(0, DROP);
-      pull.value = still ? 0 : withSpring(0, DROP);
+      held.set(still ? 0 : withSpring(0, DROP));
+      pull.set(still ? 0 : withSpring(0, DROP));
     });
 
   const height = pt(27);
@@ -147,16 +147,16 @@ export function SegmentedToggle<T extends string>({
   const swell = { x: pt(8), y: pt(3) };
   const stretch = { x: pt(3.4), y: pt(1.3) };
   const thumb = useAnimatedStyle(() => {
-    const tension = Math.min(1, Math.max(speed.value, Math.abs(pull.value)));
+    const tension = Math.min(1, Math.max(speed.get(), Math.abs(pull.get())));
     const width =
-      interpolate(position.value, stops, widths, "clamp") +
-      lifted.value * swell.x * 2 +
+      interpolate(position.get(), stops, widths, "clamp") +
+      lifted.get() * swell.x * 2 +
       tension * stretch.x;
-    const tall = lifted.value * swell.y * 2 - tension * stretch.y;
+    const tall = lifted.get() * swell.y * 2 - tension * stretch.y;
     // Pulled past an end, the far edge stays put and the near one gives.
     const centre =
-      interpolate(position.value, stops, centres) +
-      (pull.value * stretch.x) / 2;
+      interpolate(position.get(), stops, centres) +
+      (pull.get() * stretch.x) / 2;
     return {
       width,
       height: height + tall,

@@ -1,7 +1,8 @@
 import React from "react";
 import { TouchableOpacity, View } from "react-native";
-import { FontAwesome6, Ionicons } from "@expo/vector-icons";
-import { format } from "date-fns";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { formatDayTime } from "@/utils/dateFormat";
 import { ActionModal } from "../ActionModal";
 import { Typography } from "../../atoms/Typography";
 import HapticPressable from "../../atoms/HapticPressable";
@@ -162,7 +163,7 @@ export function RampTransactionDetail({
   const dollars = rampTokenAmountLabel(item);
   const sold = rampSoldSide(item);
   const soldAmount = sold ? swapAmountLabel(sold) : null;
-  const date = format(new Date(activityDetailTimestamp(item)), "MMM d, h:mma");
+  const date = formatDayTime(new Date(activityDetailTimestamp(item)));
   const bank = [
     ramp.bankName,
     ramp.accountLast4 ? `•••• ${ramp.accountLast4}` : null,

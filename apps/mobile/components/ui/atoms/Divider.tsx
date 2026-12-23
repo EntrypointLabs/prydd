@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from "react";
 import { View, LayoutChangeEvent } from "react-native";
 import { useScreenTheme } from "@/contexts/ScreenThemeContext";
-import tinycolor from "tinycolor2";
+import { withAlpha } from "@/constants/palette";
 import { cn } from "@/utils/cn";
 
 type DividerType = "dashed" | "dotted" | "solid";
@@ -26,8 +26,7 @@ export function Divider({
   const { textColor } = useScreenTheme();
   const [width, setWidth] = useState(0);
 
-  const dividerColor =
-    color || tinycolor(textColor).setAlpha(0.2).toRgbString();
+  const dividerColor = color || withAlpha(textColor, 0.2);
 
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     setWidth(event.nativeEvent.layout.width);

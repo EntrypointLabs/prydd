@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
@@ -8,7 +8,7 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { useBalances } from "@/hooks/useBalances";
 import { useDisplayRates } from "@/hooks/useDisplayRates";
 import { usePalette } from "@/hooks/usePalette";

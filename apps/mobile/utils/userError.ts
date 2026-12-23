@@ -5,9 +5,9 @@ import {
 } from "@/utils/verifyTransaction";
 import { ApprovalSignerRefusedError } from "@/modules/hardware-key/src/turnkeySign";
 
-export const UNREACHABLE =
+const UNREACHABLE =
   "We couldn't reach Prydd. Check your connection and try again.";
-export const SOMETHING_WRONG = "Something went wrong. Try again.";
+const SOMETHING_WRONG = "Something went wrong. Try again.";
 
 /**
  * What the Consumer reads for the backend's typed refusals. The server's own

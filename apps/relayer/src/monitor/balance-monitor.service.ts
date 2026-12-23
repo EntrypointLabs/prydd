@@ -10,10 +10,9 @@ const SPEND_WARN_NUMERATOR = 4n;
 const SPEND_WARN_DENOMINATOR = 5n;
 
 /**
- * Fee-payer health monitor. A drained fee payer is a full checkout outage
- * (PITFALLS.md; ARCHITECTURE.md 5.4), so balance monitoring is launch-
- * blocking. Emits a structured alert line and, if configured, a best-effort
- * POST to RELAYER_ALERT_WEBHOOK_URL.
+ * Fee-payer health monitor. A drained fee payer is a full checkout outage,
+ * so balance monitoring is launch-blocking. Emits a structured alert line
+ * and, if configured, a best-effort POST to RELAYER_ALERT_WEBHOOK_URL.
  */
 @Injectable()
 export class BalanceMonitorService {

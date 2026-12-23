@@ -37,7 +37,7 @@ import { trackFlow } from "@/utils/analytics";
  */
 const MAX_STEPS = 6;
 
-export interface ReplacePasskeyOutcome {
+interface ReplacePasskeyOutcome {
   /** Set when the swap is serving out the time lock. ISO-8601. */
   waitingUntil: string | null;
   finished: boolean;
@@ -51,7 +51,7 @@ export interface ReplacePasskeyOutcome {
  * recovery signer, whose approval the backend produces against the emailed
  * code and which never reaches this loop.
  */
-export async function runPrimaryRotation(
+async function runPrimaryRotation(
   account: AccountResponse,
   grantId?: string
 ): Promise<ReplacePasskeyOutcome> {

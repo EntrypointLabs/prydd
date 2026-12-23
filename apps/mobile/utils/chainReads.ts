@@ -97,7 +97,7 @@ export async function fetchBalancesFromChain(
   return { walletAddress: owner, tokens, fetchedAtSlot: slot };
 }
 
-export interface ChainTransfer {
+interface ChainTransfer {
   signature: string;
   /** Seconds since epoch, or null while the block time is still unknown. */
   blockTime: number | null;
@@ -117,7 +117,7 @@ export interface ChainTransfer {
  * decoding instructions, so a transfer is picked up however it was routed:
  * directly, through a smart account, or wrapped in someone else's program.
  */
-export async function fetchTransfersFromChain(
+async function fetchTransfersFromChain(
   owner: string,
   limit = 20
 ): Promise<ChainTransfer[]> {

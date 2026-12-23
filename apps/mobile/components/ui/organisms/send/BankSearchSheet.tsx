@@ -1,6 +1,6 @@
 import React, { forwardRef, useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   BottomSheetFlatList,
   BottomSheetModal,
@@ -10,7 +10,7 @@ import {
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { BlurBackdrop } from "@/components/ui/molecules/BlurBackdrop";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import type { Bank } from "@/utils/bank-directory";
 import { usePalette } from "@/hooks/usePalette";
 import {

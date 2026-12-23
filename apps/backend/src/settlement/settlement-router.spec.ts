@@ -45,7 +45,7 @@ describe('SettlementRouter', () => {
       expect(router.forCurrency('USDC')).toBe(directUsdc);
     });
 
-    it('throws SETTLEMENT_PROVIDER_UNAVAILABLE for NGN when no NGN adapter is registered (the Blockradar slot, Phase 8)', () => {
+    it('throws SETTLEMENT_PROVIDER_UNAVAILABLE for NGN when no NGN adapter is registered', () => {
       const router = new SettlementRouter([directUsdc]);
       expect(() => router.forCurrency('NGN')).toThrow(
         SettlementProviderUnavailableError,
@@ -69,20 +69,6 @@ describe('SettlementRouter', () => {
       expect(() => router.forProvider('blockradar')).toThrow(
         SettlementProviderUnavailableError,
       );
-    });
-  });
-
-  describe('forMerchant', () => {
-    it('defaults a null currency to NGN and fails-unavailable at pilot', () => {
-      const router = new SettlementRouter([directUsdc]);
-      expect(() => router.forMerchant(null)).toThrow(
-        SettlementProviderUnavailableError,
-      );
-    });
-
-    it('routes a USDC Merchant to the direct-USDC adapter', () => {
-      const router = new SettlementRouter([directUsdc]);
-      expect(router.forMerchant('USDC')).toBe(directUsdc);
     });
   });
 });

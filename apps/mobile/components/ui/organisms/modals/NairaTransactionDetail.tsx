@@ -1,7 +1,8 @@
 import React from "react";
 import { View } from "react-native";
-import { FontAwesome6, Ionicons } from "@expo/vector-icons";
-import { format } from "date-fns";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { formatDayTime } from "@/utils/dateFormat";
 
 import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { NairaMark } from "@/components/ui/organisms/ActivityItem";
@@ -53,7 +54,7 @@ export function NairaTransactionDetail({
   const credit = naira.direction === "credit";
   const dollars = paymentDollars(naira);
   const fee = paymentFee(naira);
-  const date = format(new Date(naira.occurredAt), "MMM d, h:mma");
+  const date = formatDayTime(new Date(naira.occurredAt));
 
   return (
     <ActionModal visible={visible} onClose={onClose}>

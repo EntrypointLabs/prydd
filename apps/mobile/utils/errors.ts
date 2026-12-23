@@ -72,7 +72,7 @@ export const ErrorMessages: Record<ErrorCode, string> = {
     "An unknown error occurred. Please try again later.",
 };
 
-export class AppError extends Error {
+class AppError extends Error {
   constructor(
     public code: ErrorCode,
     public shouldLog: boolean = true,

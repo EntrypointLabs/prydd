@@ -11,8 +11,9 @@ import { EventPublisher, PlatformEvent } from './event-publisher.interface';
 /**
  * Kafka-backed EventPublisher. Bound behind EVENT_PUBLISHER so kafkajs
  * never leaks past this module (Grid-incident rule, ADR 0010). Producing
- * events is Phase 2's job; this class makes the broker connection exist and
- * fail loud at boot, mirroring the config posture of the other adapters.
+ * events is the job of the services that inject EVENT_PUBLISHER; this class
+ * makes the broker connection exist and fail loud at boot, mirroring the
+ * config posture of the other adapters.
  */
 @Injectable()
 export class KafkaEventPublisher

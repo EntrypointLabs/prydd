@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import { PillButton, Footnote } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
+import { Footnote } from "@/components/ui/kit/Footnote";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { ScreenVerificationCodeInput } from "@/components/ui/organisms";
+import { ScreenVerificationCodeInput } from "@/components/ui/organisms/ScreenVerificationCodeInput";
 import { useModalFlow } from "@/contexts/ModalFlowContext";
 import { useOpenNamedAccount } from "@/hooks/useNamedAccount";
 import { useNow } from "@/hooks/useNow";

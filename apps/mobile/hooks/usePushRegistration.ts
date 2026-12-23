@@ -90,18 +90,20 @@ function noticeScreen(
  * A campaign has no toast either, so it keeps its banner, but without the
  * sound: a greeting is not worth interrupting someone already in the app.
  */
-Notifications.setNotificationHandler({
-  handleNotification: (notification) => {
-    const kind = noticeKind(notification);
-    const needsApproval = kind === PAYMENT_APPROVAL_KIND;
-    return Promise.resolve({
-      shouldShowBanner: needsApproval || kind === CAMPAIGN_KIND,
-      shouldShowList: true,
-      shouldPlaySound: needsApproval,
-      shouldSetBadge: false,
-    });
-  },
-});
+export function installNotificationHandler() {
+  Notifications.setNotificationHandler({
+    handleNotification: (notification) => {
+      const kind = noticeKind(notification);
+      const needsApproval = kind === PAYMENT_APPROVAL_KIND;
+      return Promise.resolve({
+        shouldShowBanner: needsApproval || kind === CAMPAIGN_KIND,
+        shouldShowList: true,
+        shouldPlaySound: needsApproval,
+        shouldSetBadge: false,
+      });
+    },
+  });
+}
 
 /**
  * Opens whatever a tapped notification was about.

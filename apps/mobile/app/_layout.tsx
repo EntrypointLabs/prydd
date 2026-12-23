@@ -50,33 +50,21 @@ import { PrivyProvider } from "@privy-io/expo";
 import { installPasskeyLabels } from "@/utils/passkeyLabel";
 
 import * as SplashScreen from "expo-splash-screen";
-import {
-  Inter_100Thin,
-  Inter_200ExtraLight,
-  Inter_300Light,
-  Inter_400Regular,
-  Inter_500Medium,
-  Inter_600SemiBold,
-  Inter_700Bold,
-  Inter_800ExtraBold,
-  Inter_900Black,
-  Inter_100Thin_Italic,
-  Inter_200ExtraLight_Italic,
-  Inter_300Light_Italic,
-  Inter_400Regular_Italic,
-  Inter_500Medium_Italic,
-  Inter_600SemiBold_Italic,
-  Inter_700Bold_Italic,
-  Inter_800ExtraBold_Italic,
-  Inter_900Black_Italic,
-  useFonts,
-} from "@expo-google-fonts/inter";
+import { useFonts } from "expo-font";
+import { Inter_300Light } from "@expo-google-fonts/inter/300Light";
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
+import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
+import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
+import { Inter_800ExtraBold } from "@expo-google-fonts/inter/800ExtraBold";
+import { Inter_900Black } from "@expo-google-fonts/inter/900Black";
 import LoadingScreen from "@/components/ui/layout/LoadingScreen";
 import { ErrorState } from "@/components/ui/feature/ErrorState";
 import LockScreen from "@/components/ui/layout/LockScreen";
 import { usePendingWatch } from "@/hooks/useTransfers";
 import { watchTransfersForBalance } from "@/utils/balanceFollowsActivity";
 import {
+  installNotificationHandler,
   useArrivalNotices,
   useNotificationRouting,
   usePushRegistration,
@@ -87,6 +75,10 @@ installPasskeyLabels(globalThis);
 
 // Runs before any provider mounts, so the first Privy call is already covered.
 installPrivyRequestLog();
+
+// At launch, not when the first screen mounts: a push can arrive before then,
+// and without a handler it would be dropped instead of shown.
+installNotificationHandler();
 
 // An unsigned simulator build has no keychain entitlement, so in the demo every
 // secure read and write raised an error toast over the screen being shown.
@@ -371,8 +363,6 @@ function AppCover() {
 
 function RootLayout() {
   const [loaded, error] = useFonts({
-    Inter_100Thin,
-    Inter_200ExtraLight,
     Inter_300Light,
     Inter_400Regular,
     Inter_500Medium,
@@ -380,15 +370,6 @@ function RootLayout() {
     Inter_700Bold,
     Inter_800ExtraBold,
     Inter_900Black,
-    Inter_100Thin_Italic,
-    Inter_200ExtraLight_Italic,
-    Inter_300Light_Italic,
-    Inter_400Regular_Italic,
-    Inter_500Medium_Italic,
-    Inter_600SemiBold_Italic,
-    Inter_700Bold_Italic,
-    Inter_800ExtraBold_Italic,
-    Inter_900Black_Italic,
     Montserrat_900Black: require("@/assets/fonts/Montserrat-Black.ttf"),
   });
 

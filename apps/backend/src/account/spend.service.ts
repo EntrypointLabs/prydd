@@ -361,5 +361,3 @@ function signersFor(
   if (route.kind === 'spending-limit') return [primary];
   return [primary, new PublicKey(account.approvalSigner)];
 }
-
-export type { SpendingLimit };

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Image, Linking, ScrollView, View } from "react-native";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import BalanceView from "@/components/BalanceView";
 import { EarnActionBar } from "@/components/earn/EarnActionBar";
@@ -12,7 +12,7 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { formatTokenAmount } from "@/utils/tokens";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { useBalances } from "@/hooks/useBalances";
 import {
   useEarnHistory,

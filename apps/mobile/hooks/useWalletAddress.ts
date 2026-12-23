@@ -1,4 +1,3 @@
-import { useAuth } from "@/contexts/AuthContext";
 import { useAccount } from "@/hooks/useAccount";
 
 /**
@@ -11,17 +10,11 @@ import { useAccount } from "@/hooks/useAccount";
  * yet shows no address rather than the wrong one.
  *
  * This is deliberately not the signing address. Privy signs, and the send flow
- * reaches its wallet through {@link usePrimarySignerAddress} or through Privy
- * directly. Conflating the two would try to sign as a PDA, which has no key.
+ * reaches its wallet through Privy directly. Conflating the two would try to
+ * sign as a PDA, which has no key.
  */
 export function useWalletAddress(): string | null {
   const { data: account } = useAccount();
 
   return account?.address ?? null;
-}
-
-/** S1's address. Signs every spend; never the address a Consumer hands out. */
-export function usePrimarySignerAddress(): string | null {
-  const { wallet, user } = useAuth();
-  return wallet ?? user?.walletAddress ?? null;
 }

@@ -12,7 +12,7 @@ import * as Haptics from "expo-haptics";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useToast } from "@/contexts/ToastContext";
 import { usePalette } from "@/hooks/usePalette";
 import { analytics } from "@/utils/analytics";

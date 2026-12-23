@@ -20,8 +20,8 @@ function pgErrorCode(err: unknown): string | undefined {
  * key, the write runs unguarded. With a key, a replay of the same request
  * body in the same execution cluster returns the byte-identical stored
  * response and never re-runs the write; a reuse of the same key with a
- * different body is a 409. The
- * per-intent unique index from Phase 2 stays as the DB backstop.
+ * different body is a 409. The payment_intents_merchant_idem_idx unique
+ * index stays as the DB backstop.
  */
 @Injectable()
 export class IdempotencyService {

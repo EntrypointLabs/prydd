@@ -15,11 +15,8 @@ import { DbService } from '../db/db.service';
 import { apiKeys, merchants } from '../db/schema';
 import { hashApiKey, LIVE_PREFIX, TEST_PREFIX } from './api-key.util';
 import { paymentDeliveryMode } from '../payment/payment-mode';
-import {
-  InvalidApiKeyError,
-  KybNotVerifiedError,
-  MerchantSuspendedError,
-} from './merchant.errors';
+import { MerchantSuspendedError } from '../payment/payment.errors';
+import { InvalidApiKeyError, KybNotVerifiedError } from './merchant.errors';
 
 /** Attached to the request by ApiKeyGuard for the merchant API surface. */
 export interface MerchantContext {

@@ -36,23 +36,20 @@ function applyLaunchParams(url: URL, opts: LaunchParams): void {
 
 /**
  * The intent-less initial URL the popup opens to synchronously, before
- * the intent exists: `?nonce=<n>&mode=popup[&opener=<origin>]`. Phase 5's
- * LoadingShell tolerates this load and waits for the navigation to the
- * full URL.
+ * the intent exists: `?nonce=<n>&mode=popup[&opener=<origin>][&theme=<light|dark>]`.
+ * The checkout app's LoadingShell tolerates this load and waits for the
+ * navigation to the full URL.
  */
-export function buildLaunchUrl(
-  checkoutUrl: string,
-  opts: LaunchParams,
-): string {
+function buildLaunchUrl(checkoutUrl: string, opts: LaunchParams): string {
   const url = new URL(checkoutUrl);
   applyLaunchParams(url, opts);
   return url.toString();
 }
 
 /**
- * The full launch URL Phase 5's launch.ts parses. The query key for the
- * intent reference is `intent` (not intentRef); shape is exactly
- * `?intent=<reference>&nonce=<nonce>&mode=<iframe|popup|redirect>[&opener=<origin>]`.
+ * The full launch URL the checkout app's launch.ts parses. The query key
+ * for the intent reference is `intent` (not intentRef); shape is exactly
+ * `?intent=<reference>&nonce=<nonce>&mode=<iframe|popup|redirect>[&opener=<origin>][&theme=<light|dark>]`.
  * This is the ONLY place that builds a launch URL carrying an intent.
  */
 export function buildCheckoutUrl(

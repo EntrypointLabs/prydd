@@ -4,7 +4,7 @@ import { TextInput, View } from "react-native";
 import { usePalette } from "@/hooks/usePalette";
 
 /** Long enough for a real account of a problem, short enough to stay a message. */
-export const MESSAGE_MAX_LENGTH = 4000;
+const MESSAGE_MAX_LENGTH = 4000;
 
 /**
  * How far below the safe area a screen's content starts, which is the padding

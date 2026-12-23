@@ -11,8 +11,6 @@ import {
   type AccountEventStore,
 } from './account-event.store';
 
-export type { AccountEventKind };
-
 export interface AccountEvent {
   id: string;
   kind: AccountEventKind;
@@ -32,7 +30,7 @@ export interface AccountEvent {
  * and stay out of the feed until the app has a sentence for them: the client
  * parses the page strictly, so an unknown kind there fails the whole page.
  */
-export const ACTIVITY_FEED_KINDS = [
+const ACTIVITY_FEED_KINDS = [
   'recovery_key_added',
   'recovery_key_removed',
   'wallet_renamed',

@@ -3,7 +3,7 @@ import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { ActivityIndicator, Linking, ScrollView, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import * as Clipboard from "expo-clipboard";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { EarnFlow, type EarnFlowState } from "@/components/earn/EarnFlow";
 import { usePaneNavigation } from "@/contexts/OverlayPaneContext";
@@ -12,7 +12,7 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { ActionPill } from "@/components/ui/molecules/ActionPill";
 import { ActivityItem } from "@/components/ui/organisms/ActivityItem";
 import { SendModal } from "@/components/ui/organisms/modals/SendModal";

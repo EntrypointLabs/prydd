@@ -1,4 +1,4 @@
-import { ActivityIndicator, Modal, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Modal, View } from "react-native";
 
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
@@ -109,7 +109,6 @@ export function PendingChangeModal({
   onDismiss,
 }: PendingChangeModalProps) {
   const palette = usePalette();
-  const backgroundColor = palette.card;
   const remaining = useCountdown(executableAt);
   // Their own change is cancelled and kept; somebody else's is rejected or
   // recognised. The actions are the same either way.
@@ -123,8 +122,8 @@ export function PendingChangeModal({
       animationType="fade"
       statusBarTranslucent
     >
-      <FrostBlurView style={[StyleSheet.absoluteFill, styles.overlay]}>
-        <View style={[styles.card, { backgroundColor }]}>
+      <FrostBlurView className="absolute inset-0 items-center justify-end">
+        <View className="m-[21px] w-[93%] overflow-hidden rounded-[32px] bg-card px-[24px] py-[28px]">
           <View className="mb-5 self-start rounded-full border border-destructive/30 px-3 py-1">
             <Typography
               weight="600"
@@ -226,19 +225,3 @@ export function PendingChangeModal({
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    alignItems: "center",
-  },
-  card: {
-    width: "93%",
-    borderRadius: 32,
-    paddingHorizontal: 24,
-    paddingVertical: 28,
-    margin: 21,
-    overflow: "hidden",
-  },
-});

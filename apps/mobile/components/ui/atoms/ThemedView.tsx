@@ -1,7 +1,7 @@
 import { View, type ViewProps } from "react-native";
-import { useThemeColor } from "@/hooks/useThemeColor";
+import { usePalette } from "@/hooks/usePalette";
 
-export type ThemedViewProps = ViewProps & {
+type ThemedViewProps = ViewProps & {
   className?: string;
   lightColor?: string;
   darkColor?: string;
@@ -14,15 +14,14 @@ export function ThemedView({
   style,
   ...otherProps
 }: ThemedViewProps) {
-  const backgroundColor = useThemeColor(
-    { light: lightColor, dark: darkColor },
-    "background"
-  );
+  const palette = usePalette();
+  const backgroundColor =
+    (palette.dark ? darkColor : lightColor) || palette.background;
 
   return (
     <View
       className={className}
-      // DYNAMIC-COLOR (system theme via useThemeColor; honors lightColor/darkColor overrides)
+      // DYNAMIC-COLOR (honors lightColor/darkColor overrides)
       style={[{ backgroundColor }, style]}
       {...otherProps}
     />

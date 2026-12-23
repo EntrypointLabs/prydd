@@ -1,11 +1,12 @@
 import React from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton, Footnote } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
+import { Footnote } from "@/components/ui/kit/Footnote";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { ErrorState } from "@/components/ui/feature/ErrorState";
 import { Illustration } from "@/components/ui/feature/Illustration";

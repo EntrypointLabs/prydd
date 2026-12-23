@@ -134,10 +134,11 @@ interface SessionCarrier {
 }
 
 /**
- * The consumer-facing Checkout HTTP surface (Phase 5's popup consumes it).
+ * The consumer-facing Checkout HTTP surface (apps/checkout consumes it).
  * Access control is the high-entropy pi_ reference plus session-cookie /
- * provider-token verification on the write path; Phase 1's CORS exact-origin
- * allowlist and correlation middleware apply. No guard class here.
+ * provider-token verification on the write path; the CORS exact-origin
+ * allowlist in main.ts (lifted for the public intent summary) and the
+ * correlation middleware apply. No auth guard class here.
  */
 @Controller('checkout')
 @UseGuards(PayWithPryddEnabledGuard)

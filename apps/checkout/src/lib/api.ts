@@ -32,8 +32,8 @@ function writeStoredSession(token: string): void {
 /**
  * Payable and terminal intent statuses. The non-payable terminals
  * (succeeded, canceled, expired) let the surface render a terminal state
- * instead of a payable sheet. Phase 6 owns the canonical set; the surface
- * only needs to distinguish payable from non-payable.
+ * instead of a payable sheet. The backend owns the canonical set; the
+ * surface only needs to distinguish payable from non-payable.
  */
 export type IntentStatus =
   | 'requires_payment'
@@ -44,7 +44,7 @@ export type IntentStatus =
   | 'expired';
 
 /**
- * The checkout intent summary. camelCase per the Phase 6 wire contract
+ * The checkout intent summary. camelCase per the backend's wire contract
  * (GET /checkout/intents/:reference). Carries the Merchant's own currency and
  * the figure they quoted, and deliberately no rate: a converted price is shown
  * from the quote pinned at creation, never recomputed here.
@@ -65,8 +65,8 @@ export interface IntentView {
   livemode: boolean;
   /**
    * Backend-signed cancel return URL for redirect mode, used when a Consumer
-   * backs out before authorize (no authorize response exists yet). Phase 6 signs
-   * it at intent creation; absent for popup-only intents.
+   * backs out before authorize (no authorize response exists yet). The backend
+   * signs it when it serves the summary; absent for popup-only intents.
    */
   cancelUrl?: string | null;
 }

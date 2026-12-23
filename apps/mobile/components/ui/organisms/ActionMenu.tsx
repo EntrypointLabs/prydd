@@ -47,6 +47,8 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({ visible, onClose }) => {
   // Held open past `visible` so the stack can fold back into the + button
   // before the modal goes.
   const [shown, setShown] = useState(visible);
+  // Opening has nothing to wait for, so it happens in the render that asks.
+  if (visible && !shown) setShown(true);
   const open = useSharedValue(0);
   // What was picked, run once the menu has gone. Send and Receive open a
   // native modal of their own, and iOS will not present one while this one
@@ -65,23 +67,26 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({ visible, onClose }) => {
 
   useEffect(() => {
     if (visible) {
-      setShown(true);
-      open.value = reduceMotion
-        ? withTiming(1, { duration: 150 })
-        : withSpring(1, { duration: 350, dampingRatio: 0.7 });
+      open.set(
+        reduceMotion
+          ? withTiming(1, { duration: 150 })
+          : withSpring(1, { duration: 350, dampingRatio: 0.7 })
+      );
     } else {
-      open.value = withTiming(
-        0,
-        { duration: CLOSE_MS, easing: Easing.in(Easing.quad) },
-        (finished) => {
-          if (finished) runOnJS(setShown)(false);
-        }
+      open.set(
+        withTiming(
+          0,
+          { duration: CLOSE_MS, easing: Easing.in(Easing.quad) },
+          (finished) => {
+            if (finished) runOnJS(setShown)(false);
+          }
+        )
       );
     }
   }, [visible, reduceMotion, open]);
 
   const backdrop = useAnimatedStyle(() => ({
-    opacity: interpolate(open.value, [0, 0.6], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(open.get(), [0, 0.6], [0, 1], Extrapolation.CLAMP),
   }));
 
   // The stack grows out of the + button's corner, as Fuse's does, and folds
@@ -89,12 +94,12 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({ visible, onClose }) => {
   const stack = useAnimatedStyle(() => ({
     // Anchored on the + button, which sits under the stack's corner.
     transformOrigin: "100% 100%",
-    opacity: interpolate(open.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(open.get(), [0, 0.5], [0, 1], Extrapolation.CLAMP),
     transform: [
       {
         scale: reduceMotion
           ? 1
-          : interpolate(open.value, [0, 1], [FOLDED_SCALE, 1]),
+          : interpolate(open.get(), [0, 1], [FOLDED_SCALE, 1]),
       },
     ],
   }));

@@ -24,7 +24,7 @@ import { stamp } from "./stamper";
 
 const ENDPOINT = "https://api.turnkey.com/public/v1/submit/sign_transaction";
 
-export interface TurnkeySignParams {
+interface TurnkeySignParams {
   /** The Consumer's Turnkey sub-organization. */
   organizationId: string;
   /** S2's Solana address, which is what Turnkey signs with. */

@@ -23,16 +23,12 @@ export const paymentIntentTransitions = new Counter({
   registers: [metricsRegistry],
 });
 
-export type SettlementOutcome = 'succeeded' | 'failed' | 'timed_out';
-
 export const settlementConfirmations = new Counter({
   name: 'prydd_settlement_confirmations_total',
   help: 'Settlement attempts finalised, by outcome.',
   labelNames: ['outcome'] as const,
   registers: [metricsRegistry],
 });
-
-export type WebhookDeliveryOutcome = 'succeeded' | 'failed' | 'exhausted';
 
 export const webhookDeliveries = new Counter({
   name: 'prydd_webhook_deliveries_total',

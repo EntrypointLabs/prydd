@@ -4,9 +4,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { Pop, Rise } from "@/components/ui/motion";
+import { Pop } from "@/components/ui/motion/Pop";
+import { Rise } from "@/components/ui/motion/Rise";
 
 /**
  * The one way the app says something failed, on any page: the error

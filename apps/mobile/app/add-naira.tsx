@@ -7,7 +7,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import { PillButton, Footnote } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
+import { Footnote } from "@/components/ui/kit/Footnote";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
 import { useAuth } from "@/contexts/AuthContext";

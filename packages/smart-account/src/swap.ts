@@ -34,10 +34,7 @@ export const TOKEN_ACCOUNT_RENT_LAMPORTS = 2_039_280n;
  * authority over the first transfer, and the only vault token accounts in the
  * instruction are the one paid from and the one paid into.
  */
-export const JUPITER_SHARED_ACCOUNTS_ROUTE = Buffer.from(
-  "c1209b3341d69c81",
-  "hex",
-);
+const JUPITER_SHARED_ACCOUNTS_ROUTE = Buffer.from("c1209b3341d69c81", "hex");
 
 /** Positions in `shared_accounts_route`'s fixed account list. */
 export const JUPITER_ROUTE_ACCOUNTS = {

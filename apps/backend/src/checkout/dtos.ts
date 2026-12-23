@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 /**
- * POST /checkout/authorize body. camelCase per Phase 5's api.ts vocabulary.
- * `reference` is the intent handle; `providerToken` is the provider-neutral
- * credential name (never a provider-branded field).
+ * POST /checkout/authorize body. camelCase per the vocabulary of
+ * apps/checkout/src/lib/api.ts. `reference` is the intent handle;
+ * `providerToken` is the provider-neutral credential name (never a
+ * provider-branded field).
  */
 export const AuthorizeBodySchema = z.object({
   reference: z.string().min(1),

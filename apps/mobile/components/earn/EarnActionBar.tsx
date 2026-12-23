@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton, GlassSurface } from "@/components/ui/atoms/Glass";

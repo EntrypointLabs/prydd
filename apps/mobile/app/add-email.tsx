@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
 import { labelNextPasskey } from "@/utils/passkeyLabel";
@@ -22,7 +22,7 @@ import {
   THEMED_TEXT_INPUT_HEIGHT,
   ThemedTextInput,
 } from "@/components/ui/molecules/ThemedTextInput";
-import { ScreenVerificationCodeInput } from "@/components/ui/organisms";
+import { ScreenVerificationCodeInput } from "@/components/ui/organisms/ScreenVerificationCodeInput";
 import { WithScreenTheme } from "@/components/WithScreenTheme";
 import { useAccountSetup } from "@/hooks/useAccountSetup";
 import { usePasskeyLogin } from "@/hooks/usePasskeyLogin";

@@ -33,7 +33,7 @@ export function Reveal({
     [open, reduceMotion]
   );
   const animated = useAnimatedStyle(
-    () => ({ height: height * progress.value, opacity: progress.value }),
+    () => ({ height: height * progress.get(), opacity: progress.get() }),
     [height]
   );
 

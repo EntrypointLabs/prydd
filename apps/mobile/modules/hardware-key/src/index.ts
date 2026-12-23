@@ -1,4 +1,4 @@
-import { requireNativeModule } from "expo-modules-core";
+import { requireNativeModule } from "expo";
 import { Platform } from "react-native";
 
 import { accountScope } from "./accountScope";
@@ -65,7 +65,7 @@ interface NativeHardwareKey {
 
 const native = requireNativeModule<NativeHardwareKey>("HardwareKey");
 
-export type DevicePlatform = "ios" | "android";
+type DevicePlatform = "ios" | "android";
 
 export function devicePlatform(): DevicePlatform {
   return Platform.OS === "ios" ? "ios" : "android";

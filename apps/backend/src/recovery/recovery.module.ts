@@ -18,7 +18,7 @@ import { EnvRecoveryVault } from './recovery-vault.env';
 import { RECOVERY_VAULT, type RecoveryVault } from './recovery-vault.interface';
 import { RecoveryService } from './recovery.service';
 
-export function selectRecoveryVault(
+function selectRecoveryVault(
   config: ConfigService,
   env: EnvRecoveryVault,
   kms: KmsRecoveryVault,

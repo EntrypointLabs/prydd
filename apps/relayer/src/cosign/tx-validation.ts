@@ -50,14 +50,14 @@ export interface ValidatedSettlement {
 /**
  * Validate the FULLY-ASSEMBLED transaction bytes before any signing. Throws
  * the typed error on the first failure, so a rejected request never reaches
- * simulate/sign/broadcast. This is the anti-drain surface (PITFALLS.md 4.2):
- * the relayer co-signs ONLY platform-compiled settlement transactions.
+ * simulate/sign/broadcast. This is the anti-drain surface: the relayer
+ * co-signs ONLY platform-compiled settlement transactions.
  *
- * The System program is deliberately ABSENT from the allowlist. Research
- * listed System for settlement-account creation, but a System lamport
+ * The System program is deliberately ABSENT from the allowlist (ADR 0012).
+ * Settlement-account creation could use System, but a System lamport
  * transfer from the fee payer is the drain vector; settlement-account
- * provisioning is a separate Phase 4 ops path, never co-signed on the
- * payment hot path.
+ * provisioning is a separate backend path (SettlementProvisioningService),
+ * never co-signed on the payment hot path.
  */
 export function validateSettlementTransaction(
   wireTxBase64: string,
@@ -80,7 +80,7 @@ export function validateSettlementTransaction(
   const staticAccounts = msg.staticAccounts.map((a) => a as string);
 
   // No address lookup tables: v1 requires all accounts static so writability
-  // is derivable and vendor-policy parity holds (STACK.md).
+  // is derivable and parity with the wallet vendor's policy engine holds.
   const lookups =
     "addressTableLookups" in msg ? msg.addressTableLookups : undefined;
   if (lookups && lookups.length > 0) {
@@ -108,7 +108,7 @@ export function validateSettlementTransaction(
 
   // Fee payer never appears in ANY instruction's account list (never a
   // writable non-fee account). This also forbids a fee-payer-funded ATA
-  // create (rent-refund farming, PITFALLS.md 4.2).
+  // create (rent-refund farming: closing the account pockets the rent).
   for (const ix of msg.instructions) {
     for (const idx of ix.accountIndices ?? []) {
       if (staticAccounts[idx] === cfg.feePayerAddress) {

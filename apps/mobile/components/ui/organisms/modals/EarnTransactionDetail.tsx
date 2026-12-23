@@ -1,7 +1,8 @@
 import React from "react";
 import { TouchableOpacity, View } from "react-native";
-import { FontAwesome6, Ionicons } from "@expo/vector-icons";
-import { format } from "date-fns";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { formatDateTime } from "@/utils/dateFormat";
 
 import { ActionModal } from "../ActionModal";
 import { Typography } from "../../atoms/Typography";
@@ -38,10 +39,7 @@ export function EarnTransactionDetail({
 }) {
   const palette = usePalette();
   const muted = palette.fg(0.3);
-  const date = format(
-    new Date(activityDetailTimestamp(item)),
-    "MMM d, yyyy 'at' h:mma"
-  );
+  const date = formatDateTime(new Date(activityDetailTimestamp(item)));
   const rowClass = "flex-row justify-between items-center py-2";
   const usd = earnUsdLabel(item);
 

@@ -11,7 +11,7 @@ import {
 import { analytics } from "@/lib/analytics";
 import { productById } from "@/lib/catalog";
 
-export interface BagLine {
+interface BagLine {
   productId: string;
   size: string | null;
   qty: number;

@@ -5,7 +5,7 @@ import type { OnchainTokenInfo, OnchainTokenPrice } from './coingecko.client';
  * Above it, selling the token moves its own price enough that the estimate
  * shown to the shopper stops being true.
  */
-export const MAX_SHARE_OF_LIQUIDITY = 0.02;
+const MAX_SHARE_OF_LIQUIDITY = 0.02;
 
 /**
  * Extra the shopper must hold above the order's value, so a price tick
@@ -14,7 +14,7 @@ export const MAX_SHARE_OF_LIQUIDITY = 0.02;
 export const PRICE_BUFFER = 0.03;
 
 /** Ten wallets owning more than this share of supply can crash the price at will. */
-export const MAX_TOP10_HOLDER_PERCENT = 90;
+const MAX_TOP10_HOLDER_PERCENT = 90;
 
 const DAY_SECONDS = 24 * 60 * 60;
 

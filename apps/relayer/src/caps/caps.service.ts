@@ -13,9 +13,10 @@ interface FeeEntry {
 /**
  * In-memory sliding-window abuse caps (single-instance pilot). These are
  * defense-in-depth: the primary domain caps live in the Identity and
- * Capability API (Phase 2); the relayer enforces its own from day one per
- * REQ-ANTI-DRAIN. When the relayer scales past one instance, these move to
- * Redis (the ADR 0012 / ARCHITECTURE.md 1.4 re-introduction trigger).
+ * Capability API (the backend's CapacityService); the relayer enforces its
+ * own from day one to keep its fee payer from being drained. When the
+ * relayer scales past one instance, these move to Redis (the ADR 0012
+ * re-introduction trigger).
  */
 @Injectable()
 export class CapsService {

@@ -5,7 +5,8 @@ import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { MerchantAvatar } from "@/components/ui/atoms/MerchantAvatar";
 import { describeToken } from "@/utils/tokens";
 import { formatUsdFromString } from "@/utils/balances";
-import { FontAwesome6, Ionicons } from "@expo/vector-icons";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Clipboard from "expo-clipboard";
 import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
 import { formatAmount } from "@/utils/solana";
@@ -13,7 +14,7 @@ import { truncateAddress } from "@/utils/helper";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
 import { Typography } from "../../atoms/Typography";
-import { format } from "date-fns";
+import { formatDateTime } from "@/utils/dateFormat";
 import HapticPressable from "../../atoms/HapticPressable";
 import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareReceiptButton";
 import { useContacts } from "@/hooks/useContacts";
@@ -154,10 +155,7 @@ export function TransactionDetailModal({
   // USDC reads as dollars, once, rather than as a token with its dollar value.
   const isDollars = symbol === "USDC";
   const usd = isDollars ? null : (item.usdValue ?? null);
-  const date = format(
-    new Date(activityDetailTimestamp(item)),
-    "MMM d, yyyy 'at' h:mma"
-  );
+  const date = formatDateTime(new Date(activityDetailTimestamp(item)));
   const signature = item.signature;
 
   const counterpartyLabel = item.direction === "send" ? "To" : "From";
@@ -348,7 +346,7 @@ function AccountEventDetail({
   onCopy: (text: string) => Promise<void>;
 }) {
   const copyIconColor = usePalette().fg(0.3);
-  const date = format(new Date(item.createdAt), "MMM d, yyyy 'at' h:mma");
+  const date = formatDateTime(new Date(item.createdAt));
   const rowClass = "flex-row justify-between items-center py-2";
 
   return (

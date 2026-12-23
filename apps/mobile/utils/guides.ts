@@ -6,7 +6,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
  * install. Neither opens by itself: an interruption nobody asked for is worse
  * than help that has to be found.
  */
-export type GuideId = "earn" | "home-tour";
+type GuideId = "earn" | "home-tour";
 
 const key = (id: GuideId) => `guide.seen.${id}`;
 const known = new Map<GuideId, boolean>();
@@ -17,7 +17,7 @@ function changed() {
   listeners.forEach((listener) => listener());
 }
 
-export async function guideSeen(id: GuideId): Promise<boolean> {
+async function guideSeen(id: GuideId): Promise<boolean> {
   return (await AsyncStorage.getItem(key(id))) === "1";
 }
 

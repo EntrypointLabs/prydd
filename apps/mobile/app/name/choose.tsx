@@ -1,12 +1,13 @@
 import React, { useRef, useState } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
-import { Footnote, PillButton } from "@/components/ui/kit";
+import { Footnote } from "@/components/ui/kit/Footnote";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { useToast } from "@/contexts/ToastContext";
 import { useDebounce } from "@/hooks/useDebounce";
 import { usePalette } from "@/hooks/usePalette";

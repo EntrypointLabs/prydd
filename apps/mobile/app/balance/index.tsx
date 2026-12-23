@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import Animated, {
   Easing,
@@ -101,9 +101,11 @@ export default function BalanceScreen() {
   const closing = useSharedValue(0);
 
   useEffect(() => {
-    progress.value = reduceMotion
-      ? withTiming(1, { duration: CLOSE_MS })
-      : withSpring(1, OPEN_SPRING);
+    progress.set(
+      reduceMotion
+        ? withTiming(1, { duration: CLOSE_MS })
+        : withSpring(1, OPEN_SPRING)
+    );
   }, [progress, reduceMotion]);
 
   const goBack = useCallback(() => router.back(), [router]);
@@ -112,13 +114,15 @@ export default function BalanceScreen() {
     (leave: () => void) => {
       const timing = { duration: CLOSE_MS, easing: Easing.out(Easing.quad) };
       setLeaving(true);
-      closing.value = 1;
+      closing.set(1);
       // An open pane is not on the fading layer, so it leaves the way it
       // came while the rest fades.
-      slide.value = withTiming(0, timing);
-      progress.value = withTiming(0, timing, (finished) => {
-        if (finished) runOnJS(leave)();
-      });
+      slide.set(withTiming(0, timing));
+      progress.set(
+        withTiming(0, timing, (finished) => {
+          if (finished) runOnJS(leave)();
+        })
+      );
     },
     [progress, slide, closing]
   );
@@ -132,10 +136,12 @@ export default function BalanceScreen() {
 
   const push = useCallback(
     (layer: Layer) => {
-      slide.value = withTiming(stack.length + 1, {
-        duration: SLIDE_MS,
-        easing: Easing.out(Easing.cubic),
-      });
+      slide.set(
+        withTiming(stack.length + 1, {
+          duration: SLIDE_MS,
+          easing: Easing.out(Easing.cubic),
+        })
+      );
       setStack((layers) => [...layers, layer]);
     },
     [slide, stack.length]
@@ -150,12 +156,14 @@ export default function BalanceScreen() {
   const back = useCallback(() => {
     const depth = stack.length - 1;
     const trim = (to: number) => setStack((layers) => layers.slice(0, to));
-    slide.value = withTiming(
-      depth,
-      { duration: SLIDE_MS, easing: Easing.out(Easing.cubic) },
-      (finished) => {
-        if (finished) runOnJS(trim)(depth);
-      }
+    slide.set(
+      withTiming(
+        depth,
+        { duration: SLIDE_MS, easing: Easing.out(Easing.cubic) },
+        (finished) => {
+          if (finished) runOnJS(trim)(depth);
+        }
+      )
     );
   }, [slide, stack.length]);
   const paneContext = useMemo(
@@ -176,26 +184,26 @@ export default function BalanceScreen() {
   }, [stack.length, back]);
 
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.6], [0, 1], "clamp"),
+    opacity: interpolate(progress.get(), [0, 0.6], [0, 1], "clamp"),
   }));
   // The close button arrives at full strength but leaves with the content,
   // on the same curve.
   const closeButtonStyle = useAnimatedStyle(() => ({
-    opacity: closing.value
-      ? interpolate(progress.value, [0, 0.5], [0, 1], "clamp")
+    opacity: closing.get()
+      ? interpolate(progress.get(), [0, 0.5], [0, 1], "clamp")
       : 1,
   }));
   const contentStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.5], [0, 1], "clamp"),
+    opacity: interpolate(progress.get(), [0, 0.5], [0, 1], "clamp"),
     transform: reduceMotion
       ? []
-      : [{ scale: interpolate(progress.value, [0, 1], [CLOSED_SCALE, 1]) }],
+      : [{ scale: interpolate(progress.get(), [0, 1], [CLOSED_SCALE, 1]) }],
   }));
   // The cards leave to the left as the pane arrives from the right, each
   // fading at its far end so neither is cut off hard at the screen edge.
   // With reduced motion they cross-fade in place.
   const cardsStyle = useAnimatedStyle(() => {
-    const away = Math.min(slide.value, 1);
+    const away = Math.min(slide.get(), 1);
     return {
       opacity: 1 - away,
       transform: reduceMotion ? [] : [{ translateX: -width * away }],
@@ -208,13 +216,13 @@ export default function BalanceScreen() {
   // being covered leaves to the left as the next arrives.
   const firstLayerStyle = useAnimatedStyle(() =>
     reduceMotion
-      ? { opacity: 1 - Math.min(Math.abs(slide.value - 1), 1) }
-      : { transform: [{ translateX: width * (1 - slide.value) }] }
+      ? { opacity: 1 - Math.min(Math.abs(slide.get() - 1), 1) }
+      : { transform: [{ translateX: width * (1 - slide.get()) }] }
   );
   const secondLayerStyle = useAnimatedStyle(() =>
     reduceMotion
-      ? { opacity: 1 - Math.min(Math.abs(slide.value - 2), 1) }
-      : { transform: [{ translateX: width * (2 - slide.value) }] }
+      ? { opacity: 1 - Math.min(Math.abs(slide.get() - 2), 1) }
+      : { transform: [{ translateX: width * (2 - slide.get()) }] }
   );
   const layerStyles = [firstLayerStyle, secondLayerStyle];
 

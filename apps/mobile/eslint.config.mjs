@@ -2,39 +2,52 @@ import { defineConfig } from "eslint/config";
 import expoConfig from "eslint-config-expo/flat.js";
 import prettierConfig from "eslint-config-prettier";
 
-// Style-cleanup enforcement rules will be added here once the remaining files
-// are converted; until then the rules would fire on legitimate in-flight code.
-// See docs/adr/0006-lint-enforcement-policy.md for the target shape:
-//
-// 1. CallExpression[callee.object.name='StyleSheet'][callee.property.name='create']
-// 2. JSXAttribute[name.name='style'] > JSXExpressionContainer > ObjectExpression
-// 3. ImportDeclaration[source.value=/useThemeColor/]
-//
-// Allowed exceptions (REANIMATED-EXCEPTION, MEASURED-LAYOUT, DYNAMIC-COLOR,
-// PLATFORM-SHADOW, GESTURE-DRIVEN) are documented in ADR-0004 and apps/mobile/STYLE.md.
+// Two of the three style rules in docs/adr/0006-lint-enforcement-policy.md.
+// The third, inline `style={{...}}` objects, is not on: about 130 call sites
+// still pass one without an ADR-0004 marker, most of them run-time values.
+const noStyleSheetCreate = {
+  selector:
+    "CallExpression[callee.object.name='StyleSheet'][callee.property.name='create']",
+  message:
+    "Use NativeWind className instead of StyleSheet.create. See apps/mobile/STYLE.md.",
+};
+const noUseThemeColor = {
+  selector: "ImportDeclaration[source.value=/useThemeColor/]",
+  message:
+    "useThemeColor is removed. Use NativeWind tokens (bg-background, text-foreground, etc.).",
+};
 
 export default defineConfig([
   ...expoConfig,
   prettierConfig,
   {
-    ignores: ["node_modules/", ".expo/", "dist/", "android/", "ios/"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@expo/vector-icons",
+              message:
+                "Import one set, e.g. @expo/vector-icons/Ionicons. The package root bundles every icon font.",
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": ["error", noStyleSheetCreate, noUseThemeColor],
+    },
   },
   {
-    // eslint-config-expo 56 enables the React Compiler diagnostic rules from
-    // eslint-plugin-react-hooks. This codebase predates React Compiler and is
-    // not adopting it yet, so these rules fire on intentional, idiomatic
-    // patterns rather than real defects:
-    //   - immutability: Reanimated shared-value `.value =` writes (the
-    //     documented REANIMATED-EXCEPTION pattern, see ADR-0004).
-    //   - refs: lazy `useRef(PanResponder.create(...))` gesture init and
-    //     toast/animation refs read in render-adjacent code.
-    //   - set-state-in-effect: fetch/initialise-on-mount effects.
-    // The classic rules-of-hooks and exhaustive-deps stay enforced. Re-enable
-    // these when/if a deliberate React Compiler adoption lands.
+    // The type presets and the sign-in backdrop still build their styles in JS.
+    files: [
+      "components/ui/atoms/ThemedText.tsx",
+      "components/ui/molecules/AuthAtmosphere.tsx",
+    ],
     rules: {
-      "react-hooks/immutability": "off",
-      "react-hooks/refs": "off",
-      "react-hooks/set-state-in-effect": "off",
+      "no-restricted-syntax": ["error", noUseThemeColor],
     },
+  },
+  {
+    ignores: ["node_modules/", ".expo/", "dist/", "android/", "ios/"],
   },
 ]);

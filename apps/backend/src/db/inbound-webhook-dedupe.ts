@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { DbService } from './db.service';
 import { inboundWebhookEvents } from './schema';
 
-export const WEBHOOK_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
+const WEBHOOK_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
 
 /**
  * Replay protection for inbound provider webhooks. A delivery is claimed by

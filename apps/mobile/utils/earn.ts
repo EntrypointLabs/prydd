@@ -72,7 +72,6 @@ export const EarnQuoteSchema = z.object({
   minimumOutRaw: integer,
   expiresAt: z.number().int(),
 });
-export type EarnQuote = z.infer<typeof EarnQuoteSchema>;
 export const EarnPreparedSchema = z.object({
   quote: EarnQuoteSchema,
   unsignedTxBase64: z.string().max(2000),
@@ -227,7 +226,7 @@ export const EarnHistorySchema = z.object({
     })
   ),
 });
-export type EarnHistory = z.infer<typeof EarnHistorySchema>;
+type EarnHistory = z.infer<typeof EarnHistorySchema>;
 
 /**
  * Minor-unit earnings as a two-decimal string. A position valued a unit below
@@ -240,7 +239,7 @@ export function formatEarnedMinor(minor: string | null | undefined): string {
   return (dollars < 0 && dollars > -0.005 ? 0 : dollars).toFixed(2);
 }
 
-export interface EarnBar {
+interface EarnBar {
   /** The last day the bar covers, as YYYY-MM-DD. */
   label: string;
   /** Total earned by the end of that day, in dollars. */
@@ -359,7 +358,6 @@ export const TokenOverviewSchema = z.object({
   volume24hUsd: z.number().nullable(),
   points: z.array(z.object({ at: z.string(), priceUsd: z.number() })),
 });
-export type TokenOverview = z.infer<typeof TokenOverviewSchema>;
 
 export interface EarnMove {
   provider: EarnProvider;

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Image, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { Toggle } from "@/components/ui/atoms/Toggle";
 import { Typography } from "@/components/ui/atoms/Typography";

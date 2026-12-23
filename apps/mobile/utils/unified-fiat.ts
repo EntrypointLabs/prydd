@@ -3,7 +3,7 @@ const minor = z.string().regex(/^(0|[1-9]\d*)$/);
 const currency = z.enum(["NGN", "USDC"]);
 export type UnifiedCurrency = z.infer<typeof currency>;
 const holding = z.object({ settledMinor: minor, reservedMinor: minor });
-export const UnifiedPlanSchema = z.object({
+const UnifiedPlanSchema = z.object({
   destinationCurrency: currency,
   recipientMinor: minor,
   payoutFeeMinor: minor,

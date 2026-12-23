@@ -19,7 +19,7 @@ type Claim = {
 /** Sandbox queries can echo IDs with unrelated canned data. Identity matching is
  * mandatory but still insufficient to attribute a virtual-account deposit.
  */
-export function assessBankNotification(
+function assessBankNotification(
   notification: BankNotification,
   observed: BankTransactionObservation,
 ): string {

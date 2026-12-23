@@ -11,7 +11,7 @@ export type NudgeKey =
   | "earn"
   | "bank-payout";
 
-export interface Nudge {
+interface Nudge {
   key: NudgeKey;
   title: string;
   subtitle: string;

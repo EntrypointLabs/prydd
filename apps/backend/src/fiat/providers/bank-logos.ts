@@ -3,7 +3,7 @@
  * monogram for any bank missing here. PAJ sends carry NIBSS NIP institution
  * codes and Paycrest sends carry Paycrest's letter codes, so both are kept.
  */
-export const BANK_LOGO_KEYS: Readonly<Record<string, string>> = {
+const BANK_LOGO_KEYS: Readonly<Record<string, string>> = {
   '000013': 'gtbank',
   '000014': 'access-bank',
   '000005': 'access-bank',

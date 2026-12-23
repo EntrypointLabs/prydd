@@ -30,9 +30,6 @@ import type { SettlementAuthoritySigner } from '../settlement/settlement-authori
 import type { Web3SwapChain } from '../swap/swap-chain.web3';
 import { createHash } from 'node:crypto';
 import { getBase58Decoder } from '@solana/kit';
-jest.mock('@jup-ag/lend/earn', () => ({
-  getLendingTokenDetails: jest.fn().mockResolvedValue({ supplyRate: '400' }),
-}));
 jest.mock('@prydd/smart-account', () => {
   const actual = jest.requireActual<typeof import('@prydd/smart-account')>(
     '@prydd/smart-account',

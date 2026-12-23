@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { ActivityIndicator, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { ReviewRows, type ReviewRow } from "@/components/swap/ReviewRows";
 import { SwapReviewHeader } from "@/components/swap/SwapReviewHeader";
 import type { BankRecipient } from "@/components/ui/organisms/send/bankAccount";
@@ -39,7 +39,7 @@ export default function ReviewPayout() {
     accountName: string;
   }>();
   const { pay } = useSwapPair();
-  const token = useRef(pay).current;
+  const [token] = useState(pay);
   const recipient: BankRecipient = {
     bankCode: params.bankCode,
     bankName: params.bankName,
@@ -65,6 +65,7 @@ export default function ReviewPayout() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- past the first line, state only changes once the request settles
     void load();
     // Prepared once per visit: each run opens a payout order.
     // eslint-disable-next-line react-hooks/exhaustive-deps

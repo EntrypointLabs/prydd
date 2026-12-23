@@ -1,8 +1,8 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 
 import type { EntryProof } from "@/utils/apiClient";
 
-export const Email = z.email();
+export const Email = z.string().email();
 
 export interface AccountInfo {
   mpc_primary_id: string;

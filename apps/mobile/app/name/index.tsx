@@ -2,7 +2,7 @@ import React from "react";
 import { ActivityIndicator, Alert, Share, View } from "react-native";
 import { useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
@@ -11,7 +11,7 @@ import { ErrorState } from "@/components/ui/feature/ErrorState";
 import { FeatureIntro } from "@/components/ui/feature/FeatureIntro";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { useToast } from "@/contexts/ToastContext";
 import { usePalette } from "@/hooks/usePalette";
 import { apiClient, apiErrorMessage } from "@/utils/apiClient";

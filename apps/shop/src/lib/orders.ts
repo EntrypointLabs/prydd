@@ -96,7 +96,7 @@ function orderNumber(): string {
   );
 }
 
-export async function stockLevels(): Promise<Record<string, number>> {
+async function stockLevels(): Promise<Record<string, number>> {
   const sql = await db();
   const rows = await sql<
     { sku: string; stock: number }[]

@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { RelayerCosignError } from './settlement.errors';
 
-/** The /internal/cosign request body (Phase 3 CosignRequestSchema). */
+/** The /internal/cosign request body (the relayer's CosignRequestSchema). */
 export interface CosignRequest {
   intentId: string;
   consumerId: string;
@@ -13,7 +13,7 @@ export interface CosignRequest {
 }
 
 /**
- * Thin client for the Phase 3 fee-payer relayer deployable. The relayer
+ * Thin client for the fee-payer relayer deployable (apps/relayer). The relayer
  * validates and co-signs (never builds the tx). Every internal call carries
  * the shared secret on X-Relayer-Auth and the intent id on X-Correlation-Id,
  * and never follows redirects.
@@ -54,11 +54,10 @@ export class RelayerClient implements OnModuleInit {
   }
 
   /**
-   * GET /internal/priority-fee. Wire contract of record (supersedes the
-   * loose Phase 3 TypeScript sketch): computeUnitPrice crosses the wire as a
-   * DECIMAL STRING because JSON cannot carry a bigint. Validated against
-   * /^\d+$/ and parsed with BigInt(); anything non-numeric is a
-   * RELAYER_COSIGN_FAILED.
+   * GET /internal/priority-fee. Wire contract of record: computeUnitPrice
+   * crosses the wire as a DECIMAL STRING because JSON cannot carry a bigint.
+   * Validated against /^\d+$/ and parsed with BigInt(); anything non-numeric
+   * is a RELAYER_COSIGN_FAILED.
    */
   async getPriorityFee(
     correlationId: string,
@@ -119,7 +118,7 @@ export class RelayerClient implements OnModuleInit {
     return { signature: body.signature };
   }
 
-  /** GET /health. Used by the phase checkpoint to verify the fee payer. */
+  /** GET /health. Reports the relayer's fee payer so it can be verified. */
   async health(): Promise<{ feePayer: string }> {
     const res = await fetch(`${this.baseUrl}/health`, {
       method: 'GET',

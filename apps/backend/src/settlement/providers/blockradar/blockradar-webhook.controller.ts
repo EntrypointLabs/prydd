@@ -26,25 +26,26 @@ import {
 import { SettlementConfirmationService } from '../../settlement-confirmation.service';
 import { BlockradarSettlementProvider } from './blockradar-settlement.provider';
 
+const PROVIDER = 'blockradar';
+
 /**
- * POST /webhooks/blockradar — the Blockradar off-ramp status receiver
- * (Pattern 4). Flow: kill switch -> raw-body HMAC verify BEFORE any DB access
- * -> timestamp tolerance -> parse -> claim the provider event id -> conditional
- * idempotent status transition on the off-ramp row.
+ * POST /webhooks/blockradar: the Blockradar off-ramp status receiver. Flow:
+ * kill switch -> raw-body HMAC verify BEFORE any DB access -> timestamp
+ * tolerance -> parse -> claim the provider event id -> conditional idempotent
+ * status transition on the off-ramp row.
  *
  * On a 'paid' event (naira landed) it builds a SettlementCompletion and drives
- * completion through Phase 4's completeDeferredSettlement(paymentId, completion)
- * — the seam that runs settling->succeeded and publishes payment.succeeded. The
- * adapter never transitions the intent or publishes payment.succeeded itself.
- * Blockradar redelivers on non-2xx, so an owned-event persistence failure
- * throws 500; replays of an already-terminal row are no-ops.
+ * completion through completeDeferredSettlement(paymentId, completion) on
+ * SettlementConfirmationService, the seam that runs settling->succeeded and
+ * publishes payment.succeeded. The adapter never transitions the intent or
+ * publishes payment.succeeded itself. Blockradar redelivers on non-2xx, so an
+ * owned-event persistence failure throws 500; replays of an already-terminal
+ * row are no-ops.
  *
  * The controller lives in the Blockradar adapter directory (ADR 0010 Grid rule)
  * but is registered by SettlementModule so it can reach completeDeferredSettlement
  * without a module cycle.
  */
-const PROVIDER = 'blockradar';
-
 @Controller('webhooks')
 export class BlockradarWebhookController {
   private readonly logger = new Logger(BlockradarWebhookController.name);
@@ -181,9 +182,9 @@ export class BlockradarWebhookController {
     const offramp = updated[0];
 
     if (offramp.paymentId) {
-      // Drive completion through Phase 4's seam (settling->succeeded +
-      // payment.succeeded publish, idempotent). The adapter never transitions
-      // the intent itself.
+      // Drive completion through SettlementConfirmationService's seam
+      // (settling->succeeded + payment.succeeded publish, idempotent). The
+      // adapter never transitions the intent itself.
       const completion = {
         status: 'complete' as const,
         ngnSettledMinor: event.ngnSettledMinor,
@@ -230,8 +231,8 @@ export class BlockradarWebhookController {
     const offramp = updated[0];
 
     // Do NOT call completeDeferredSettlement (its status is 'complete'|'pending'
-    // only) — the stuck settling Payment is Phase 4's deferred-settlement
-    // reconciler concern.
+    // only). The Payment stays settling: SettlementConfirmationService's sweep
+    // leaves a deferred payout alone, so ops settle it by hand.
     await this.events.publish({
       topic: 'payout.failed',
       key: offramp.id,

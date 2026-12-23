@@ -10,6 +10,7 @@ import {
 } from '../db/schema';
 import { findVaultAddress } from '../capability/vault-address';
 import { SettlementRouter } from '../settlement/settlement-router';
+import { RefundNotSupportedError } from '../settlement/settlement.errors';
 import { IdempotencyService } from './idempotency.service';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketUsdcRaw, reasonCode } from '../analytics/redact';
@@ -19,7 +20,6 @@ import {
   PaymentNotRefundableError,
   RefundAmountExceedsRefundableError,
   RefundNotFoundError,
-  RefundNotSupportedError,
   RefundUnconfirmedError,
 } from './merchant.errors';
 import type { RefundObject } from './refund.dtos';
@@ -45,15 +45,16 @@ export interface RefundParams {
 
 /**
  * Ops-initiated, partial-capable refunds. A succeeded Payment is reversed
- * through Phase 4's SettlementProvider.reverse() at the provider's live rate
+ * through SettlementProvider.reverse() at the provider's live rate
  * at refund time (never the pinned checkout quote). The durable refunds row is
  * written BEFORE the provider call (crash-safe), and the whole write is
  * idempotent by Idempotency-Key so a retry never double-reverses. The key is
  * mandatory and the remainder check runs under a per-payment advisory lock,
  * so two distinct requests for the same payment are decided one after the
  * other rather than both reading the same remainder. The naira/Blockradar
- * reverse path is capability-gated (REFUND_NOT_SUPPORTED) until Phase 8; the
- * direct-USDC pilot path works now.
+ * reverse path is capability-gated (REFUND_NOT_SUPPORTED) while
+ * BLOCKRADAR_REFUND_SUPPORTED is off; the direct-USDC path works for an
+ * authority-owned endpoint, and a Merchant-owned one needs a manual refund.
  *
  * The signature is saved before broadcast. From then on a refund is only
  * `failed` when the chain says so, because an error from the broadcast does

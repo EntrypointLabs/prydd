@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import { ActivityIndicator, Platform, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { GlassButton } from "@/components/ui/atoms/Glass";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { Wash } from "@/components/ui/organisms/home/StatusCard";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";

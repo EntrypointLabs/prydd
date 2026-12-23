@@ -8,9 +8,9 @@ function isAbsoluteHttps(url: string): boolean {
 
 /**
  * Redirect-completion. Navigates the current tab to the backend-signed return
- * URL (or signed cancel URL) with the status already appended by Phase 6. This
- * surface only navigates; it never signs or mints the URL. Rejects any URL that
- * is not absolute https.
+ * URL (or signed cancel URL), which already carries the status. This surface
+ * only navigates; it never signs or mints the URL. Rejects any URL that is not
+ * absolute https.
  */
 export function completeByRedirect(url: string): void {
   if (!isAbsoluteHttps(url)) {

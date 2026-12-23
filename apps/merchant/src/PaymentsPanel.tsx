@@ -11,7 +11,7 @@ import { navigate, paymentPath } from "./router";
 import { ErrorCard, Icon, PageHeader, SkeletonRows, StatusChip } from "./ui";
 import { analytics } from "./analytics";
 
-export type PaymentSummary = {
+type PaymentSummary = {
   id: string;
   status: string;
   usdcSettlementRaw: string;

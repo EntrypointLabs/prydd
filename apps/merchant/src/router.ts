@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 /**
  * A dependency-free history router. The portal has a handful of pages, so a
@@ -20,7 +20,7 @@ function subscribe(callback: () => void) {
   };
 }
 
-export function usePathname(): string {
+function usePathname(): string {
   return useSyncExternalStore(
     subscribe,
     () => window.location.pathname,
@@ -41,10 +41,6 @@ export function navigate(to: string): void {
   if (to === window.location.pathname + window.location.search) return;
   window.history.pushState(null, "", to);
   window.dispatchEvent(new Event("locationchange"));
-}
-
-export function useNavigate() {
-  return useCallback((to: string) => navigate(to), []);
 }
 
 export type WorkspacePage =

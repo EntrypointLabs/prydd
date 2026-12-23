@@ -1,14 +1,15 @@
 /**
- * Phase 6 closing harness (the infra-free half of the devnet E2E). It drives
- * the REAL webhook dispatcher + delivery service, checkout controller, and
- * idempotency layer with the in-memory fake-DB pattern and a captured outbound
- * fetch, then asserts the frozen contracts with verifyWebhook / verifyReturnUrl:
- * correlation trace, replay idempotency, tampered-signature rejection,
- * expired-intent unpayable, the camelCase summary, the blocking authorize with
- * a signed return URL, the HttpOnly cookie, and the PAYMENT_PROCESSING timeout.
+ * Merchant API and webhook harness (the infra-free half of the devnet E2E).
+ * It drives the REAL webhook dispatcher + delivery service, checkout
+ * controller, and idempotency layer with the in-memory fake-DB pattern and a
+ * captured outbound fetch, then asserts the frozen contracts with
+ * verifyWebhook / verifyReturnUrl: correlation trace, replay idempotency,
+ * tampered-signature rejection, expired-intent unpayable, the camelCase
+ * summary, the blocking authorize with a signed return URL, the HttpOnly
+ * cookie, and the PAYMENT_PROCESSING timeout.
  *
- * The live-chain half (funded devnet USDC settling end to end) is the
- * human-gated task 6.8; this suite requires no Kafka/Redis/Postgres.
+ * The live-chain half (funded devnet USDC settling end to end) is a manual
+ * run on devnet; this suite requires no Kafka/Redis/Postgres.
  *
  * Run:
  *   npx jest --config ./test/jest-e2e.json merchant-webhook
@@ -213,7 +214,7 @@ function succeededEvent(): PlatformEvent {
   };
 }
 
-describe('Phase 6 E2E harness: webhook truth', () => {
+describe('E2E harness: webhook truth', () => {
   it('traces one correlation id through the delivery and its signature verifies, and a replay is idempotent', async () => {
     const db = makeWebhookDb({
       intent: intentRow(),
@@ -371,7 +372,7 @@ function makeIdemDb(existing?: {
   return { db: { client } as unknown as DbService, inserts };
 }
 
-describe('Phase 6 E2E harness: Stripe-semantics idempotency', () => {
+describe('E2E harness: Stripe-semantics idempotency', () => {
   it('returns a byte-identical stored response on a same-key same-body replay', async () => {
     const stored = {
       requestHash: 'hash-a',
@@ -470,7 +471,7 @@ function makeSettlement() {
   } as unknown as SettlementService;
 }
 
-describe('Phase 6 E2E harness: checkout surface', () => {
+describe('E2E harness: checkout surface', () => {
   it('serves a public summary with no USDC/FX leakage and sessionRecognized via peek', async () => {
     const intents = { findById: jest.fn().mockResolvedValue(intentRow()) };
     const sessions = { peek: jest.fn().mockResolvedValue(false) };

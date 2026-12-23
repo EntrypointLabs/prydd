@@ -12,7 +12,8 @@ import { REDIS_CLIENT } from './redis.constants';
 /**
  * Single ioredis client bound behind REDIS_CLIENT, the DI-token seam that
  * keeps ioredis out of the rest of the app (Grid-incident rule, ADR 0010).
- * Phase 2 consumes this for Session state and rate-limit counters.
+ * RedisSessionStore and RedisRateCounter consume this for Session state and
+ * rate-limit counters.
  */
 const redisClientProvider: Provider = {
   provide: REDIS_CLIENT,

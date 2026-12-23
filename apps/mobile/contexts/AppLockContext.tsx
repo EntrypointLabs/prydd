@@ -103,6 +103,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuth();
   useEffect(() => {
     if (isAuthenticated !== false) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a reset that belongs to the sign-out itself; nothing to derive it from afterwards
     setEnabled(false);
     setIsLocked(false);
   }, [isAuthenticated]);
@@ -112,6 +113,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const hasPrivyPasskey = hasLinkedPasskey(user);
   useEffect(() => {
     if (!hasPrivyPasskey) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- arms once, when the passkey first shows up; deriving it would re-arm a lock the sign-out reset just dropped
     setEnabled(true);
     AuthStorage.saveHasPasskey(true).catch(() => {});
   }, [hasPrivyPasskey]);

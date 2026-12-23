@@ -46,19 +46,21 @@ export function InviteCodeStep({ onDone }: { onDone: () => void }) {
 
   useEffect(() => {
     if (reduceMotion) return;
-    float.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.sin) }),
-        withTiming(0, { duration: 2200, easing: Easing.inOut(Easing.sin) })
-      ),
-      -1
+    float.set(
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0, { duration: 2200, easing: Easing.inOut(Easing.sin) })
+        ),
+        -1
+      )
     );
   }, [float, reduceMotion]);
 
   const floatStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: -8 * float.value },
-      { rotate: `${-3 + 4 * float.value}deg` },
+      { translateY: -8 * float.get() },
+      { rotate: `${-3 + 4 * float.get()}deg` },
     ],
   }));
 

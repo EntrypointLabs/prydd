@@ -4,7 +4,7 @@ import { useScreenTheme } from "@/contexts/ScreenThemeContext";
 import { Height, Size } from "@/constants/Typography";
 import { Typography, TypographyProps } from "./Typography";
 
-export type ThemedTextProps = TextProps & {
+type ThemedTextProps = TextProps & {
   type?:
     | "default"
     | "highlight"

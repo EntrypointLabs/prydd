@@ -31,7 +31,7 @@ export function isSignerAddress(address: string): boolean {
   }
 }
 
-export type NameLookupFailure = "not-found" | "unavailable";
+type NameLookupFailure = "not-found" | "unavailable";
 
 /**
  * A name lookup that did not produce an address. `not-found` means the name

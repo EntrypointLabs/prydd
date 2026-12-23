@@ -40,7 +40,7 @@ import { trackFlow } from "@/utils/analytics";
  */
 const MAX_STEPS = 6;
 
-export interface RecoveryChangeOutcome {
+interface RecoveryChangeOutcome {
   /** Set when the change is serving out the time lock. ISO-8601. */
   waitingUntil: string | null;
   finished: boolean;
@@ -63,7 +63,7 @@ type SolanaProvider = {
  * Two callers, one walk. Adding a key runs it up to the time lock; opening the
  * app a day later runs the rest.
  */
-export async function runRecoveryChange(
+async function runRecoveryChange(
   account: AccountResponse,
   provider: SolanaProvider,
   onStaged?: (changeIndex: string) => void

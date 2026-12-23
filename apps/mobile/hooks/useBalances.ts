@@ -14,15 +14,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useUserId } from "@/hooks/useUserId";
 import { useWalletAddress } from "@/hooks/useWalletAddress";
 
-export {
-  selectStablecoinTotal,
-  selectUsdc,
-  selectDecimalsByMint,
-  selectPortfolio,
-  selectPricesByMint,
-  selectIconsByMint,
-};
-
 /**
  * Token balances for the signed-in wallet, plus the derived headline totals the
  * home screen reads. Gated on `isAuthenticated` (the JWT scopes the fetch

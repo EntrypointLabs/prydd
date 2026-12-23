@@ -12,7 +12,7 @@ import { normaliseLowS } from "./lowS";
  * to be the possession factor, and a key that can be copied off the device is
  * not one.
  */
-export interface Stamp {
+interface Stamp {
   stampHeaderName: string;
   stampHeaderValue: string;
 }

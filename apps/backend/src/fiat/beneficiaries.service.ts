@@ -4,7 +4,7 @@ import { DbService } from '../db/db.service';
 import { bankBeneficiaries } from '../db/schema';
 import type { BankAccountLookupBody, SaveBeneficiaryBody } from './dtos';
 
-export const BENEFICIARY_LIMIT = 100;
+const BENEFICIARY_LIMIT = 100;
 
 @Injectable()
 export class BeneficiariesService {
