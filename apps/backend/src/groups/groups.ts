@@ -7,7 +7,8 @@ export type GroupPaymentRoute = 'alone' | 'shared';
 export type GroupPaymentStatus = 'waiting' | 'sent' | 'declined' | 'cancelled';
 /** Whether a payment had gone out when its proposal was closed. */
 export type ClosedPayment = 'executed' | 'unexecuted';
-export type GroupLeaveStatus = 'waiting' | 'done' | 'void';
+/** A leave is `asked` from before it is signed until it is staged on chain. */
+export type GroupLeaveStatus = 'asked' | 'waiting' | 'done' | 'void';
 
 export const USDC_DECIMALS = 6;
 /** Open groups a Consumer started. Groups others add them to never count here. */

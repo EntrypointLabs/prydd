@@ -407,16 +407,65 @@ describePg('Group records, on PostgreSQL', () => {
     const other = await ask(first.id, bayo, 6n);
     await records.voidLeave(other!.id, now);
     await ask(second.id, chi, 4n);
-    expect(await records.leavesAskedSince(first.id, chi, since)).toEqual({
+    expect(
+      await records.leavesAskedSince(
+        { groupId: first.id, userId: chi, transactionIndex: 9n },
+        since,
+      ),
+    ).toEqual({
       group: 2,
       user: 2,
     });
     const done = await ask(first.id, chi, 7n);
     await records.finishLeave(done!, now);
-    expect(await records.leavesAskedSince(first.id, chi, since)).toEqual({
+    expect(
+      await records.leavesAskedSince(
+        { groupId: first.id, userId: chi, transactionIndex: 9n },
+        since,
+      ),
+    ).toEqual({
       group: 2,
       user: 2,
     });
+  });
+
+  it('counts leaves before they are signed, however many come at once', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) ids.push((await group([ada, bayo])).id);
+    const now = new Date();
+    const allowed = { perGroup: 2, perUser: 3, hours: 24 };
+    const ask = (groupId: string, index = 4n, userId = bayo) =>
+      records.reserveLeave(
+        { groupId, userId, transactionIndex: index },
+        now,
+        allowed,
+      );
+    const answers = await Promise.all(ids.map((id) => ask(id)));
+    expect(answers.filter(Boolean)).toHaveLength(3);
+
+    const taken = ids[answers.indexOf(true)];
+    expect(await ask(taken)).toBe(true);
+    expect(await ask(taken, 5n)).toBe(false);
+    expect(await records.openLeaves([taken])).toEqual([]);
+    expect(await ask(taken, 4n, ada)).toBe(true);
+    expect(await ask(taken, 5n, ada)).toBe(false);
+
+    const leave = {
+      groupId: taken,
+      userId: bayo,
+      transactionIndex: 4n,
+      requestedAt: now,
+    };
+    const landed = await records.insertLeave(leave);
+    expect(landed).toMatchObject({ status: 'waiting', userId: bayo });
+    expect(await records.insertLeave(leave)).toEqual(landed);
+    expect(
+      await records.leavesAskedSince(
+        { groupId: taken, userId: bayo, transactionIndex: 9n },
+        new Date(now.getTime() - 1000),
+      ),
+    ).toEqual({ group: 2, user: 3 });
   });
 
   it('records a payment as sent even once it was written off', async () => {

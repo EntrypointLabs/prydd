@@ -9,6 +9,7 @@ import {
   inArray,
   isNull,
   ne,
+  not,
   or,
   sql,
 } from 'drizzle-orm';
@@ -59,6 +60,13 @@ export interface GroupMember {
   position: number;
   joinedAt: Date;
   leftAt: Date | null;
+}
+
+/** A leave costs rent once per index, however often it is tried there. */
+export interface LeaveRequest {
+  groupId: string;
+  userId: string;
+  transactionIndex: bigint;
 }
 
 export interface GroupLeave {
@@ -175,19 +183,27 @@ export interface GroupRecords {
   decide(paymentId: string, outcome: GroupOutcome): Promise<boolean>;
   /** The leaves still waiting, at most one per group. */
   openLeaves(groupIds: string[]): Promise<GroupLeave[]>;
-  /** Leaves asked for since then that have not taken effect. */
+  /**
+   * Leaves asked for since then that have not taken effect, without this one's
+   * own earlier tries.
+   */
   leavesAskedSince(
-    groupId: string,
-    userId: string,
+    leave: LeaveRequest,
     since: Date,
   ): Promise<{ group: number; user: number }>;
+  /**
+   * Counts a leave before it is signed, so many at once cannot pass the limit
+   * together. False when the limit is reached.
+   */
+  reserveLeave(
+    leave: LeaveRequest,
+    at: Date,
+    allowed: { perGroup: number; perUser: number; hours: number },
+  ): Promise<boolean>;
   /** The existing row when this leave was already written. */
-  insertLeave(leave: {
-    groupId: string;
-    userId: string;
-    transactionIndex: bigint;
-    requestedAt: Date;
-  }): Promise<GroupLeave | null>;
+  insertLeave(
+    leave: LeaveRequest & { requestedAt: Date },
+  ): Promise<GroupLeave | null>;
   confirmLeave(leaveId: string, by: string | null, at: Date): Promise<void>;
   /**
    * The leave took effect: the member is out. The payments it voided are left
@@ -244,6 +260,14 @@ const tookPart = sql<boolean>`(
   )
 )`;
 
+const asking = ({ groupId, userId, transactionIndex }: LeaveRequest) =>
+  and(
+    eq(groupLeaves.groupId, groupId),
+    eq(groupLeaves.userId, userId),
+    eq(groupLeaves.transactionIndex, transactionIndex),
+    eq(groupLeaves.status, 'asked'),
+  )!;
+
 @Injectable()
 export class DrizzleGroupRecords implements GroupRecords {
   constructor(private readonly db: DbService) {}
@@ -295,7 +319,10 @@ export class DrizzleGroupRecords implements GroupRecords {
     return Number(row.n);
   }
 
-  async leavesAskedSince(groupId: string, userId: string, since: Date) {
+  async leavesAskedSince(
+    { groupId, userId, transactionIndex }: LeaveRequest,
+    since: Date,
+  ) {
     const rows = await this.db.client
       .select({ groupId: groupLeaves.groupId, userId: groupLeaves.userId })
       .from(groupLeaves)
@@ -304,12 +331,43 @@ export class DrizzleGroupRecords implements GroupRecords {
           or(eq(groupLeaves.groupId, groupId), eq(groupLeaves.userId, userId)),
           ne(groupLeaves.status, 'done'),
           gte(groupLeaves.requestedAt, since),
+          not(asking({ groupId, userId, transactionIndex })),
         ),
       );
     return {
       group: rows.filter((r) => r.groupId === groupId).length,
       user: rows.filter((r) => r.userId === userId).length,
     };
+  }
+
+  reserveLeave(
+    leave: LeaveRequest,
+    at: Date,
+    allowed: { perGroup: number; perUser: number; hours: number },
+  ) {
+    return this.db.withTransaction(async () => {
+      // Always the member first, so two requests never wait on each other.
+      for (const key of [`user:${leave.userId}`, `group:${leave.groupId}`])
+        await this.db.client.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`group-leave-${key}`}, 0))`,
+        );
+      const asked = await this.leavesAskedSince(
+        leave,
+        new Date(at.getTime() - allowed.hours * 3_600_000),
+      );
+      if (asked.group >= allowed.perGroup || asked.user >= allowed.perUser)
+        return false;
+      const again = await this.db.client
+        .update(groupLeaves)
+        .set({ requestedAt: at })
+        .where(asking(leave))
+        .returning({ id: groupLeaves.id });
+      if (!again.length)
+        await this.db.client
+          .insert(groupLeaves)
+          .values({ ...leave, status: 'asked', requestedAt: at });
+      return true;
+    });
   }
 
   create(group: NewGroup, members: NewGroupMember[]) {
@@ -487,29 +545,30 @@ export class DrizzleGroupRecords implements GroupRecords {
       )) as GroupLeave[];
   }
 
-  async insertLeave(leave: {
-    groupId: string;
-    userId: string;
-    transactionIndex: bigint;
-    requestedAt: Date;
-  }) {
-    const [row] = await this.db.client
-      .insert(groupLeaves)
-      .values({ ...leave, status: 'waiting' })
-      .onConflictDoNothing()
-      .returning();
-    if (row) return row as GroupLeave;
-    const [existing] = await this.db.client
-      .select()
-      .from(groupLeaves)
-      .where(
-        and(
-          eq(groupLeaves.groupId, leave.groupId),
-          eq(groupLeaves.transactionIndex, leave.transactionIndex),
-        ),
-      )
-      .limit(1);
-    return (existing as GroupLeave | undefined) ?? null;
+  insertLeave(leave: LeaveRequest & { requestedAt: Date }) {
+    return this.db.withTransaction(async () => {
+      const [row] = await this.db.client
+        .insert(groupLeaves)
+        .values({ ...leave, status: 'waiting' })
+        .onConflictDoNothing()
+        .returning();
+      if (row) {
+        await this.db.client.delete(groupLeaves).where(asking(leave));
+        return row as GroupLeave;
+      }
+      const [existing] = await this.db.client
+        .select()
+        .from(groupLeaves)
+        .where(
+          and(
+            eq(groupLeaves.groupId, leave.groupId),
+            eq(groupLeaves.transactionIndex, leave.transactionIndex),
+            ne(groupLeaves.status, 'asked'),
+          ),
+        )
+        .limit(1);
+      return (existing as GroupLeave | undefined) ?? null;
+    });
   }
 
   async confirmLeave(leaveId: string, by: string | null, at: Date) {

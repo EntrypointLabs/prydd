@@ -2400,6 +2400,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"group_leaves\".\"status\" <> 'asked'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2440,7 +2441,7 @@
       "checkConstraints": {
         "group_leaves_status_check": {
           "name": "group_leaves_status_check",
-          "value": "\"group_leaves\".\"status\" IN ('waiting', 'done', 'void')"
+          "value": "\"group_leaves\".\"status\" IN ('asked', 'waiting', 'done', 'void')"
         }
       },
       "isRLSEnabled": false

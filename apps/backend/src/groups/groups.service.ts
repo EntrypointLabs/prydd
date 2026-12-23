@@ -642,7 +642,6 @@ export class GroupsService {
       return { closed: true as const };
     }
 
-    await this.assertMayAskToLeave(userId, groupId);
     const settings = await this.chain.readSettings(group.settingsAddress);
     const onChain = new Set(settings.signers.map((s) => s.key.toBase58()));
     if (
@@ -654,6 +653,15 @@ export class GroupsService {
         "This group was changed outside Prydd, so Prydd can't change it.",
       );
     const transactionIndex = settings.transactionIndex + 1n;
+    const asked = await this.records.leavesAskedSince(
+      { groupId, userId, transactionIndex },
+      new Date(Date.now() - LEAVES_ASKED.hours * HOUR_MS),
+    );
+    if (
+      asked.group >= LEAVES_ASKED.perGroup ||
+      asked.user >= LEAVES_ASKED.perUser
+    )
+      throw leaveLimit();
     const seeds = groupPolicySeeds(group.seats);
     const unsigned = await this.spend.compile({
       instructions: buildLeaveGroup({
@@ -687,22 +695,6 @@ export class GroupsService {
     return (
       (await this.records.startedSince(userId, since)) < GROUPS_STARTED.max
     );
-  }
-
-  private async assertMayAskToLeave(userId: string, groupId: string) {
-    const asked = await this.records.leavesAskedSince(
-      groupId,
-      userId,
-      new Date(Date.now() - LEAVES_ASKED.hours * HOUR_MS),
-    );
-    if (
-      asked.group >= LEAVES_ASKED.perGroup ||
-      asked.user >= LEAVES_ASKED.perUser
-    )
-      throw new GroupError(
-        'GROUP_LEAVE_LIMIT',
-        'This has been asked for too many times today. Try again tomorrow.',
-      );
   }
 
   /** Another member agreeing to a leave. Nobody can refuse one. */
@@ -836,8 +828,19 @@ export class GroupsService {
           });
         }
 
-        if (pin.kind === 'leave')
-          await this.assertMayAskToLeave(userId, groupId);
+        if (
+          pin.kind === 'leave' &&
+          !(await this.records.reserveLeave(
+            {
+              groupId,
+              userId,
+              transactionIndex: BigInt(pin.transactionIndex),
+            },
+            new Date(),
+            LEAVES_ASKED,
+          ))
+        )
+          throw leaveLimit();
 
         const signed = await this.chain.sign(signedTxBase64);
         sent = signed.signature;
@@ -1721,6 +1724,13 @@ function votersFor(proposal: ProposalState): string[] {
   if (proposal.status === 'Executed') return proposal.approved;
   if (proposal.status === 'Rejected') return proposal.rejected;
   return proposal.cancelled;
+}
+
+function leaveLimit() {
+  return new GroupError(
+    'GROUP_LEAVE_LIMIT',
+    'This has been asked for too many times today. Try again tomorrow.',
+  );
 }
 
 function notPrepared() {

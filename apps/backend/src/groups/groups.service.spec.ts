@@ -206,6 +206,7 @@ function setup({
     finishLeave: jest.fn().mockResolvedValue(undefined),
     startedSince: jest.fn().mockResolvedValue(0),
     leavesAskedSince: jest.fn().mockResolvedValue({ group: 0, user: 0 }),
+    reserveLeave: jest.fn().mockResolvedValue(true),
     voidLeave: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue([]),
     movements: jest
@@ -1678,6 +1679,7 @@ describe('GroupsService', () => {
         const { service, records, chain, compiled } = setup();
         const prepared = await service.prepareLeave('chi', GROUP);
         records.leavesAskedSince.mockResolvedValue(asked);
+        records.reserveLeave.mockResolvedValue(false);
         await expect(
           service.submit(
             'chi',

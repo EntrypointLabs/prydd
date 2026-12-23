@@ -2317,7 +2317,9 @@ export const groupLeaves = pgTable(
       .references(() => users.id),
     /** The settings change's index under the group's Settings. */
     transactionIndex: bigint('transaction_index', { mode: 'bigint' }).notNull(),
-    status: text('status').$type<'waiting' | 'done' | 'void'>().notNull(),
+    status: text('status')
+      .$type<'asked' | 'waiting' | 'done' | 'void'>()
+      .notNull(),
     confirmedBy: text('confirmed_by').references(() => users.id),
     requestedAt: timestamp('requested_at', { withTimezone: true })
       .defaultNow()
@@ -2329,13 +2331,12 @@ export const groupLeaves = pgTable(
     uniqueIndex('group_leaves_open_key')
       .on(table.groupId)
       .where(sql`${table.status} = 'waiting'`),
-    uniqueIndex('group_leaves_index_key').on(
-      table.groupId,
-      table.transactionIndex,
-    ),
+    uniqueIndex('group_leaves_index_key')
+      .on(table.groupId, table.transactionIndex)
+      .where(sql`${table.status} <> 'asked'`),
     check(
       'group_leaves_status_check',
-      sql`${table.status} IN ('waiting', 'done', 'void')`,
+      sql`${table.status} IN ('asked', 'waiting', 'done', 'void')`,
     ),
   ],
 );
