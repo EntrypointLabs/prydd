@@ -73,7 +73,7 @@ const PAGE_WORLD: Record<
   merchant: "butter",
   token: "slate",
   earn: "sage",
-  summary: "paper",
+  summary: "night",
 };
 
 /** A persona brings its own colour, and a second one for when the page before wears the first. */
@@ -439,11 +439,11 @@ export function WrappedStory({
                       <HapticPressable
                         accessibilityRole="button"
                         onPress={close}
-                        className="h-14 flex-1 items-center justify-center rounded-full bg-black/[0.06]"
+                        className="h-14 flex-1 items-center justify-center rounded-full bg-white/[0.14]"
                       >
                         <Typography
                           weight="600"
-                          className="text-[15px] text-[#0E0F0C]"
+                          className="text-[15px] text-white"
                         >
                           Done
                         </Typography>
@@ -453,21 +453,21 @@ export function WrappedStory({
                         accessibilityState={{ busy: sharing }}
                         disabled={sharing}
                         onPress={share}
-                        className="h-14 flex-[1.4] flex-row items-center justify-center gap-2 rounded-full bg-black"
+                        className="h-14 flex-[1.4] flex-row items-center justify-center gap-2 rounded-full bg-white"
                       >
                         {sharing ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <ActivityIndicator size="small" color="#0E0F0C" />
                         ) : (
                           <IconSymbol
                             name="square.and.arrow.up"
                             size={18}
                             weight="semibold"
-                            color="#FFFFFF"
+                            color="#0E0F0C"
                           />
                         )}
                         <Typography
                           weight="600"
-                          className="text-[15px] text-white"
+                          className="text-[15px] text-[#0E0F0C]"
                         >
                           Share
                         </Typography>
