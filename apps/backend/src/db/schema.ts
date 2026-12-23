@@ -165,6 +165,118 @@ export const fiatVerifications = pgTable(
   ],
 );
 
+export const NAMED_ACCOUNT_STATUSES = [
+  'opening',
+  'enabled',
+  'disabled',
+  'closed',
+] as const;
+
+/**
+ * fiat_named_accounts: a Consumer's own naira bank account at a partner, in
+ * their verified name, that anyone can pay into. The partner holds the naira;
+ * the balance columns are its last reported figures, never a ledger of ours.
+ */
+export const fiatNamedAccounts = pgTable(
+  'fiat_named_accounts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    provider: text('provider').notNull(),
+    externalUserId: text('external_user_id').notNull(),
+    status: text('status', { enum: NAMED_ACCOUNT_STATUSES }).notNull(),
+    accountNumber: text('account_number'),
+    accountName: text('account_name'),
+    bankName: text('bank_name'),
+    balanceMinor: bigint('balance_minor', { mode: 'bigint' }),
+    availableMinor: bigint('available_minor', { mode: 'bigint' }),
+    withdrawalFeeMinor: bigint('withdrawal_fee_minor', { mode: 'bigint' }),
+    observedAt: timestamp('observed_at', { withTimezone: true }),
+    /** Every payment PAJ recorded before this has been read. */
+    entriesSyncedThrough: timestamp('entries_synced_through', {
+      withTimezone: true,
+    }),
+    /** The end of a catch-up still in progress, which holds its pages still. */
+    entriesSyncUntil: timestamp('entries_sync_until', { withTimezone: true }),
+    entriesSyncNextPage: integer('entries_sync_next_page'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('fiat_named_account_owner_unique').on(t.userId, t.provider),
+    uniqueIndex('fiat_named_account_external_unique').on(
+      t.provider,
+      t.externalUserId,
+    ),
+    check(
+      'fiat_named_accounts_status_check',
+      sql`${t.status} IN ('opening', 'enabled', 'disabled', 'closed')`,
+    ),
+  ],
+);
+
+export const NAMED_ACCOUNT_ENTRY_STATUSES = [
+  'pending',
+  'successful',
+  'failed',
+  'reversed',
+] as const;
+
+/**
+ * fiat_named_account_entries: each payment into or out of a named account,
+ * as the partner reports it. The partner's transaction id is the key, so a
+ * webhook and a catch-up read record the same payment once.
+ */
+export const fiatNamedAccountEntries = pgTable(
+  'fiat_named_account_entries',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => fiatNamedAccounts.id),
+    providerTransactionId: text('provider_transaction_id').notNull(),
+    direction: text('direction', { enum: ['credit', 'debit'] }).notNull(),
+    status: text('status', { enum: NAMED_ACCOUNT_ENTRY_STATUSES }).notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    feeMinor: bigint('fee_minor', { mode: 'bigint' }).notNull(),
+    /** The payer or recipient as their bank reported them; any part can be missing. */
+    counterpartyName: text('counterparty_name'),
+    counterpartyBank: text('counterparty_bank'),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('fiat_named_account_entry_unique').on(
+      t.accountId,
+      t.providerTransactionId,
+    ),
+    index('fiat_named_account_entries_time_idx').on(t.accountId, t.occurredAt),
+    check(
+      'fiat_named_account_entries_direction_check',
+      sql`${t.direction} IN ('credit', 'debit')`,
+    ),
+    check(
+      'fiat_named_account_entries_status_check',
+      sql`${t.status} IN ('pending', 'successful', 'failed', 'reversed')`,
+    ),
+  ],
+);
+
 // ---------- Enums ----------
 //
 // wallet_provider currently only allows 'privy'. Adding 'turnkey' /

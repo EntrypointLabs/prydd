@@ -50,6 +50,7 @@ const HOURLY_OR_SLOWER: readonly string[] = [
   'EarnSnapshotJob.tick',
   // Queries only in an hour with a campaign due.
   'CampaignSender.tick',
+  'NamedAccountsService.scheduledCatchUp',
 ];
 
 interface ScheduledJob {
