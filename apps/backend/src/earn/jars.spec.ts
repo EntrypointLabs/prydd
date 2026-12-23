@@ -57,6 +57,17 @@ describe('jarHoldings', () => {
     expect(jarEarned(h, price)).toBe(5_000_000n);
   });
 
+  it('replays moves from the same second in the order they landed', () => {
+    const added = { ...deposit(110_000_000n, 100_000_000n, 2), slot: 12 };
+    const taken = { ...redeem(55_000_000n, 50_000_000n, 2), slot: 11 };
+    const h = jarHoldings([
+      deposit(100_000_000n, 100_000_000n, 1),
+      added,
+      taken,
+    ]);
+    expect(h.principal).toBe(160_000_000n);
+  });
+
   it('holds back shares a pending redemption is already taking', () => {
     const h = jarHoldings([
       deposit(100_000_000n, 100_000_000n, 1),

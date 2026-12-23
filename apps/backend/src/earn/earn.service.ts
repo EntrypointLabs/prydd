@@ -973,11 +973,22 @@ export class EarnService {
       minimumOutRaw: stored.minimumOutRaw,
       expiresAt: stored.expiresAt,
     };
-    await this.prepared.set<Pin>(
-      pinKey(compiled.messageBase64),
-      { userId, quote, blockHeight: compiled.lastValidBlockHeight },
-      PREPARED_TX_TTL_SECONDS,
-    );
+    const key = pinKey(compiled.messageBase64);
+    const pin: Pin = {
+      userId,
+      quote,
+      blockHeight: compiled.lastValidBlockHeight,
+    };
+    // Equal amounts prepared in the same block are the same message, and so
+    // the same transaction, whichever Jar each was meant for.
+    if (!(await this.prepared.claim(key, pin, PREPARED_TX_TTL_SECONDS))) {
+      const taken = await this.prepared.get<Pin>(key);
+      if (!taken || taken.signature || taken.quote.jarId !== quote.jarId)
+        throw new ConflictException({
+          code: 'EARN_PREPARATION_UNAVAILABLE',
+          message: 'You just moved the same amount. Try again in a moment.',
+        });
+    }
     return {
       ...compiled,
       quote,

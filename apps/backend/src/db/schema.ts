@@ -2121,6 +2121,7 @@ export const earnOperations = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
     /** Set when the move put money into, or took it out of, a Jar. */
     jarId: uuid('jar_id').references((): AnyPgColumn => jars.id),
+    slot: bigint('slot', { mode: 'number' }),
   },
   (table) => ({
     userIdx: index('earn_operations_user_idx').on(table.userId),

@@ -1061,6 +1061,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "slot": {
+          "name": "slot",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
