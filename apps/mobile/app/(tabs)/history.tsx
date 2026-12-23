@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from "react";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
 import { ActivityIndicator, View } from "react-native";
+import { useIsFocused } from "expo-router";
 import { PhotoScreen, useSurface } from "@/components/ui/glass";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { formatMoney } from "@/utils/balances";
@@ -16,6 +17,7 @@ import { useTransfersInfinite, usePendingWatch } from "@/hooks/useTransfers";
 import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
 import { useBalances } from "@/hooks/useBalances";
+import { useNamedAccount } from "@/hooks/useNamedAccount";
 import {
   useAwaitingPayments,
   useCanSeeAwaitingPayments,
@@ -25,6 +27,7 @@ import {
   groupIntoSections,
   mapAccountEventToActivityEntry,
   mapTransferRowsToActivityEntries,
+  nairaActivityEntry,
   pendingSwapEntries,
   type ActivityEntry,
 } from "@/utils/activity";
@@ -46,6 +49,11 @@ export default function HistoryScreen() {
 
   const { data: awaiting, refetch: refetchAwaiting } = useAwaitingPayments();
   const canSeeAwaiting = useCanSeeAwaitingPayments();
+
+  const focused = useIsFocused();
+  const { data: namedAccount, refetch: refetchNamedAccount } = useNamedAccount({
+    watching: focused,
+  });
 
   const [selectedItem, setSelectedItem] = useState<ActivityEntry | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -79,9 +87,22 @@ export default function HistoryScreen() {
     awaitingPaymentActivityEntry(payment, address ?? "")
   );
 
-  const rows = [...transferRows, ...eventRows, ...awaitingRows].sort(
-    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
-  );
+  // Naira paid into the Consumer's own bank account is not on chain either.
+  // Only as far back as the transfers loaded so far, or older payments would
+  // sit under a gap that later pages then fill in above them.
+  const loadedBackTo = hasNextPage
+    ? Date.parse(rawTransfers.at(-1)?.createdAt ?? "")
+    : NaN;
+  const nairaRows = (namedAccount?.entries ?? [])
+    .map((entry) => nairaActivityEntry(entry, address ?? ""))
+    .filter((row) => !(Date.parse(row.createdAt) < loadedBackTo));
+
+  const rows = [
+    ...transferRows,
+    ...eventRows,
+    ...awaitingRows,
+    ...nairaRows,
+  ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   // An open receipt follows the row it was opened from, so a swap opened while
   // pending turns into the settled swap in place once the feed reports it.
@@ -135,11 +156,12 @@ export default function HistoryScreen() {
       await Promise.all([
         refetch(),
         canSeeAwaiting ? refetchAwaiting() : undefined,
+        refetchNamedAccount(),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [refetch, refetchAwaiting, canSeeAwaiting]);
+  }, [refetch, refetchAwaiting, canSeeAwaiting, refetchNamedAccount]);
 
   return (
     <PhotoScreen scene="sky" warm blurred>

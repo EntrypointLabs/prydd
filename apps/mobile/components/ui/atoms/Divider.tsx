@@ -43,9 +43,8 @@ export function Divider({
     );
   }
 
-  const spacing =
-    type === "dotted" ? thickness * 2 + dashGap : dashLength + dashGap;
-  const numberOfItems = Math.floor(width / spacing);
+  const itemLength = type === "dotted" ? thickness * 2 : dashLength;
+  const numberOfItems = Math.floor((width + dashGap) / (itemLength + dashGap));
 
   return (
     <View
@@ -56,7 +55,7 @@ export function Divider({
       collapsable={false}
     >
       {width > 0 && (
-        <View className="h-full flex-row items-center">
+        <View className="h-full flex-row items-center justify-between">
           {Array.from({ length: numberOfItems }, (_, i) => (
             // DYNAMIC-COLOR + MEASURED-LAYOUT
             <View
@@ -67,13 +66,11 @@ export function Divider({
                       width: thickness * 2,
                       height: thickness * 2,
                       borderRadius: thickness,
-                      marginRight: dashGap,
                       backgroundColor: dividerColor,
                     }
                   : {
                       width: dashLength,
                       height: thickness,
-                      marginRight: dashGap,
                       backgroundColor: dividerColor,
                     }
               }

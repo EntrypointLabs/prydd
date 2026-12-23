@@ -39,6 +39,15 @@ import { MerchantAvatar } from "@/components/ui/atoms/MerchantAvatar";
 import { formatMoney } from "@/utils/money";
 import { GLASS, useOnPhoto } from "@/components/ui/glass";
 import { RampMark } from "@/components/ui/atoms/RampMark";
+import { RingedMark } from "@/components/ui/atoms/RingedMark";
+import { getUsdcMint } from "@/utils/cluster";
+import { currencyFlagUrl } from "@/utils/currencies";
+import {
+  isConversion,
+  paymentDollars,
+  paymentNaira,
+  type NamedAccountEntry,
+} from "@/utils/named-account";
 import {
   formatDollarsMinor,
   formatNaira,
@@ -93,6 +102,10 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
   // "-0", which reads as a Payment that already went out.
   if (entry.kind === "awaiting") {
     return <AwaitingPaymentItem entry={entry} onPress={onPress} />;
+  }
+
+  if (entry.naira) {
+    return <NairaItem entry={entry} naira={entry.naira} onPress={onPress} />;
   }
 
   if (entry.ramp) {
@@ -316,6 +329,125 @@ function RampItem({
           <Typography weight="500" className={cn("text-xs", tone.muted)}>
             {amountBelow}
           </Typography>
+        </View>
+      </View>
+    </HapticPressable>
+  );
+}
+
+/** The other side's bank, or the naira flag when it was the Consumer's own convert. */
+export function NairaMark({
+  naira,
+  size,
+}: {
+  naira: NamedAccountEntry;
+  size: number;
+}) {
+  if (isConversion(naira)) {
+    return (
+      <RingedMark
+        source={{ uri: currencyFlagUrl("NGN") ?? undefined }}
+        size={size}
+      />
+    );
+  }
+  return (
+    <RampMark
+      ramp={{ logoKey: naira.logoKey, bankName: naira.counterpartyBank }}
+      size={size}
+    />
+  );
+}
+
+/**
+ * Naira paid into, or moved out of, the Consumer's own bank account. Drawn as
+ * the bank rows are, with the dollar coin only once it has become dollars.
+ */
+function NairaItem({
+  entry,
+  naira,
+  onPress,
+}: {
+  entry: ActivityEntry;
+  naira: NamedAccountEntry;
+  onPress?: () => void;
+}) {
+  const tone = useRowTone();
+  const converted = isConversion(naira);
+  const dollars = paymentDollars(naira);
+  const settled = entry.status === "confirmed";
+  const isSend = entry.direction === "send";
+  const party = converted
+    ? "Naira account"
+    : (naira.counterpartyName ?? "Bank transfer");
+  const sign = converted ? "" : isSend ? "-" : "+";
+  const amountTone = !settled
+    ? tone.muted
+    : converted
+      ? tone.ink
+      : isSend
+        ? tone.down
+        : tone.up;
+
+  return (
+    <HapticPressable
+      className="flex-row items-center gap-3.5 py-3"
+      onPress={onPress}
+    >
+      {dollars ? (
+        <View className="h-[40px] w-[40px]">
+          <View className="absolute left-0 top-0">
+            <NairaMark naira={naira} size={26} />
+          </View>
+          <View
+            className={cn(
+              "absolute -bottom-0.5 -right-0.5 rounded-full border-2",
+              tone.cutout
+            )}
+          >
+            <TokenMark mint={getUsdcMint()} label="$" size={26} />
+          </View>
+        </View>
+      ) : (
+        <NairaMark naira={naira} size={40} />
+      )}
+      <View className="flex-1 flex-row items-center justify-between gap-3">
+        <View className="flex-1 flex-col">
+          <Typography weight="600" className={cn("mb-0.5", tone.ink)}>
+            {statusLabel(entry)}
+          </Typography>
+          <View className="flex-row">
+            <Typography
+              weight="500"
+              numberOfLines={1}
+              className={cn("shrink text-sm", tone.muted)}
+            >
+              {party}
+            </Typography>
+            {dollars ? (
+              <Typography weight="500" className={cn("text-sm", tone.muted)}>
+                {" · NGN → USD"}
+              </Typography>
+            ) : null}
+          </View>
+        </View>
+        <View className="items-end gap-0.5">
+          <Typography
+            weight="600"
+            className={cn(
+              "text-sm tracking-[0.5px]",
+              amountTone,
+              entry.status === "failed" && "line-through"
+            )}
+          >
+            {sign}
+            {paymentNaira(naira)}
+          </Typography>
+          {dollars ? (
+            <Typography weight="500" className={cn("text-xs", tone.muted)}>
+              {dollars}
+            </Typography>
+          ) : null}
         </View>
       </View>
     </HapticPressable>

@@ -202,6 +202,10 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'POST /fiat/verification',
   'POST /fiat/verification/code',
   'POST /fiat/verification/code/resend',
+  'GET /fiat/named-account',
+  'POST /fiat/named-account',
+  'PATCH /fiat/named-account',
+  'POST /fiat/named-account/convert',
   // A fixed local development identity, never authenticated by an entry token.
   'GET /dev/fiat/balances',
   'GET /dev/fiat/banking/accounts',
@@ -276,6 +280,7 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   // Provider callbacks: each proves itself and only triggers a re-read.
   'POST /webhooks/fiat/paj/orders/:orderId/:token',
   'POST /webhooks/fiat/paj/kyc',
+  'POST /webhooks/fiat/paj/payments',
   'POST /webhooks/fiat/paycrest',
   'GET /health',
   'GET /health/live',

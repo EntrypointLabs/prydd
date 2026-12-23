@@ -10,6 +10,10 @@ import type {
   NairaTransfersSchema,
 } from "@/utils/naira-transfers";
 import type { FiatOrder, FiatQuote, FiatRoute } from "@/utils/fiat";
+import type {
+  NamedAccountEntry,
+  NamedAccountView,
+} from "@/utils/named-account";
 import { BankAccountNotFoundError, type Bank } from "@/utils/bank-directory";
 import type {
   UnifiedOrder,
@@ -34,6 +38,32 @@ const NGN_PER_USDC = 1_500n;
 const DEMO_LIMIT_MINOR = 5_000_000n;
 const DEMO_VERIFIED_LIMIT_MINOR = 500_000_000n;
 const UNIFIED_STEP_MS = 2_500;
+const NAMED_OPENING_MS = 5_000;
+/** After opening, long enough to see the account empty before money lands. */
+const NAMED_PAYMENTS: {
+  afterMs: number;
+  amountMinor: bigint;
+  name: string;
+  bank: string;
+  logoKey: string | null;
+}[] = [
+  {
+    afterMs: 20_000,
+    amountMinor: 5_000_000n,
+    name: "Tobi Adeyemi",
+    bank: "GTBank",
+    logoKey: "gtbank",
+  },
+  {
+    afterMs: 45_000,
+    amountMinor: 1_250_000n,
+    name: "Chiamaka Eze",
+    bank: "Kuda",
+    logoKey: "kuda",
+  },
+];
+const NAMED_FEE_MINOR = 5_000n;
+const NAMED_CONVERT_MS = 6_000;
 
 const KNOWN_RECIPIENTS: Record<string, string> = {
   "0987654321": "Tobi Adeyemi",
@@ -67,6 +97,13 @@ const state: {
   orders: (FiatOrder & { startedAt: number })[];
   quotes: Map<string, FiatQuote>;
   verification: "unverified" | "code_sent" | "verified";
+  named: {
+    openedAt: number;
+    autoConvert: boolean;
+    paid: number;
+    heldMinor: bigint;
+    entries: (NamedAccountEntry & { convertsAt?: number })[];
+  } | null;
 } = {
   account: null,
   accountReadyAt: 0,
@@ -79,7 +116,66 @@ const state: {
   orders: [],
   quotes: new Map(),
   verification: "unverified",
+  named: null,
 };
+
+const nairaToUsdcMinor = (kobo: bigint) => (kobo * 10_000n) / NGN_PER_USDC;
+
+function advanceNamed() {
+  const named = state.named;
+  if (!named) return;
+  const since = Date.now() - named.openedAt;
+  while (
+    named.paid < NAMED_PAYMENTS.length &&
+    since >= NAMED_PAYMENTS[named.paid].afterMs
+  ) {
+    const payment = NAMED_PAYMENTS[named.paid++];
+    const at = Date.now();
+    named.entries.unshift({
+      id: uuid(),
+      direction: "credit",
+      status: "successful",
+      amountMinor: payment.amountMinor.toString(),
+      feeMinor: NAMED_FEE_MINOR.toString(),
+      counterpartyName: payment.name,
+      counterpartyBank: payment.bank,
+      logoKey: payment.logoKey,
+      usdcMinor: null,
+      occurredAt: iso(at),
+      convertsAt: named.autoConvert ? at + NAMED_CONVERT_MS : undefined,
+    });
+    named.heldMinor += payment.amountMinor - NAMED_FEE_MINOR;
+  }
+  for (const entry of named.entries) {
+    if (!entry.convertsAt || Date.now() < entry.convertsAt) continue;
+    const net = BigInt(entry.amountMinor) - BigInt(entry.feeMinor);
+    entry.convertsAt = undefined;
+    if (named.heldMinor < net) continue;
+    entry.usdcMinor = nairaToUsdcMinor(net).toString();
+    named.heldMinor -= net;
+  }
+}
+
+function namedView(): NamedAccountView {
+  advanceNamed();
+  const { named } = state;
+  const opening =
+    named !== null && Date.now() - named.openedAt < NAMED_OPENING_MS;
+  return {
+    available: true,
+    convertAvailable: true,
+    verified: state.verification === "verified",
+    account: named && {
+      status: opening ? "opening" : "enabled",
+      accountNumber: opening ? null : "9876543210",
+      accountName: opening ? null : "JIT/ADA OBI",
+      bankName: opening ? null : "Nombank MFB",
+      availableMinor: opening ? null : named.heldMinor.toString(),
+      autoConvert: named.autoConvert,
+    },
+    entries: (named?.entries ?? []).map(({ convertsAt: _, ...entry }) => entry),
+  };
+}
 
 function settleAccount() {
   const a = state.account;
@@ -566,6 +662,56 @@ export const demoFiat = {
     const accountName = KNOWN_RECIPIENTS[accountNumber];
     if (!accountName) throw new BankAccountNotFoundError();
     return { accountName };
+  },
+
+  async namedAccount() {
+    await latency();
+    return namedView();
+  },
+
+  async openNamedAccount(autoConvert: boolean) {
+    await latency();
+    if (state.verification !== "verified")
+      throw Object.assign(
+        new Error("Verify your identity to open a naira account."),
+        { data: { code: "VERIFICATION_REQUIRED" }, status: 403 }
+      );
+    state.named ??= {
+      openedAt: Date.now(),
+      autoConvert,
+      paid: 0,
+      heldMinor: 0n,
+      entries: [],
+    };
+    return namedView();
+  },
+
+  async setNamedAccountAutoConvert(autoConvert: boolean) {
+    await latency();
+    if (state.named) state.named.autoConvert = autoConvert;
+    return namedView();
+  },
+
+  async convertNamedAccount() {
+    await latency();
+    advanceNamed();
+    const { named } = state;
+    if (named && named.heldMinor > 0n) {
+      named.entries.unshift({
+        id: uuid(),
+        direction: "debit",
+        status: "successful",
+        amountMinor: named.heldMinor.toString(),
+        feeMinor: "0",
+        counterpartyName: null,
+        counterpartyBank: null,
+        logoKey: null,
+        usdcMinor: nairaToUsdcMinor(named.heldMinor).toString(),
+        occurredAt: iso(),
+      });
+      named.heldMinor = 0n;
+    }
+    return namedView();
   },
 
   async verification() {

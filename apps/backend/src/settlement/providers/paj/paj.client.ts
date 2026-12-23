@@ -74,12 +74,56 @@ const KycCustomerSchema = z.object({
   declineCode: DeclineCode.optional(),
 });
 
+const VirtualAccountSchema = z.object({
+  externalUserId: z.string().min(1),
+  accountNumber: z.string().min(1),
+  accountName: z.string().min(1),
+  bankName: z.string().optional().nullable(),
+  currency: z.literal('NGN'),
+  status: z.enum(['ENABLED', 'DISABLED']),
+  balance: Amount,
+  availableBalance: Amount,
+  withdrawalFee: Amount.optional().nullable(),
+  createdAt: z.string(),
+});
+
+const VirtualAccountTransactionSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(['CREDIT', 'DEBIT']),
+  status: z.enum(['PENDING', 'SUCCESSFUL', 'FAILED', 'REVERSED']),
+  amount: Amount,
+  fee: Amount,
+  currency: z.literal('NGN'),
+  counterparty: z
+    .object({
+      accountName: z.string().optional().nullable(),
+      bankName: z.string().optional().nullable(),
+    })
+    .optional()
+    .nullable(),
+  time: z.string().min(1),
+});
+
+const VirtualAccountTransactionsSchema = z.object({
+  data: z.array(VirtualAccountTransactionSchema),
+  total: z.number(),
+  page: z.number(),
+  size: z.number(),
+});
+
 export type PajBank = z.infer<typeof BanksSchema>[number];
 export type PajRates = z.infer<typeof RatesSchema>;
 export type PajBankAccount = z.infer<typeof BankAccountSchema>;
 export type PajTransaction = z.infer<typeof TransactionSchema>;
 export type PajKycSession = z.infer<typeof KycSessionSchema>;
 export type PajKycCustomer = z.infer<typeof KycCustomerSchema>;
+export type PajVirtualAccount = z.infer<typeof VirtualAccountSchema>;
+export type PajVirtualAccountTransaction = z.infer<
+  typeof VirtualAccountTransactionSchema
+>;
+export type PajVirtualAccountTransactions = z.infer<
+  typeof VirtualAccountTransactionsSchema
+>;
 
 const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
@@ -256,6 +300,58 @@ export class PajClient {
   }
 
   /**
+   * Opens the customer's one naira account, or returns it if it is already
+   * open. A 409 means an earlier request is still opening it.
+   */
+  async openVirtualAccount(externalUserId: string): Promise<PajVirtualAccount> {
+    return VirtualAccountSchema.parse(
+      await this.request(virtualAccountPath(externalUserId), {
+        method: 'POST',
+        body: {},
+        timeoutMs: REGISTRATION_TIMEOUT_MS,
+      }),
+    );
+  }
+
+  /** Null when the customer has no account, which includes a closed one. */
+  async getVirtualAccount(
+    externalUserId: string,
+  ): Promise<PajVirtualAccount | null> {
+    try {
+      return VirtualAccountSchema.parse(
+        await this.request(virtualAccountPath(externalUserId), {
+          timeoutMs: DEFAULT_TIMEOUT_MS,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof PajRequestError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * Newest first; `page` counts from 1. `from` is inclusive and `to`
+   * exclusive, both by when PAJ recorded the payment.
+   */
+  async listVirtualAccountTransactions(
+    externalUserId: string,
+    range: { page: number; size: number; from?: Date; to?: Date },
+  ): Promise<PajVirtualAccountTransactions> {
+    const query = new URLSearchParams({
+      page: `${range.page}`,
+      size: `${range.size}`,
+    });
+    if (range.from) query.set('from', range.from.toISOString());
+    if (range.to) query.set('to', range.to.toISOString());
+    return VirtualAccountTransactionsSchema.parse(
+      await this.request(
+        `${virtualAccountPath(externalUserId)}/transactions?${query}`,
+        { timeoutMs: DEFAULT_TIMEOUT_MS },
+      ),
+    );
+  }
+
+  /**
    * PAJ signs `{timestamp}.{raw body}` with HMAC-SHA256 and sends the hex
    * digest as `v1=<digest>`. The timestamp is inside the signed string, so a
    * captured delivery cannot be re-dated.
@@ -315,6 +411,10 @@ export class PajClient {
     }
     return response.json();
   }
+}
+
+function virtualAccountPath(externalUserId: string): string {
+  return `/pub/v2/customers/${encodeURIComponent(externalUserId)}/virtual-account`;
 }
 
 function rampAmounts(input: RampCommon): Record<string, unknown> {
