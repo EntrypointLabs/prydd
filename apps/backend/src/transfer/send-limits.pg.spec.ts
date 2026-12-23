@@ -339,6 +339,9 @@ describePg('SendLimitsService (Postgres)', () => {
       code('SENDS_BLOCKED'),
     );
     await expect(
+      service.reserveFeeAccount('ada', 'mint'),
+    ).rejects.toMatchObject(code('SENDS_BLOCKED'));
+    await expect(
       send('ada', false, 'fresh', 'earlier'),
     ).resolves.toBeUndefined();
   });

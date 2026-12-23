@@ -216,6 +216,7 @@ export class SendLimitsService {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
       );
+      await this.assertNotBlocked(tx, userId);
       const opened = and(
         this.within(DAY_MS),
         like(sponsoredSends.intentId, `${FEE_ACCOUNT}:%`),

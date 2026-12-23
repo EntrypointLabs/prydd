@@ -512,7 +512,6 @@ export class TransferService {
         'Send more than $0.10 to a new recipient.',
       );
     }
-    if (fee > 0n) await this.openFeeAccount(userId, req.mint);
     const amountRaw = (BigInt(req.amountRaw) - fee).toString();
     const feeRaw = fee > 0n ? fee.toString() : undefined;
 
@@ -542,6 +541,8 @@ export class TransferService {
         }),
       },
     });
+    // Last, because it spends Prydd's SOL.
+    if (fee > 0n) await this.openFeeAccount(userId, req.mint);
 
     const intentId = createId();
     const now = Date.now();

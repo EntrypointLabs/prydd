@@ -21,7 +21,7 @@ import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { presencePreimage } from './presence-proof';
 import { NewRecipientFees } from './new-recipient-fee';
-import type { SendLimitsService } from './send-limits';
+import { SendRefusedError, type SendLimitsService } from './send-limits';
 import type { ScheduledChain } from '../scheduled/scheduled.interface';
 import type { SwapTokenDirectory } from '../swap/swap-tokens.interface';
 import {
@@ -960,6 +960,21 @@ describe('TransferService.submit', () => {
           expect.anything(),
         );
         expect(reserveFeeAccount).toHaveBeenCalledWith('u_test', JUP);
+      });
+
+      it('opens no account for a send that is refused', async () => {
+        const { send, openTokenAccount } = build({
+          limits: {
+            newRecipientFeeDue: () => Promise.resolve(true),
+            timeLockAllowance: () => Promise.resolve(null),
+            assertAllowed: () =>
+              Promise.reject(new SendRefusedError('SENDS_BLOCKED', 'Blocked')),
+          },
+        });
+        await expect(send('200000')).rejects.toMatchObject({
+          code: 'SENDS_BLOCKED',
+        });
+        expect(openTokenAccount).not.toHaveBeenCalled();
       });
 
       it('opens no account when Prydd already holds the token', async () => {
