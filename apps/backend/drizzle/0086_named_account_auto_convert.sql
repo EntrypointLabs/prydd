@@ -1,0 +1,1 @@
+ALTER TABLE "fiat_named_accounts" ADD COLUMN "auto_convert" boolean DEFAULT false NOT NULL;

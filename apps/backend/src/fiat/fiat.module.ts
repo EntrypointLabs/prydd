@@ -45,6 +45,8 @@ import { PaycrestPayoutBanksService } from './providers/paycrest/paycrest-payout
 import { BankSendRouting } from './bank-send-routing.service';
 import { FiatVerificationService } from './verification/verification.service';
 import { FiatWebhookController } from './fiat-webhook.controller';
+import { NamedAccountsController } from './named-accounts/named-accounts.controller';
+import { NamedAccountsService } from './named-accounts/named-accounts.service';
 import { PajModule } from '../settlement/providers/paj/paj.module';
 import { JupiterSwapAdapter } from '../swap/jupiter-swap.adapter';
 import { JupiterSwapTokensAdapter } from '../swap/jupiter-swap-tokens.adapter';
@@ -69,6 +71,7 @@ import { FiatReceiveTokens } from './receive-tokens';
     UnifiedLocalController,
     NairaAccountsController,
     NairaAccountsLocalController,
+    NamedAccountsController,
   ],
   providers: [
     BankNotificationRequeryService,
@@ -82,6 +85,7 @@ import { FiatReceiveTokens } from './receive-tokens';
     UnifiedFiatWorker,
     BankingRegistry,
     NairaAccountsService,
+    NamedAccountsService,
     FiatProviderRegistry,
     SimulatorFiatProvider,
     FonbnkFiatProvider,

@@ -30,6 +30,7 @@ import {
   type StatusMeta,
 } from "./RampTransactionDetail";
 import { formatDollarsMinor } from "@/utils/ramp";
+import { NairaTransactionDetail } from "./NairaTransactionDetail";
 import { SwapTransactionDetail } from "./SwapTransactionDetail";
 import { EarnTransactionDetail } from "./EarnTransactionDetail";
 
@@ -91,6 +92,18 @@ export function TransactionDetailModal({
   }
 
   const status = STATUS_META[item.status];
+
+  if (item.naira) {
+    return (
+      <NairaTransactionDetail
+        visible={visible}
+        onClose={onClose}
+        item={item}
+        naira={item.naira}
+        status={status}
+      />
+    );
+  }
 
   if (item.ramp) {
     return (

@@ -191,7 +191,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       `CREATE TABLE fiat_orders (id text PRIMARY KEY, user_id text, payload jsonb)`,
     );
     const migration = readFileSync(
-      join(__dirname, '../../drizzle/0085_scheduled_transfers.sql'),
+      join(__dirname, '../../drizzle/0087_scheduled_transfers.sql'),
       'utf8',
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))

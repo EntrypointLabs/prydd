@@ -1,5 +1,11 @@
 import React from "react";
-import { View, useWindowDimensions } from "react-native";
+import {
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -37,10 +43,21 @@ export interface FeatureIntroProps {
 }
 
 /** What every feature that is not open yet ends on, so it reads as planned. */
-export function ComingSoonButton({ feature }: { feature?: string } = {}) {
+export function ComingSoonButton({
+  feature,
+  style,
+  textStyle,
+}: {
+  feature?: string;
+  /** For sizes worked out from the screen; everything else is a class. */
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+} = {}) {
   return (
     <WaitingPill
       label="Coming soon"
+      style={style}
+      textStyle={textStyle}
       onTouchEnd={
         feature
           ? () => analytics.track("coming_soon_tapped", { feature })
@@ -60,11 +77,15 @@ export function WaitingPill({
   icon = "time-outline",
   informative = false,
   onTouchEnd,
+  style,
+  textStyle,
 }: {
   label: string;
   icon?: keyof typeof Ionicons.glyphMap;
   informative?: boolean;
   onTouchEnd?: () => void;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
 }) {
   const palette = usePalette();
   return (
@@ -74,6 +95,7 @@ export function WaitingPill({
       accessibilityLabel={label}
       onTouchEnd={onTouchEnd}
       className="h-14 flex-row items-center justify-center gap-2 rounded-full bg-foreground/[0.05]"
+      style={style}
     >
       <Ionicons
         name={icon}
@@ -87,6 +109,7 @@ export function WaitingPill({
             ? "text-[15px] text-foreground/70"
             : "text-[15px] text-foreground/45"
         }
+        style={textStyle}
       >
         {label}
       </Typography>

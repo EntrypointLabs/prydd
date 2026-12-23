@@ -45,6 +45,9 @@ export const USDC_MINT_BY_CLUSTER = {
         PAYCREST_API_SECRET: Joi.string().allow('').optional(),
         FIAT_LOCAL_DEMO: Joi.boolean().default(false),
         FIAT_UNIFIED_SIMULATION: Joi.boolean().default(false),
+        // Named naira accounts at PAJ. Off until PAJ can turn their naira
+        // into USDC; payment webhooks also need PAJ_WEBHOOK_SECRET.
+        FIAT_NAMED_ACCOUNTS_ENABLED: Joi.boolean().default(false),
         NOMBA_SANDBOX_CLIENT_ID: Joi.string().allow('').optional(),
         NOMBA_SANDBOX_CLIENT_SECRET: Joi.string().allow('').optional(),
         NOMBA_SANDBOX_ACCOUNT_ID: Joi.string().allow('').optional(),

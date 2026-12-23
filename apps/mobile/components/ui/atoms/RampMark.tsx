@@ -22,7 +22,7 @@ export function RampMark({
   ramp,
   size = 40,
 }: {
-  ramp: RampDetails;
+  ramp: Pick<RampDetails, "logoKey" | "bankName">;
   size?: number;
 }) {
   const palette = usePalette();

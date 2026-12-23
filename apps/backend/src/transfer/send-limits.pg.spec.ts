@@ -54,7 +54,7 @@ describePg('SendLimitsService (Postgres)', () => {
       `INSERT INTO transfers VALUES ('recent', 400), ('old', 900)`,
     );
     const locks = readFileSync(
-      join(__dirname, '../../drizzle/0086_time_locks.sql'),
+      join(__dirname, '../../drizzle/0088_time_locks.sql'),
       'utf8',
     ).replaceAll('"public".', '');
     for (const statement of locks.split('--> statement-breakpoint'))

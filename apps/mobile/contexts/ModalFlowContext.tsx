@@ -1,4 +1,11 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+} from "react";
+import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 
 interface ModalFlowContextType {
   isReceiveModalVisible: boolean;
@@ -6,6 +13,9 @@ interface ModalFlowContextType {
   showReceiveModal: () => void;
   showSendModal: () => void;
   hideAllModals: () => void;
+  /** One sheet for the whole app, so a flow can end on it from any screen. */
+  accountDetailsRef: React.RefObject<BottomSheetModal | null>;
+  showAccountDetails: () => void;
 }
 
 const ModalFlowContext = createContext<ModalFlowContextType | undefined>(
@@ -13,7 +23,8 @@ const ModalFlowContext = createContext<ModalFlowContextType | undefined>(
 );
 
 /**
- * Holds visibility only. The screen that is open renders the modals, so a
+ * Holds visibility only, except for Account details, which the root layout
+ * renders once. For the others, the screen that is open renders the modals, so a
  * Send tapped from the tab bar shows on whatever screen the Consumer is on.
  */
 export function ModalFlowProvider({ children }: { children: React.ReactNode }) {
@@ -26,6 +37,11 @@ export function ModalFlowProvider({ children }: { children: React.ReactNode }) {
 
   const showSendModal = useCallback(() => {
     setIsSendModalVisible(true);
+  }, []);
+
+  const accountDetailsRef = useRef<BottomSheetModal>(null);
+  const showAccountDetails = useCallback(() => {
+    accountDetailsRef.current?.present();
   }, []);
 
   const hideAllModals = useCallback(() => {
@@ -41,6 +57,8 @@ export function ModalFlowProvider({ children }: { children: React.ReactNode }) {
         showReceiveModal,
         showSendModal,
         hideAllModals,
+        accountDetailsRef,
+        showAccountDetails,
       }}
     >
       {children}
