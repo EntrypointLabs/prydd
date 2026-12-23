@@ -204,6 +204,18 @@ export class NotificationsService {
     );
   }
 
+  /** About a send waiting out a hold. Home shows it, and the way to stop it. */
+  async notifyHeld(
+    userId: string,
+    notice: { title: string; body: string },
+  ): Promise<void> {
+    await this.notifyUser(
+      userId,
+      { ...notice, data: { kind: NOTICE_KIND.held, url: 'xend://' } },
+      NOTICE_KIND.held,
+    );
+  }
+
   /**
    * Delivery for everything a Consumer must be told regardless of preference.
    *

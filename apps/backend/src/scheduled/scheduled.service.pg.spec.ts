@@ -159,6 +159,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let primary: Keypair;
   let approval: Keypair;
   let pushes: { title: string }[];
+  const heldPushes: { title: string; body: string }[] = [];
   let reserved: { opensAccount: boolean; nonces?: number }[];
   let onReserve: () => void;
   let refuseReserve: boolean;
@@ -222,6 +223,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     primary = Keypair.generate();
     approval = Keypair.generate();
     pushes = [];
+    heldPushes.length = 0;
     reserved = [];
     onReserve = () => undefined;
     refuseReserve = false;
@@ -266,6 +268,10 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     const notifications = {
       notifyScheduled: (_: string, notice: { title: string }) => {
         pushes.push(notice);
+        return Promise.resolve();
+      },
+      notifyHeld: (_: string, notice: { title: string; body: string }) => {
+        heldPushes.push(notice);
         return Promise.resolve();
       },
     } as unknown as NotificationsService;
@@ -1211,13 +1217,17 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       Math.round((Date.parse(created.runs[0].dueAt) - Date.now()) / 1000);
 
     it('waits, says so, then goes out free of charge', async () => {
-      const created = await hold();
+      const created = await hold(300);
       expect(created.feeRaw).toBe('0');
       expect(created.runs).toHaveLength(1);
-      expect(waitOf(created)).toBeCloseTo(3_600, -1);
+      expect(waitOf(created)).toBeCloseTo(300, -1);
       await approveAll(created);
-      expect(pushes.map((p) => p.title)).toEqual([
-        'Your payment to Tolu is waiting',
+      expect(pushes).toEqual([]);
+      expect(heldPushes).toEqual([
+        {
+          title: 'Your payment to Tolu is waiting',
+          body: 'It goes out in 5 minutes. If this was not you, open Prydd and cancel.',
+        },
       ]);
       expect((await service.get('ada', created.scheduleId)).held).toBe(true);
 
@@ -1227,6 +1237,56 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       await service.tick();
       await service.tick();
       expect(await statuses()).toEqual(['sent']);
+    });
+
+    it('is listed apart from scheduled transfers until a while after it went', async () => {
+      const ids = async () =>
+        (await service.held('ada')).payments.map((p) => p.id);
+      const created = await hold(300);
+      expect(await ids()).toEqual([]);
+      await approveAll(created);
+      expect(await ids()).toEqual([created.scheduleId]);
+      expect((await service.list('ada')).schedules).toEqual([]);
+
+      await makeDue();
+      await service.tick();
+      await service.tick();
+      expect((await service.held('ada')).payments).toMatchObject([
+        { status: 'ended', runs: [{ status: 'sent' }] },
+      ]);
+      await pool.query(
+        `UPDATE scheduled_transfers SET starts_at = now() - interval '11 minutes'`,
+      );
+      expect(await ids()).toEqual([]);
+      expect((await service.held('obi')).payments).toEqual([]);
+    });
+
+    it('goes out when the wait ends, without waiting for the job', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'Date'] });
+      try {
+        const settled = async (status: string) => {
+          for (let i = 0; i < 200; i++) {
+            if ((await statuses())[0] === status) return;
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+          throw new Error(`never ${status}`);
+        };
+        await approveAll(await hold(300));
+        jest.advanceTimersByTime(299_000);
+        expect(await statuses()).toEqual(['approved']);
+        jest.advanceTimersByTime(1_000);
+        await settled('sending');
+        for (let i = 0; i < 20 && (await statuses())[0] !== 'sent'; i++) {
+          jest.advanceTimersByTime(2_000);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        expect(await statuses()).toEqual(['sent']);
+        expect(chain.broadcasts).toHaveLength(1);
+        await service.tick();
+        expect(chain.broadcasts).toHaveLength(1);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('counts the wait from the approval, however late that comes', async () => {
@@ -1253,11 +1313,11 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     });
 
     it('never waits less than the time lock', async () => {
-      lockSeconds = 86_400;
-      const created = await hold(3_600);
-      expect(waitOf(created)).toBeCloseTo(86_400, -1);
+      lockSeconds = 1_800;
+      const created = await hold(300);
+      expect(waitOf(created)).toBeCloseTo(1_800, -1);
       expect(reserved.at(-1)).toMatchObject({
-        leaving: { usdValue: '600.000000', waitMs: 86_400_000 },
+        leaving: { usdValue: '600.000000', waitMs: 1_800_000 },
       });
     });
   });

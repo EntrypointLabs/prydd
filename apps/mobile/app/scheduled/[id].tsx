@@ -180,14 +180,12 @@ function ScheduleDetail({
 
   const confirmCancel = () =>
     Alert.alert(
-      schedule.held ? "Cancel this payment?" : "Cancel this schedule?",
-      schedule.held
-        ? "It will not go out, and the money stays with you."
-        : "No more payments go out. Ones already sent stay sent.",
+      "Cancel this schedule?",
+      "No more payments go out. Ones already sent stay sent.",
       [
         { text: "Keep it", style: "cancel" },
         {
-          text: schedule.held ? "Cancel payment" : "Cancel schedule",
+          text: "Cancel schedule",
           style: "destructive",
           onPress: () =>
             void run("cancel", async () => {
@@ -309,8 +307,8 @@ function ScheduleDetail({
               />
             ) : null}
             <PillButton
-              title={schedule.held ? "Cancel payment" : "Cancel schedule"}
-              tone={schedule.held && !primary ? undefined : "quiet"}
+              title="Cancel schedule"
+              tone="quiet"
               onPress={confirmCancel}
               loading={busy === "cancel"}
               disabled={busy !== null}
@@ -320,8 +318,12 @@ function ScheduleDetail({
       }
     >
       <ScheduleHero
-        title={schedule.held ? amount : schedule.recipientLabel}
-        line={heroLine(schedule, amount)}
+        title={schedule.recipientLabel}
+        line={
+          schedule.repeat === "once"
+            ? `${amount}, once`
+            : `${amount} ${repeatPhrase(schedule.repeat).toLowerCase()}`
+        }
       />
       {!active || status.attention ? (
         <Typography
@@ -336,28 +338,26 @@ function ScheduleDetail({
         </Typography>
       ) : null}
 
-      {schedule.held ? null : (
-        <DetailSection title="Payment details">
-          {wallet ? (
-            <>
-              <StackedLine
-                label="You send exactly"
-                value={money(BigInt(wallet.amountRaw) + BigInt(wallet.feeRaw))}
-              />
-              <StackedLine
-                label="Fee (0.5%, at most $5)"
-                value={money(BigInt(wallet.feeRaw))}
-              />
-              <StackedLine label={`${first} gets exactly`} value={amount} />
-            </>
-          ) : (
-            <>
-              <StackedLine label={`${first} gets`} value={amount} />
-              <StackedLine label="Rate" value="Set on the day you approve it" />
-            </>
-          )}
-        </DetailSection>
-      )}
+      <DetailSection title="Payment details">
+        {wallet ? (
+          <>
+            <StackedLine
+              label="You send exactly"
+              value={money(BigInt(wallet.amountRaw) + BigInt(wallet.feeRaw))}
+            />
+            <StackedLine
+              label="Fee (0.5%, at most $5)"
+              value={money(BigInt(wallet.feeRaw))}
+            />
+            <StackedLine label={`${first} gets exactly`} value={amount} />
+          </>
+        ) : (
+          <>
+            <StackedLine label={`${first} gets`} value={amount} />
+            <StackedLine label="Rate" value="Set on the day you approve it" />
+          </>
+        )}
+      </DetailSection>
 
       <DetailSection title="Recipient details">
         <View className="flex-row items-center gap-3 py-2.5">
@@ -379,44 +379,36 @@ function ScheduleDetail({
         ) : schedule.toAddress ? (
           <StackedLine
             label="Address"
-            value={
-              schedule.held
-                ? schedule.toAddress
-                : `${schedule.toAddress.slice(0, 4)}…${schedule.toAddress.slice(-4)}`
-            }
+            value={`${schedule.toAddress.slice(0, 4)}…${schedule.toAddress.slice(-4)}`}
           />
         ) : null}
       </DetailSection>
 
-      {schedule.held ? null : (
-        <DetailSection title="Schedule details">
+      <DetailSection title="Schedule details">
+        <StackedLine
+          label="Frequency"
+          value={
+            schedule.repeat === "once" ? "Once" : repeatPhrase(schedule.repeat)
+          }
+        />
+        {active && schedule.nextRunAt ? (
           <StackedLine
-            label="Frequency"
-            value={
-              schedule.repeat === "once"
-                ? "Once"
-                : repeatPhrase(schedule.repeat)
+            label={
+              schedule.bank ? "Next reminder" : "Next payment will be sent on"
             }
+            value={whenLabel(schedule.nextRunAt)}
           />
-          {active && schedule.nextRunAt ? (
-            <StackedLine
-              label={
-                schedule.bank ? "Next reminder" : "Next payment will be sent on"
-              }
-              value={whenLabel(schedule.nextRunAt)}
-            />
-          ) : null}
-          {active && wallet && schedule.repeat !== "once" ? (
-            <StackedLine
-              label="Approved payments left"
-              value={String(schedule.approvedLeft)}
-              tone={schedule.canApproveMore ? "destructive" : "ink"}
-            />
-          ) : null}
-        </DetailSection>
-      )}
+        ) : null}
+        {active && wallet && schedule.repeat !== "once" ? (
+          <StackedLine
+            label="Approved payments left"
+            value={String(schedule.approvedLeft)}
+            tone={schedule.canApproveMore ? "destructive" : "ink"}
+          />
+        ) : null}
+      </DetailSection>
 
-      {upcoming.length && !schedule.held ? (
+      {upcoming.length ? (
         <RunList title="Coming up" runs={upcoming} iconColor={palette.ink} />
       ) : null}
       {past.length ? (
@@ -424,16 +416,6 @@ function ScheduleDetail({
       ) : null}
     </FeatureScreen>
   );
-}
-
-function heroLine(schedule: Schedule, amount: string): string {
-  if (!schedule.held)
-    return schedule.repeat === "once"
-      ? `${amount}, once`
-      : `${amount} ${repeatPhrase(schedule.repeat).toLowerCase()}`;
-  return schedule.status === "active" && schedule.nextRunAt
-    ? `Goes out ${whenLabel(schedule.nextRunAt)}. You can cancel until then.`
-    : `To ${schedule.recipientLabel}`;
 }
 
 function RunList({

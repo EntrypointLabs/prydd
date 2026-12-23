@@ -1,11 +1,8 @@
 import { z } from "zod";
 
 /** Mirrors the waits and amounts the backend accepts. */
-export const LOCK_DELAYS = [3_600, 21_600, 86_400] as const;
+export const LOCK_DELAYS = [300, 480, 900, 1_800, 3_600] as const;
 export const LOCK_AMOUNTS = [0, 100, 500, 1_000] as const;
-
-/** The wait offered on a large send when no time lock decides it. */
-export const OFFERED_DELAY = 86_400;
 
 const TimeLockSchema = z.object({
   fromUsd: z.number(),
@@ -43,10 +40,12 @@ export function requiredWait(
     : null;
 }
 
-/** "1 hour", "24 hours" */
+/** "5 minutes", "1 hour" */
 export function waitLabel(seconds: number): string {
-  const hours = seconds / 3_600;
-  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  const minutes = Math.ceil(seconds / 60);
+  const [count, unit] =
+    minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 export function lockAmountLabel(fromUsd: number): string {

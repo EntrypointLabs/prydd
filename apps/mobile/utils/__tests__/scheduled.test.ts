@@ -60,7 +60,6 @@ function schedule(
     startsAt: "2027-01-01T09:00:00.000Z",
     timeZone: "UTC",
     status: "active",
-    held: false,
     approvedLeft: statuses.filter((status) => status === "approved").length,
     canApproveMore: false,
     needsReapproval: statuses.includes("needs_reapproval"),

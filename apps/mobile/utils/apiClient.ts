@@ -85,6 +85,13 @@ import { SWAP_TOKEN_CATEGORIES, type SwapTokenCategory } from "@/utils/swap";
 import { demoFiat } from "@/utils/devSeedFiat";
 import { demoApproval } from "@/utils/devSeedApproval";
 import { demoPhones } from "@/utils/devSeedPhones";
+import {
+  seedCancelHeld,
+  seedHeldPayment,
+  seedHeldPayments,
+  seedHoldSend,
+} from "@/utils/devSeedHeld";
+import { HeldPaymentsSchema } from "@/utils/heldPayments";
 import { seedSchedules } from "@/utils/devSeedScheduled";
 import {
   seedSetTimeLock,
@@ -2481,8 +2488,18 @@ class BackendClient {
       .schedules;
   }
 
+  /** Sends waiting out a time lock, and any that went out just now. */
+  async heldPayments() {
+    if (SEED_DEMO) return seedHeldPayments();
+    return HeldPaymentsSchema.parse(
+      await this.request<unknown>("/scheduled-transfers/held", { auth: true })
+    );
+  }
+
   async scheduledTransfer(id: string) {
     if (SEED_DEMO) {
+      const held = seedHeldPayment(id);
+      if (held) return held;
       const found = seedSchedules().find((s) => s.id === id);
       if (found) return found;
     }
@@ -2534,6 +2551,7 @@ class BackendClient {
     amountRaw: string;
     delaySeconds: number;
   }) {
+    if (SEED_DEMO) return seedHoldSend(input);
     return UnsignedRunsSchema.parse(
       await this.request<unknown>("/scheduled-transfers/hold", {
         auth: true,
@@ -2616,6 +2634,7 @@ class BackendClient {
   }
 
   async cancelSchedule(id: string) {
+    if (SEED_DEMO && seedCancelHeld(id)) return { closes: [], settled: true };
     return ClosesSchema.parse(
       await this.request<unknown>(
         `/scheduled-transfers/${encodeURIComponent(id)}/cancel`,
@@ -2752,13 +2771,15 @@ class BackendClient {
 
   /**
    * POST /swaps/quote: prices swapping one of the Account's assets for
-   * another. Native SOL is named by its wrapped mint.
+   * another. Native SOL is named by its wrapped mint. Asked for `receiveRaw`,
+   * it prices the amount to pay that is sure to buy that much.
    */
   async swapQuote(
     body: {
       inputMint: string;
       outputMint: string;
-      amountRaw: string;
+      amountRaw?: string;
+      receiveRaw?: string;
       /** Priced with room to pay its proceeds out in the same transaction. */
       payout?: boolean;
       /** Priced with Prydd's fee, which this build checks before signing. */

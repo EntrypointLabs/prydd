@@ -31,6 +31,10 @@ import { cn } from "@/utils/cn";
 import { usePalette } from "@/hooks/usePalette";
 import { useRouter } from "expo-router";
 import Animated, {
+  Easing,
+  FadeInDown,
+  FadeOut,
+  LinearTransition,
   useAnimatedStyle,
   withTiming,
 } from "react-native-reanimated";
@@ -53,20 +57,18 @@ import { useSendExecutor, type SendStart } from "@/hooks/useSendExecutor";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 import { useContacts } from "@/hooks/useContacts";
 import {
-  checkedHistory,
   pressAmountKey,
-  sendCheck,
   withContacts,
   type RecipientHistory,
 } from "@/utils/sendCheck";
-import { SendReview, type SendReviewDetails } from "./SendReview";
+import { LookalikeWarning } from "./LookalikeWarning";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
 import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
 import type { ScheduleDraft } from "@/utils/scheduled";
 import {
-  OFFERED_DELAY,
   requiredWait,
+  waitLabel,
   type TimeLockAllowance,
 } from "@/utils/timeLock";
 import { useHeldSend } from "@/hooks/useHeldSend";
@@ -176,11 +178,14 @@ function CryptoAmountStep({
   });
   // Charged once the free new recipients are used, and only in dollars.
   const feeRaw = about.data?.feeRaw ?? 0n;
-  const [review, setReview] = useState<SendReviewDetails | null>(null);
-  const reviewing = review !== null;
+  const [warning, setWarning] = useState<{
+    amount: string;
+    resembles: string;
+  } | null>(null);
+  const warned = warning !== null;
   const padStyle = useAnimatedStyle(
-    () => ({ opacity: withTiming(reviewing ? 0 : 1, { duration: 200 }) }),
-    [reviewing]
+    () => ({ opacity: withTiming(warned ? 0 : 1, { duration: 200 }) }),
+    [warned]
   );
   const worthOf =
     price === null
@@ -188,28 +193,69 @@ function CryptoAmountStep({
       : (amount: string) =>
           amount ? formatUsdFromString(String(Number(amount) * price)) : "$0";
 
-  const send = async (
-    amount: string,
-    agreedFeeRaw: bigint,
-    waitSeconds: number | null = null
-  ): Promise<SendStart> => {
-    const start = waitSeconds
+  const termsOf = (data: NonNullable<typeof about.data>): SendTerms => ({
+    feeRaw: data.feeRaw,
+    timeLock: data.timeLock,
+    history: withContacts(
+      recipient,
+      data,
+      contacts.map((contact) => contact.address)
+    ),
+  });
+  const shown = about.data ? termsOf(about.data) : null;
+
+  /** How long the time lock makes this send wait. Null when it goes now. */
+  const waitOn = (amount: string, terms: SendTerms | null): number | null => {
+    if (!terms || BigInt(toRawAmount(amount, token.decimals)) === 0n)
+      return null;
+    return requiredWait(
+      terms.timeLock,
+      price === null ? null : Number(amount) * price
+    );
+  };
+
+  const footnoteOn = (amount: string, terms: SendTerms): string | null => {
+    const wait = waitOn(amount, terms);
+    if (wait)
+      return `Your time lock holds it for ${waitLabel(wait)}. You can cancel until then.`;
+    return terms.feeRaw > 0n ? noteOn(amount, terms) : null;
+  };
+
+  /** What this send comes with, said where the amount is typed. */
+  const noteOn = (amount: string, terms: SendTerms | null): string | null => {
+    if (!terms) return null;
+    // A payment that waits is free.
+    if (terms.feeRaw === 0n || waitOn(amount, terms))
+      return terms.history.paidBefore === false
+        ? "This is your first send to this address."
+        : null;
+    const fee = dollars(terms.feeRaw, token.decimals);
+    const typed = BigInt(toRawAmount(amount, token.decimals));
+    if (typed === 0n) return `${fee} new recipient fee.`;
+    return typed > terms.feeRaw
+      ? `${fee} new recipient fee. They get ${dollars(typed - terms.feeRaw, token.decimals)}.`
+      : `Send more than the ${fee} new recipient fee.`;
+  };
+
+  const send = async (amount: string, terms: SendTerms): Promise<SendStart> => {
+    const wait = waitOn(amount, terms);
+    const start = wait
       ? await holdSend({
           toAddress: recipient,
           recipientLabel: name ?? truncateAddress(recipient),
           mint: token.mint,
           amountRaw: toRawAmount(amount, token.decimals),
-          delaySeconds: waitSeconds,
+          delaySeconds: wait,
         })
-      : await sendNow(amount, agreedFeeRaw);
+      : await sendNow(amount, terms);
     // A refusal can mean the fee or the time lock moved since it was read.
-    if (start.status === "failed" && !review) void about.refetch();
+    if (start.status === "failed") await about.refetch();
     return start;
   };
 
   const sendNow = async (
     amount: string,
-    agreedFeeRaw: bigint
+    terms: SendTerms
   ): Promise<SendStart> => {
     try {
       await dropUnsettled();
@@ -223,7 +269,7 @@ function CryptoAmountStep({
     return sendCrypto(
       recipient,
       amount,
-      { mint: token.mint, decimals: token.decimals, feeRaw: agreedFeeRaw },
+      { mint: token.mint, decimals: token.decimals, feeRaw: terms.feeRaw },
       {
         flow: trackFlow("send", {
           rail: "wallet",
@@ -233,83 +279,6 @@ function CryptoAmountStep({
         }),
       }
     );
-  };
-
-  const lookUp = async (): Promise<SendTerms> => {
-    const latest = about.data && !about.isError ? about : await about.refetch();
-    return {
-      feeRaw: latest.data?.feeRaw ?? 0n,
-      timeLock: latest.data?.timeLock ?? null,
-      history: withContacts(
-        recipient,
-        checkedHistory(latest),
-        contacts.map((contact) => contact.address)
-      ),
-    };
-  };
-
-  const reviewOf = (amount: string, terms: SendTerms): SendReviewDetails => {
-    const usd = price === null ? null : Number(amount) * price;
-    const retype = sendCheck(terms.history, usd) === "retype";
-    const mustWait = requiredWait(terms.timeLock, usd);
-    return {
-      amount,
-      token,
-      worth: isDollars ? undefined : worthOf?.(amount),
-      recipient,
-      name,
-      history: terms.history,
-      retype,
-      wait: mustWait
-        ? { seconds: mustWait, required: true }
-        : retype
-          ? { seconds: OFFERED_DELAY, required: false }
-          : undefined,
-      fee: feeOn(amount, terms.feeRaw),
-      send: (waitSeconds) => sendReviewed(amount, terms, waitSeconds),
-    };
-  };
-
-  const feeOn = (amount: string, charged: bigint) =>
-    charged > 0n
-      ? {
-          charged: dollars(charged, token.decimals),
-          theyGet: dollars(
-            BigInt(toRawAmount(amount, token.decimals)) - charged,
-            token.decimals
-          ),
-        }
-      : undefined;
-
-  const sendReviewed = async (
-    amount: string,
-    terms: SendTerms,
-    waitSeconds: number | null
-  ): Promise<SendStart> => {
-    const start = await send(amount, terms.feeRaw, waitSeconds);
-    if (start.status !== "failed") return start;
-    const latest = await about.refetch();
-    if (!latest.isSuccess) return start;
-    const { feeRaw: newFeeRaw, timeLock } = latest.data;
-    const changed = { ...terms, feeRaw: newFeeRaw, timeLock };
-    // A wait is free, so a new fee says nothing about it.
-    if (waitSeconds || newFeeRaw === terms.feeRaw) {
-      setReview(reviewOf(amount, changed));
-      return start;
-    }
-    // The pad says what the smallest send is now.
-    if (BigInt(toRawAmount(amount, token.decimals)) <= newFeeRaw) {
-      setReview(null);
-      return start;
-    }
-    setReview(reviewOf(amount, changed));
-    const fee = feeOn(amount, newFeeRaw);
-    return {
-      status: "failed",
-      reason: fee
-        ? `The new recipient fee is now ${fee.charged}. They get ${fee.theyGet}.`
-        : "There is no fee on this send any more. They get the full amount.",
-    };
   };
 
   const checkThenSend = async (typed: string): Promise<SendStart> => {
@@ -327,15 +296,25 @@ function CryptoAmountStep({
       });
       return { status: "sending" };
     }
-    const terms = await lookUp();
-    const usd = price === null ? null : Number(amount) * price;
+    const latest = about.isSuccess ? about : await about.refetch();
+    if (!latest.isSuccess)
+      return {
+        status: "failed",
+        reason:
+          "We could not check this address. Check your connection and try again.",
+      };
+    const terms = termsOf(latest.data);
+    if (terms.history.resembles) {
+      setWarning({ amount, resembles: terms.history.resembles });
+      return { status: "cancelled" };
+    }
+    // Continue was pressed before the page could say this, so it says it first.
     if (
-      sendCheck(terms.history, usd) === "none" &&
-      !requiredWait(terms.timeLock, usd)
+      noteOn(amount, terms) !== noteOn(amount, shown) ||
+      waitOn(amount, terms) !== waitOn(amount, shown)
     )
-      return send(amount, terms.feeRaw);
-    setReview(reviewOf(amount, terms));
-    return { status: "cancelled" };
+      return { status: "cancelled" };
+    return send(amount, terms);
   };
 
   return (
@@ -343,9 +322,9 @@ function CryptoAmountStep({
       <Animated.View
         className="flex-1"
         style={padStyle}
-        pointerEvents={review ? "none" : "auto"}
-        accessibilityElementsHidden={review !== null}
-        importantForAccessibility={review ? "no-hide-descendants" : "auto"}
+        pointerEvents={warned ? "none" : "auto"}
+        accessibilityElementsHidden={warned}
+        importantForAccessibility={warned ? "no-hide-descendants" : "auto"}
       >
         <AmountPad
           // A new token or recipient starts from an empty amount: digits typed
@@ -389,28 +368,24 @@ function CryptoAmountStep({
             // A scheduled payment is paid from the balance on its date, not today's.
             if (onSchedule) return "ready";
             if (raw > heldRaw) return "error";
-            return raw > feeRaw ? "ready" : "idle";
+            return raw > feeRaw || waitOn(amount, shown) ? "ready" : "idle";
           }}
-          noteFor={(amount) => {
-            if (onSchedule || feeRaw === 0n) return null;
-            const fee = dollars(feeRaw, token.decimals);
-            const typed = BigInt(toRawAmount(amount, token.decimals));
-            if (typed === 0n) return `${fee} new recipient fee.`;
-            return typed > feeRaw
-              ? `${fee} new recipient fee. They get ${dollars(typed - feeRaw, token.decimals)}.`
-              : `Send more than the ${fee} new recipient fee.`;
-          }}
+          noteFor={(amount) => noteOn(amount, shown)}
+          waitFor={(amount) => waitOn(amount, shown)}
           onBack={onBack}
           onContinue={checkThenSend}
           onSending={onClose}
         />
       </Animated.View>
-      {review ? (
-        <SendReview
-          {...review}
-          onBack={() => setReview(null)}
+      {warning && shown ? (
+        <LookalikeWarning
+          recipient={recipient}
+          resembles={warning.resembles}
+          footnote={footnoteOn(warning.amount, shown)}
+          onSend={() => send(warning.amount, shown)}
+          onBack={() => setWarning(null)}
           onChangeRecipient={() => {
-            setReview(null);
+            setWarning(null);
             onBack();
           }}
           onSending={onClose}
@@ -1025,11 +1000,35 @@ interface AmountPadProps {
   maxAmount?: string;
   statusOf: (amount: string) => AmountStatus;
   noteFor?: (amount: string) => string | null;
+  /** Seconds the time lock would hold this amount for. */
+  waitFor?: (amount: string) => number | null;
   /** The amount in dollars, under the number. Absent when it cannot be priced. */
   worthOf?: (amount: string) => string;
   onBack: () => void;
   onContinue: (amount: string) => Promise<SendStart>;
   onSending: () => void;
+}
+
+/** Says what the time lock does to this amount, in its banner's colour. */
+function TimeLockTag({ wait }: { wait: number }) {
+  return (
+    <Animated.View
+      entering={FadeInDown.duration(240).easing(Easing.out(Easing.cubic))}
+      exiting={FadeOut.duration(150)}
+      className="mt-4"
+    >
+      <View
+        accessible
+        accessibilityLiveRegion="polite"
+        className="flex-row items-center gap-2 rounded-full bg-[#DCD1EE] py-2 pl-3 pr-4"
+      >
+        <Ionicons name="time" size={18} color="#0E0F0C" />
+        <Typography weight="600" className="text-[14px] text-[#0E0F0C]">
+          {`Time lock: ${waitLabel(wait)} to cancel`}
+        </Typography>
+      </View>
+    </Animated.View>
+  );
 }
 
 function AmountPad({
@@ -1042,6 +1041,7 @@ function AmountPad({
   maxAmount,
   statusOf,
   noteFor,
+  waitFor,
   worthOf,
   onBack,
   onContinue,
@@ -1084,7 +1084,13 @@ function AmountPad({
   };
 
   const status = statusOf(amount);
-  const label = status === "error" ? "Insufficient balance" : "Continue";
+  const wait = status === "ready" ? (waitFor?.(amount) ?? null) : null;
+  const label =
+    status === "error"
+      ? "Insufficient balance"
+      : wait
+        ? `Send in ${waitLabel(wait)}`
+        : "Continue";
 
   const formattedAmount = useMemo(() => {
     if (amount === "") return `${prefix}0`;
@@ -1141,22 +1147,30 @@ function AmountPad({
 
         {/* Amount Display */}
         <View className="-mt-10 flex-1 items-center justify-center">
-          <Typography
-            weight="700"
-            className={cn(
-              "text-7xl tracking-tight",
-              !amount
-                ? "text-gray-300 dark:text-foreground/20"
-                : "text-foreground"
-            )}
+          <Animated.View
+            layout={LinearTransition.duration(240)}
+            className="items-center"
           >
-            {formattedAmount}
-          </Typography>
-          {worthOf ? (
-            <Typography weight="500" className="mt-2 text-lg text-gray-400">
-              {worthOf(amount)}
+            <Typography
+              weight="700"
+              className={cn(
+                "text-7xl tracking-tight",
+                !amount
+                  ? "text-gray-300 dark:text-foreground/20"
+                  : "text-foreground"
+              )}
+            >
+              {formattedAmount}
             </Typography>
-          ) : null}
+            {worthOf ? (
+              <Typography weight="500" className="mt-2 text-lg text-gray-400">
+                {worthOf(amount)}
+              </Typography>
+            ) : null}
+          </Animated.View>
+          {/* Up here, where there is room to grow, so the keys and the button
+              stay under the thumb when the amount crosses the limit. */}
+          {wait ? <TimeLockTag wait={wait} /> : null}
 
           {/* Swap Icon Button */}
           {/* <TouchableOpacity className="absolute right-0 top-1/2 mt-4 w-10 h-10 bg-white rounded-full items-center justify-center border border-gray-100 shadow-sm">

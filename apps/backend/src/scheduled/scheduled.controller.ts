@@ -49,6 +49,11 @@ export class ScheduledTransfersController {
     return { feeRaw: await this.scheduled.fee(query.mint, query.amountRaw) };
   }
 
+  @Get('held')
+  held(@Req() req: AuthenticatedRequest) {
+    return this.scheduled.held(req.user.userId);
+  }
+
   @Get(':id')
   get(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
     return this.scheduled.get(req.user.userId, id);

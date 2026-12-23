@@ -13,7 +13,7 @@ import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
 import { PlusService } from '../plus/plus.service';
-import { activeTimeLock, type TimeLock } from './time-lock';
+import { activeTimeLock, type TimeLock, waitPhrase } from './time-lock';
 
 const REFUSAL_STATUS = {
   SENDS_BLOCKED: HttpStatus.FORBIDDEN,
@@ -281,13 +281,12 @@ export class SendLimitsService {
     if (waitMs >= lock.delaySeconds * 1000) return true;
     const left = await this.leftToday(db, userId, lock);
     if (usdValue !== null && Number(usdValue) < left) return false;
-    const hours = lock.delaySeconds / 3_600;
     this.refuse(
       userId,
       'TIME_LOCKED',
       bankDeposit
         ? 'Your time lock blocks bank sends this large, because they cannot wait.'
-        : `Your time lock makes this wait ${hours} ${hours === 1 ? 'hour' : 'hours'}. Go back and try again.`,
+        : `Your time lock makes this wait ${waitPhrase(lock.delaySeconds)}. Go back and try again.`,
     );
   }
 

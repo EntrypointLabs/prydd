@@ -50,6 +50,23 @@ export function nairaForUsdc(usdcRaw: string, ngnPerUsd: number): number {
   return Math.floor(usdc * ngnPerUsd);
 }
 
+/** The fewest whole naira that `usdcForNaira` turns into at least `usdcRaw`. */
+export function nairaCovering(usdcRaw: string, ngnPerUsd: number): number {
+  const usdc = Number(usdcRaw) / 1_000_000;
+  if (!(usdc > 0) || !(ngnPerUsd > 0)) return 0;
+  const naira = Math.ceil(usdc * ngnPerUsd);
+  return Number(usdcForNaira(naira, ngnPerUsd)) >= Number(usdcRaw)
+    ? naira
+    : naira + 1;
+}
+
+/** The least USDC that `nairaForUsdc` turns into at least `naira`. */
+export function usdcCovering(naira: number, ngnPerUsd: number): string {
+  if (!(naira > 0) || !(ngnPerUsd > 0)) return "0";
+  const raw = Math.ceil((naira / ngnPerUsd) * 1_000_000);
+  return String(nairaForUsdc(String(raw), ngnPerUsd) >= naira ? raw : raw + 1);
+}
+
 /**
  * The payout order to open so its deposit fits inside `available` USDC.
  * The partner adds its fee on top of what is sent, so a first order for all

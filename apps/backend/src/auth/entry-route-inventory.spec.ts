@@ -144,6 +144,7 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'GET /scheduled-transfers',
   'GET /scheduled-transfers/:id',
   'GET /scheduled-transfers/fee',
+  'GET /scheduled-transfers/held',
   'POST /scheduled-transfers',
   'POST /scheduled-transfers/hold',
   'POST /scheduled-transfers/bank',

@@ -34,7 +34,7 @@ import { useRouter } from "expo-router";
 
 const DISPLAY = { fontFamily: "Montserrat_900Black" } as const;
 const TIME_LOCK_KEY = ["time-lock"] as const;
-const STARTING: TimeLock = { fromUsd: 500, delaySeconds: 86_400 };
+const STARTING: TimeLock = { fromUsd: 500, delaySeconds: 300 };
 
 /**
  * The Consumer's own wait on large sends. Tightening it is instant; anything
@@ -242,7 +242,7 @@ function Hero() {
         weight="500"
         className="mt-2 max-w-[180px] text-[14px] leading-[20px] text-foreground/60"
       >
-        Large payments wait, so you can stop one you did not make.
+        Time to catch a mistake before a large payment goes.
       </Typography>
       <View className="absolute -bottom-3 -right-3">
         <Illustration name="verify" size={140} />

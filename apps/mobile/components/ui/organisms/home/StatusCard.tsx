@@ -48,8 +48,15 @@ export interface StatusCardProps {
   /** One line; the card does not wrap it. */
   subtitle: string;
   art: StatusArt;
+  /** Takes the art's place, and can hold controls of its own. */
+  aside?: (ignorePress: () => boolean) => React.ReactNode;
+  /** A small mark ahead of the title, such as a token's logo. */
+  mark?: React.ReactNode;
   onPress?: () => void;
 }
+
+/** Room for an aside: a control, a countdown, and the card's own margin. */
+const ASIDE_WIDTH = 154;
 
 /**
  * A banner's words and art, without its wash. The carousel keeps every wash in
@@ -59,10 +66,13 @@ export function StatusCardFace({
   title,
   subtitle,
   art,
+  aside,
+  mark,
 }: Omit<StatusCardProps, "onPress">) {
   const dark = DARK.has(art);
   return (
     <View className="flex-1 flex-row items-center pl-5 pr-4">
+      {mark ? <View className="pr-3">{mark}</View> : null}
       <View className="flex-1 pr-2">
         <Typography
           weight="500"
@@ -85,7 +95,9 @@ export function StatusCardFace({
           {subtitle}
         </Typography>
       </View>
-      {art === "plus" ? (
+      {aside ? (
+        <View style={{ width: ASIDE_WIDTH - 16 }} />
+      ) : art === "plus" ? (
         <View
           className="items-center justify-center"
           style={{ width: ART_WIDTH, height: STATUS_CARD_HEIGHT }}

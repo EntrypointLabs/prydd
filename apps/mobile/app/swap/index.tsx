@@ -31,13 +31,17 @@ import { getUsdcMint } from "@/utils/cluster";
 import {
   MIN_NAIRA,
   MIN_PAYOUT_NAIRA,
+  isNaira,
+  nairaCovering,
   nairaForUsdc,
   nairaSwapMode,
+  usdcCovering,
   usdcForNaira,
 } from "@/utils/nairaSwap";
 import {
   formatRawAmount,
   formatRawAmountShort,
+  formatRawCost,
   toAmountInput,
   toRawAmount,
   type SwapToken,
@@ -54,6 +58,13 @@ const SWITCH_MS = 320;
 /** How far, in points, one pill steps aside to let the other by. */
 const PASSING_ROOM = 56;
 
+/** What was typed, and the side and asset it was typed for. */
+interface Entry {
+  side: SwapSide;
+  mint: string;
+  amount: string;
+}
+
 /** The route survives the flag, so a deep link can still land here. */
 export default function SwapRoute() {
   const enabled = useFeature("swap");
@@ -67,9 +78,10 @@ export default function SwapRoute() {
 /**
  * Swap between the Consumer's assets.
  *
- * The keypad drives the "you pay" amount; the receive side stays blank until a
- * live price arrives, because showing a converted figure without a real rate
- * would be inventing a price the Consumer might act on.
+ * Either amount can be typed: what to pay, or what to end up with. The other
+ * side stays blank until a live price arrives, because showing a converted
+ * figure without a real rate would be inventing a price the Consumer might
+ * act on.
  */
 function SwapScreen() {
   const router = useRouter();
@@ -78,17 +90,23 @@ function SwapScreen() {
   const { tokens } = useBalances();
 
   const { pay: payToken, receive: receiveToken } = useSwapPair();
-  const [amount, setAmount] = useState("0");
+  const [entry, setEntry] = useState<Entry>({
+    side: "pay",
+    mint: payToken.mint,
+    amount: "0",
+  });
+  // Tapping the other amount moves the caret there and changes nothing else.
+  // The swap is only priced from that side once something is typed on it.
+  const [focus, setFocus] = useState<SwapSide>("pay");
 
   useEffect(() => {
     trackFlow("swap").started();
   }, []);
 
   // An amount belongs to the asset it was typed for: 5 SOL is not 5 USDC.
-  const [amountMint, setAmountMint] = useState(payToken.mint);
-  if (amountMint !== payToken.mint) {
-    setAmountMint(payToken.mint);
-    setAmount("0");
+  const typedToken = entry.side === "pay" ? payToken : receiveToken;
+  if (entry.mint !== typedToken.mint) {
+    setEntry({ side: entry.side, mint: typedToken.mint, amount: "0" });
   }
 
   // Switching the pair is shown, not just done: each pill travels to the
@@ -150,56 +168,73 @@ function SwapScreen() {
   // exact balance, to the last decimal place, whatever the label shows.
   const payBalance = formatRawAmountShort(heldRaw, payToken.decimals);
 
-  const amountRaw = useMemo(
-    () => toRawAmount(amount, payToken.decimals),
-    [amount, payToken.decimals]
-  );
-  // Compared as whole numbers of the smallest unit, so the full balance is
-  // within the balance and one unit more is not.
-  const withinBalance =
-    amountRaw !== "0" && BigInt(amountRaw) <= BigInt(heldRaw);
-
-  const payEverything = () => {
-    if (heldRaw === "0") return;
-    setAmount(toAmountInput(heldRaw, payToken.decimals));
-  };
-
   // Naira on one side makes this a bank deposit or a bank payout. Its price
   // is read through USDC, which is what the bank partners settle in.
   const mode = nairaSwapMode({ pay: payToken, receive: receiveToken });
   const usdcMint = getUsdcMint();
   const { data: rates } = useDisplayRates();
   const ngnPerUsd = rates?.perUsd.NGN ?? 0;
-  const nairaTyped = mode === "buy" ? Number(amount) || 0 : 0;
-  const buyUsdcRaw = mode === "buy" ? usdcForNaira(nairaTyped, ngnPerUsd) : "0";
+  const receiving = entry.side === "receive";
+  const nairaTyped = isNaira(typedToken) ? Number(entry.amount) || 0 : 0;
+  const typedRaw = isNaira(typedToken)
+    ? "0"
+    : toRawAmount(entry.amount, typedToken.decimals);
 
-  const priced =
-    mode === "buy"
-      ? {
-          inputMint: usdcMint,
-          outputMint: receiveToken.mint,
-          amountRaw: buyUsdcRaw,
-          enabled: receiveToken.mint !== usdcMint && buyUsdcRaw !== "0",
-        }
-      : mode === "sell"
-        ? {
-            inputMint: payToken.mint,
-            outputMint: usdcMint,
-            amountRaw,
-            enabled: payToken.mint !== usdcMint && amountRaw !== "0",
-          }
-        : {
-            inputMint: payToken.mint,
-            outputMint: receiveToken.mint,
-            amountRaw,
-            // Priced whether or not it can be afforded: what a trade is worth
-            // is worth knowing before topping up to make it.
-            enabled: amountRaw !== "0",
-          };
+  const priced = ((): Parameters<typeof useSwapQuote>[0] => {
+    if (mode === "buy") {
+      const asked = receiving ? typedRaw : usdcForNaira(nairaTyped, ngnPerUsd);
+      return {
+        inputMint: usdcMint,
+        outputMint: receiveToken.mint,
+        amountRaw: asked,
+        enabled: receiveToken.mint !== usdcMint && asked !== "0",
+      };
+    }
+    if (mode === "sell") {
+      const asked = receiving ? usdcCovering(nairaTyped, ngnPerUsd) : typedRaw;
+      return {
+        inputMint: payToken.mint,
+        outputMint: usdcMint,
+        amountRaw: asked,
+        enabled: payToken.mint !== usdcMint && asked !== "0",
+      };
+    }
+    return {
+      inputMint: payToken.mint,
+      outputMint: receiveToken.mint,
+      amountRaw: typedRaw,
+      // Priced whether or not it can be afforded: what a trade is worth is
+      // worth knowing before topping up to make it.
+      enabled: typedRaw !== "0",
+    };
+  })();
   const { quote, isLoading, error } = useSwapQuote({
     ...priced,
+    fixed: entry.side,
     fee: mode !== "sell",
   });
+  // USDC against naira is a rate, not a trade, so both sides are the same USDC.
+  const paidRaw =
+    !receiving || priced.inputMint === priced.outputMint
+      ? priced.amountRaw
+      : (quote?.amountInRaw ?? "0");
+  const naira =
+    mode === "buy" && receiving
+      ? nairaCovering(paidRaw, ngnPerUsd)
+      : nairaTyped;
+  // Compared as whole numbers of the smallest unit, so the full balance is
+  // within the balance and one unit more is not.
+  const withinBalance = paidRaw !== "0" && BigInt(paidRaw) <= BigInt(heldRaw);
+
+  const payEverything = () => {
+    if (heldRaw === "0") return;
+    setFocus("pay");
+    setEntry({
+      side: "pay",
+      mint: payToken.mint,
+      amount: toAmountInput(heldRaw, payToken.decimals),
+    });
+  };
 
   const { execute, isExecuting } = useExecuteSwap();
 
@@ -214,7 +249,9 @@ function SwapScreen() {
         amount_bucket:
           usdPrice == null
             ? undefined
-            : bucketAmount(Number(amount) * usdPrice),
+            : bucketAmount(
+                (Number(quote.amountInRaw) / 10 ** payToken.decimals) * usdPrice
+              ),
       }
     );
     if (outcome.status === "canceled") return;
@@ -226,44 +263,50 @@ function SwapScreen() {
     router.replace("/(tabs)");
   };
 
-  const sellUsdcRaw =
+  const sellNaira =
     mode !== "sell"
-      ? "0"
-      : payToken.mint === usdcMint
-        ? amountRaw
-        : (quote?.outAmountRaw ?? "0");
-  const sellNaira = nairaForUsdc(sellUsdcRaw, ngnPerUsd);
+      ? 0
+      : receiving
+        ? nairaTyped
+        : nairaForUsdc(
+            payToken.mint === usdcMint ? paidRaw : (quote?.outAmountRaw ?? "0"),
+            ngnPerUsd
+          );
 
-  let receiveDisplay = "0";
-  let estimated = false;
-  if (mode === "buy") {
-    const out =
-      receiveToken.mint === usdcMint
-        ? buyUsdcRaw
-        : (quote?.receiveAmountRaw ?? "0");
-    if (out !== "0") {
-      receiveDisplay = formatRawAmountShort(out, receiveToken.decimals);
-      estimated = true;
+  const shown = (side: SwapSide): { text: string; empty: boolean } => {
+    const token = sideToken(side);
+    const symbol = isNaira(token) ? "₦" : "";
+    if (side === entry.side) {
+      return { text: symbol + entry.amount, empty: entry.amount === "0" };
     }
-  } else if (mode === "sell") {
-    if (sellNaira > 0) {
-      receiveDisplay = sellNaira.toLocaleString("en-NG");
-      estimated = true;
+    const about = mode ? "≈ " : "";
+    let value = "0";
+    if (isNaira(token)) {
+      const amount = side === "pay" ? naira : sellNaira;
+      if (amount > 0) value = amount.toLocaleString("en-NG");
+    } else if (side === "pay") {
+      value = formatRawCost(paidRaw, token.decimals);
+    } else if (mode === "buy") {
+      const out =
+        token.mint === usdcMint ? paidRaw : (quote?.receiveAmountRaw ?? "0");
+      value = formatRawAmountShort(out, token.decimals);
+    } else if (quote) {
+      value = formatRawAmount(quote.receiveAmountRaw, token.decimals);
     }
-  } else if (quote) {
-    receiveDisplay = formatRawAmount(
-      quote.receiveAmountRaw,
-      receiveToken.decimals
-    );
-  }
+    return value === "0"
+      ? { text: "0", empty: true }
+      : { text: about + symbol + value, empty: false };
+  };
+  const pays = shown("pay");
+  const receives = shown("receive");
 
-  const overBalance = mode !== "buy" && amountRaw !== "0" && !withinBalance;
+  const overBalance = mode !== "buy" && paidRaw !== "0" && !withinBalance;
   const belowMinimum =
-    (mode === "buy" && nairaTyped > 0 && nairaTyped < MIN_NAIRA) ||
+    (mode === "buy" && naira > 0 && naira < MIN_NAIRA) ||
     (mode === "sell" && sellNaira > 0 && sellNaira < MIN_PAYOUT_NAIRA);
   const canReview =
     mode === "buy"
-      ? nairaTyped >= MIN_NAIRA && receiveDisplay !== "0"
+      ? naira >= MIN_NAIRA && !receives.empty
       : mode === "sell"
         ? withinBalance && sellNaira >= MIN_PAYOUT_NAIRA
         : withinBalance && !!quote;
@@ -283,25 +326,37 @@ function SwapScreen() {
     if (mode === "buy") {
       router.push({
         pathname: "/swap/fund",
-        params: { naira: String(nairaTyped) },
+        params: { naira: String(naira) },
       });
     } else if (mode === "sell") {
       router.push({
         pathname: "/swap/bank",
-        params: { amountRaw, naira: receiveDisplay },
+        params: {
+          amountRaw: paidRaw,
+          naira: sellNaira.toLocaleString("en-NG"),
+        },
       });
     }
   };
 
-  const press = (key: string) => {
-    if (key === "⌫") {
-      setAmount((a) => (a.length <= 1 ? "0" : a.slice(0, -1)));
-      return;
-    }
-    // Naira deposits are whole naira.
-    if (key === "." && (amount.includes(".") || mode === "buy")) return;
-    setAmount((a) => (a === "0" && key !== "." ? key : a + key));
-  };
+  const focusedToken = sideToken(focus);
+  // Naira moves in whole naira.
+  const wholeOnly = isNaira(focusedToken);
+  const press = (key: string) =>
+    setEntry((held) => {
+      const amount = held.side === focus ? held.amount : "0";
+      const next = { side: focus, mint: focusedToken.mint };
+      if (key === "⌫")
+        return {
+          ...next,
+          amount: amount.length <= 1 ? "0" : amount.slice(0, -1),
+        };
+      if (key === "." && (amount.includes(".") || wholeOnly)) return held;
+      return {
+        ...next,
+        amount: amount === "0" && key !== "." ? key : amount + key,
+      };
+    });
 
   const picker = useRef<BottomSheetModal>(null);
   const [picking, setPicking] = useState<SwapSide>("pay");
@@ -323,6 +378,7 @@ function SwapScreen() {
           You pay
         </Typography>
         <View
+          pointerEvents="box-none"
           className="z-10 flex-row items-center justify-between"
           onLayout={(event) => {
             payRowY.value = event.nativeEvent.layout.y;
@@ -330,12 +386,14 @@ function SwapScreen() {
           }}
         >
           <Amount
-            value={mode === "buy" ? `₦${amount}` : amount}
-            dimmed={amount === "0"}
+            value={pays.text}
+            dimmed={pays.empty}
             fadeFrom={rowWidth / 2}
-            typing
+            label="Amount you pay"
+            focused={focus === "pay"}
+            onFocus={() => setFocus("pay")}
           />
-          <View className="max-w-[55%]">
+          <PillSlot token={payToken}>
             <Animated.View style={upperPillStyle}>
               <TokenPill
                 token={sideToken(upperSide)}
@@ -343,7 +401,7 @@ function SwapScreen() {
                 onPress={() => choose(upperSide)}
               />
             </Animated.View>
-          </View>
+          </PillSlot>
         </View>
         <HapticPressable
           accessibilityRole="button"
@@ -390,21 +448,21 @@ function SwapScreen() {
           You receive
         </Typography>
         <View
+          pointerEvents="box-none"
           className="z-10 flex-row items-center justify-between"
           onLayout={(event) => {
             receiveRowY.value = event.nativeEvent.layout.y;
           }}
         >
           <Amount
-            value={
-              receiveDisplay === "0"
-                ? "0"
-                : `${estimated ? "≈ " : ""}${mode === "sell" ? "₦" : ""}${receiveDisplay}`
-            }
-            dimmed={receiveDisplay === "0"}
+            value={receives.text}
+            dimmed={receives.empty}
             fadeFrom={rowWidth / 2}
+            label="Amount you receive"
+            focused={focus === "receive"}
+            onFocus={() => setFocus("receive")}
           />
-          <View className="max-w-[55%]">
+          <PillSlot token={receiveToken}>
             <Animated.View style={lowerPillStyle}>
               <TokenPill
                 token={sideToken(lowerSide)}
@@ -412,7 +470,7 @@ function SwapScreen() {
                 onPress={() => choose(lowerSide)}
               />
             </Animated.View>
-          </View>
+          </PillSlot>
         </View>
 
         <View className="mt-1 h-5 justify-center">
@@ -421,23 +479,25 @@ function SwapScreen() {
               {error}
             </Typography>
           ) : isLoading ? (
-            <Typography variant="body" className="text-foreground/30">
+            <Typography variant="body" className="text-foreground/60">
               Finding the best price…
             </Typography>
-          ) : mode === "buy" && receiveDisplay !== "0" ? (
-            <Typography variant="body" className="text-foreground/30">
+          ) : mode === "buy" && !receives.empty ? (
+            <Typography variant="body" className="text-foreground/60">
               {receiveToken.mint === usdcMint
                 ? "At today's rate"
                 : "Final amount may differ slightly"}
             </Typography>
-          ) : mode === "sell" && receiveDisplay !== "0" ? (
-            <Typography variant="body" className="text-foreground/30">
-              Paid to a Nigerian bank account
+          ) : mode === "sell" && !receives.empty ? (
+            <Typography variant="body" className="text-foreground/60">
+              {receiving
+                ? "Before the bank transfer fee"
+                : "Paid to a Nigerian bank account"}
             </Typography>
           ) : quote && !mode ? (
-            <Typography variant="body" className="text-foreground/30">
+            <Typography variant="body" className="text-foreground/60">
               At least{" "}
-              {formatRawAmount(
+              {(receiving ? formatRawAmountShort : formatRawAmount)(
                 quote.minReceiveAmountRaw,
                 receiveToken.decimals
               )}{" "}
@@ -454,7 +514,7 @@ function SwapScreen() {
 
       <View className="mt-6 flex-row flex-wrap">
         {KEYS.map((key) =>
-          key === "." && mode === "buy" ? (
+          key === "." && wholeOnly ? (
             <View key={key} className="w-1/3" />
           ) : (
             <HapticPressable
@@ -523,19 +583,31 @@ function Amount({
   value,
   dimmed,
   fadeFrom,
-  typing = false,
+  label,
+  focused,
+  onFocus,
 }: {
   value: string;
   dimmed: boolean;
+  label: string;
   /** The side the keypad writes to, marked with a caret. */
-  typing?: boolean;
+  focused: boolean;
+  onFocus: () => void;
   /** Where the fade begins, in points from the left of the row. */
   fadeFrom: number;
 }) {
   const palette = usePalette();
 
   return (
-    <View className="mr-3 flex-1 flex-row items-center overflow-hidden">
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${value}`}
+      accessibilityState={{ selected: focused }}
+      onPress={onFocus}
+      feedback="selection"
+      scaleOnPress={false}
+      className="mr-3 flex-1 flex-row items-center overflow-hidden"
+    >
       <Typography
         weight="500"
         numberOfLines={1}
@@ -547,7 +619,7 @@ function Amount({
       >
         {value}
       </Typography>
-      {typing ? <Caret /> : null}
+      {focused ? <Caret /> : null}
       {fadeFrom > 0 ? (
         <View
           pointerEvents="none"
@@ -574,7 +646,36 @@ function Amount({
           </Svg>
         </View>
       ) : null}
-    </View>
+    </HapticPressable>
+  );
+}
+
+/**
+ * Where a row's pill sits. The pill inside may have travelled to the other
+ * row, so the room kept for it is the size of the pill that ends up here, and
+ * the slot itself takes no taps: it would sit over the one that arrived.
+ */
+function PillSlot({
+  token,
+  children,
+}: {
+  token: SwapToken;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="max-w-[55%] opacity-0"
+      >
+        <TokenPill token={token} label="" onPress={() => {}} />
+      </View>
+      <View pointerEvents="box-none" className="absolute right-0 max-w-[55%]">
+        {children}
+      </View>
+    </>
   );
 }
 

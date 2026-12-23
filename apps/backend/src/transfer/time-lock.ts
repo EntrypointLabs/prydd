@@ -5,7 +5,7 @@ import { DbService } from '../db/db.service';
 import { sendTimeLocks } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 
-export const HOLD_SECONDS = [3_600, 21_600, 86_400] as const;
+export const HOLD_SECONDS = [300, 480, 900, 1_800, 3_600] as const;
 export const LOCK_FROM_USD = [0, 100, 500, 1_000] as const;
 
 /** How long the Consumer has to notice, and undo, a lock being weakened. */
@@ -21,6 +21,14 @@ export interface TimeLockState {
   lock: TimeLock | null;
   /** A weaker setting on its way in. A null `lock` means turning it off. */
   pending: { lock: TimeLock | null; at: string } | null;
+}
+
+/** "5 minutes", "1 hour", rounded up so it never promises less than the wait. */
+export function waitPhrase(seconds: number): string {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  const [count, unit] =
+    minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
 type LockRow = typeof sendTimeLocks.$inferSelect;

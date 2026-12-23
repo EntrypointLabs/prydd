@@ -1,6 +1,8 @@
 import { useRouter } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useAccount } from "@/hooks/useAccount";
+import { HELD_KEY } from "@/hooks/useHeldPayments";
 import { useScheduleSigning } from "@/hooks/useScheduled";
 import type { SendStart } from "@/hooks/useSendExecutor";
 import { apiClient } from "@/utils/apiClient";
@@ -10,6 +12,7 @@ import { sendRefusal } from "@/utils/sendRefusal";
 const SOMETHING_WRONG = "Something went wrong. Nothing has been sent.";
 /** The backend drops a prepared payment nobody signed within an hour. */
 const REUSE_FOR_MS = 30 * 60 * 1000;
+const SHOW_WITHIN_MS = 1_500;
 
 export interface HeldSend {
   toAddress: string;
@@ -31,9 +34,10 @@ let unsettled: {
   runs: UnsignedRuns;
 } | null = null;
 
-/** Sends that wait before they go out, and open on the page that stops them. */
+/** Sends that wait before they go out. Home then shows the wait. */
 export function useHeldSend() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data: account } = useAccount();
   const { approve, cancel } = useScheduleSigning();
 
@@ -83,7 +87,12 @@ export function useHeldSend() {
       return { status: "failed", reason: outcome.reason };
     if (outcome.status === "cancelled") return { status: "cancelled" };
     unsettled = null;
-    router.push(`/scheduled/${runs.scheduleId}`);
+    // On Home by the time the sheet is out of the way, network allowing.
+    await Promise.race([
+      queryClient.refetchQueries({ queryKey: HELD_KEY }),
+      new Promise((resolve) => setTimeout(resolve, SHOW_WITHIN_MS)),
+    ]);
+    router.navigate("/(tabs)");
     return { status: "sending" };
   };
 
