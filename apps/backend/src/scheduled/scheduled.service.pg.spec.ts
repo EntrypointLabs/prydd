@@ -163,6 +163,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let refuseReserve: boolean;
   let lockSeconds: number | null;
   let leavingSoon: (Leaving | null)[];
+  let whileCounting: (() => Promise<void>) | undefined;
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
 
@@ -278,6 +279,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     } as TokenPriceProvider;
     lockSeconds = null;
     leavingSoon = [];
+    whileCounting = undefined;
     const limits = {
       timeLockAllowance: () =>
         Promise.resolve(
@@ -285,16 +287,19 @@ describePg('ScheduledTransfersService (Postgres)', () => {
             ? null
             : { delaySeconds: lockSeconds, leftUsd: 0 },
         ),
-      waitFromApproval: (
+      waitFromApproval: async (
         _tx: unknown,
         _userId: string,
         _intent: string,
         leavingWithin: (ms: number) => Leaving | null,
       ) => {
-        if (lockSeconds === null) return Promise.resolve(null);
+        if (lockSeconds === null) return null;
         const leaving = leavingWithin(lockSeconds * 1000);
         leavingSoon.push(leaving);
-        return Promise.resolve(leaving?.fresh === 0 ? null : lockSeconds);
+        const meanwhile = whileCounting;
+        whileCounting = undefined;
+        await meanwhile?.();
+        return leaving?.fresh === 0 ? null : lockSeconds;
       },
       reserve: (_: string, send: { opensAccount: boolean }) => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
@@ -1310,6 +1315,41 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     await expect(service.retry('ada', first.id)).resolves.toEqual({
       status: 'sending',
     });
+  });
+
+  it('shows a payment being sent again to an approval that comes at the same moment', async () => {
+    const created = await create('daily');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() + interval '1 hour' WHERE sequence < 2`,
+    );
+    const [first, second] = created.runs;
+    const approveOne = (run: typeof first) =>
+      service.approve('ada', created.scheduleId, [
+        { runId: run.id, signedTxBase64: sign(run.unsignedTxBase64) },
+      ]);
+    await approveOne(first);
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET status = 'failed', signature = NULL, due_at = now(), approved_at = now() - interval '25 hours' WHERE id = $1`,
+      [first.id],
+    );
+    lockSeconds = 86_400;
+    let approval: Promise<unknown> | undefined;
+    whileCounting = async () => {
+      approval = approveOne(second);
+      for (let queued = 0; queued === 0; ) {
+        const { rows } = await pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        queued = rows[0].n;
+      }
+    };
+    await service.retry('ada', first.id);
+    await approval;
+    expect(leavingSoon).toEqual([
+      { fresh: 0, committed: 0 },
+      { fresh: 1_000, committed: 1_000 },
+    ]);
   });
 
   it('leaves a schedule alone that already starts later than the wait', async () => {

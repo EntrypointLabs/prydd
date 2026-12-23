@@ -1305,7 +1305,7 @@ export class ScheduledTransfersService {
 
     for (const { run } of due) {
       try {
-        const claimed = await this.claimForSending(run, 'approved');
+        const claimed = await this.claimForSending(run);
         if (claimed) await this.sendRun(claimed.run, claimed.schedule);
       } catch (err) {
         this.logger.warn(
@@ -1318,7 +1318,6 @@ export class ScheduledTransfersService {
   /** Null when the run or its schedule moved on before it could be claimed. */
   private claimForSending(
     run: Pick<RunRow, 'id' | 'scheduleId'>,
-    from: 'approved' | 'failed',
   ): Promise<{ run: RunRow; schedule: ScheduleRow } | null> {
     return this.withSchedule(run.scheduleId, async (tx, schedule) => {
       if (schedule.status !== 'active') return null;
@@ -1328,7 +1327,7 @@ export class ScheduledTransfersService {
         .where(
           and(
             eq(scheduledTransferRuns.id, run.id),
-            eq(scheduledTransferRuns.status, from),
+            eq(scheduledTransferRuns.status, 'approved'),
           ),
         )
         .returning();
@@ -1541,55 +1540,67 @@ export class ScheduledTransfersService {
       row.schedule.holdSeconds === null && mint && amountRaw
         ? await this.valueOf(mint, amountRaw, decimals)
         : null;
-    const putOff = await this.withSchedule(
+    // Counted and claimed at once: an approval in between would not see this
+    // run as going out, and would count the day without it.
+    const next = await this.withSchedule(
       row.schedule.id,
       async (tx, schedule) => {
-        if (schedule.status !== 'active' || schedule.holdSeconds !== null)
-          return null;
+        if (schedule.status !== 'active') return null;
         const runs = await this.runsOf(schedule.id, tx);
         const run = runs.find((r) => r.id === runId && r.status === 'failed');
         if (!run) return null;
         const now = new Date();
         const waited = now.getTime() - (run.approvedAt ?? now).getTime();
-        const wait = await this.waitFor(tx, schedule, {
-          // As if approved now, less the time it has waited already.
-          going: [{ ...run, dueAt: new Date(now.getTime() + waited) }],
-          runs,
-          usdValue,
-          now,
-        });
-        if (wait === null) return null;
-        const goesOutAt = new Date(now.getTime() + wait * 1000 - waited);
-        await tx
+        const wait =
+          schedule.holdSeconds === null
+            ? await this.waitFor(tx, schedule, {
+                // As if approved now, less the time it has waited already.
+                going: [{ ...run, dueAt: new Date(now.getTime() + waited) }],
+                runs,
+                usdValue,
+                now,
+              })
+            : null;
+        const goesOutAt =
+          wait === null
+            ? undefined
+            : new Date(now.getTime() + wait * 1000 - waited);
+        const [claimed] = await tx
           .update(scheduledTransferRuns)
-          .set({
-            status: 'approved',
-            failureReason: null,
-            dueAt: goesOutAt,
-            updatedAt: now,
-          })
-          .where(eq(scheduledTransferRuns.id, runId));
-        if (schedule.repeat === 'once')
+          .set(
+            goesOutAt
+              ? {
+                  status: 'approved',
+                  failureReason: null,
+                  dueAt: goesOutAt,
+                  updatedAt: now,
+                }
+              : { status: 'sending', updatedAt: now },
+          )
+          .where(eq(scheduledTransferRuns.id, runId))
+          .returning();
+        if (goesOutAt && schedule.repeat === 'once')
           await tx
             .update(scheduledTransfers)
             .set({ startsAt: goesOutAt })
             .where(eq(scheduledTransfers.id, schedule.id));
-        return { seconds: wait - waited / 1000 };
+        return {
+          run: claimed,
+          schedule,
+          waitSeconds: wait === null ? null : wait - waited / 1000,
+        };
       },
     );
-    if (putOff) {
+    if (next && next.waitSeconds !== null) {
       await this.tellItWaits(
         userId,
         row.schedule.id,
         recipientLabel,
-        putOff.seconds,
+        next.waitSeconds,
       );
-      return { status: 'approved' };
-    }
-    const claimed = await this.claimForSending(row.run, 'failed');
-    if (claimed) {
+    } else if (next) {
       try {
-        await this.sendRun(claimed.run, claimed.schedule);
+        await this.sendRun(next.run, next.schedule);
       } catch (err) {
         this.logger.warn(
           `scheduled.send_interrupted run=${runId}: ${messageOf(err)}`,
