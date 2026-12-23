@@ -1,0 +1,40 @@
+{
+  "variant": "bright",
+  "tweet": "New on Prydd:\n\nPrydd Plus is live, unlocked after your first $100 spent\n10 free transfers a day for Plus members\nHalf the swap fee for Plus members\nChristmas and Plus app icons\nHoliday updates for Christmas and New Year",
+  "cards": [
+    {
+      "slot": "a",
+      "title": ["More free", "transfers"],
+      "body": "Plus members get 10 free sends a day.",
+      "art": "../../../apps/mobile/assets/illustrations/limit.webp"
+    },
+    {
+      "slot": "b",
+      "title": ["Half the", "swap fee"],
+      "body": "Plus members pay 0.25% on swaps.",
+      "pill": "Plus swap fee"
+    },
+    {
+      "slot": "hero",
+      "title": ["Prydd Plus", "is live"],
+      "body": "Spend your first $100 and unlock it for good.",
+      "art": "../../../apps/mobile/assets/illustrations/grow.webp"
+    },
+    {
+      "slot": "c",
+      "title": ["Christmas", "app icons"],
+      "body": "Snow and Santa are free for everyone.",
+      "art": "../../../apps/mobile/assets/illustrations/invite.webp"
+    },
+    {
+      "slot": "d",
+      "title": ["Holiday", "updates"],
+      "body": "Christmas and New Year notes from Prydd.",
+      "chips": [
+        { "label": "Dec 25", "addr": "Merry Christmas" },
+        { "label": "Jan 1", "addr": "Happy New Year" }
+      ],
+      "ghost": "2027"
+    }
+  ]
+}
