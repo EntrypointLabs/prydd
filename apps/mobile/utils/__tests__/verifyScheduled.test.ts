@@ -5,6 +5,7 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import {
   associatedTokenAddress,
   buildCloseNonce,
@@ -15,6 +16,7 @@ import {
   wrapWithNonce,
 } from "@prydd/smart-account";
 
+import { getUsdcMint } from "@/utils/cluster";
 import {
   checkNonceClose,
   checkPayment,
@@ -23,7 +25,7 @@ import {
   checkSpend,
 } from "@/utils/verifyTransaction";
 
-const USDC = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const USDC = new PublicKey(getUsdcMint());
 const addresses = deriveAccountAddresses(11n);
 const vault = addresses.vault.toBase58();
 const feePayer = Keypair.generate().publicKey;
@@ -138,6 +140,74 @@ describe("checkScheduledRun", () => {
     expect(
       checkScheduledRun(compile([spend(100_000_000n, 500_000n)]), expected)
     ).toBe("it is not a scheduled payment");
+  });
+});
+
+describe("a new recipient fee", () => {
+  const token = associatedTokenAddress(destination, USDC, TOKEN_PROGRAM_ID);
+  const opening = (fee: bigint, on = nonce) =>
+    compile(
+      wrapWithNonce({
+        nonce: on,
+        authority: primary,
+        reclaimer: feePayer,
+        inner: [
+          createAssociatedTokenAccountIdempotentInstruction(
+            feePayer,
+            token,
+            destination,
+            USDC
+          ),
+          spend(100_000_000n, fee),
+        ],
+      })
+    );
+
+  it("is accepted on the payment that opens the account", () => {
+    expect(
+      checkScheduledRun(opening(600_000n), {
+        ...expected,
+        openingFeeRaw: "100000",
+      })
+    ).toBeNull();
+  });
+
+  it("is refused above the fixed price, or when it was not shown", () => {
+    expect(
+      checkScheduledRun(opening(700_000n), {
+        ...expected,
+        openingFeeRaw: "200000",
+      })
+    ).toBe("it charges too much for a new recipient");
+    expect(checkScheduledRun(opening(600_000n), expected)).not.toBeNull();
+  });
+
+  it("is charged once in a batch", () => {
+    const other = Keypair.generate().publicKey;
+    const first = {
+      id: "a",
+      unsignedTxBase64: opening(600_000n),
+      openingFeeRaw: "100000",
+    };
+    const second = {
+      id: "b",
+      unsignedTxBase64: scheduledRun(undefined, undefined, undefined, other),
+    };
+    expect(checkScheduledBatch([first, second], 2, expected)).toBeNull();
+    expect(
+      checkScheduledBatch(
+        [
+          first,
+          {
+            id: "b",
+            unsignedTxBase64: opening(600_000n, other),
+            openingFeeRaw: "100000",
+          },
+        ],
+        2,
+        expected
+      )
+    ).toBe("it charges for a new recipient more than once");
   });
 });
 

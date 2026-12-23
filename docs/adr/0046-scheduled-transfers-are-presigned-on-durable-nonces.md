@@ -35,7 +35,7 @@ Chosen option: **Model A**, shipped now. Model B is the follow-up for schedules 
 
 - **Batch.** One approval signs the next run of payments: daily 30, weekly 12, monthly 12, once 1. When 7, 2 or 1 are left (daily, weekly, monthly) the Consumer gets a push to approve the next batch with one Face ID.
 - **Nonce per payment.** Prydd's fee wallet opens one nonce account per payment and pays its rent. Each payment is `[AdvanceNonce, compute price, (open recipient account), Spend with fee, NonceAuthorize to Prydd]`, compiled with the nonce value as its blockhash and Prydd's fee wallet as fee payer.
-- **Signing.** The phone reads every payment back before signing (`checkScheduledBatch`): as many payments as the screen said, no two on one nonce, and for each the vault, recipient, token, amount, a fee no higher than 0.5% capped at $5, and a nonce whose authority is the Consumer's S1. Then S2 signs them all behind one biometric (one `LAContext` on iOS, one prompt on a time-bound Android key; an older per-use Android key prompts once per payment) and S1 signs each silently.
+- **Signing.** The phone reads every payment back before signing (`checkScheduledBatch`): as many payments as the screen said, no two on one nonce, and for each the vault, recipient, token, amount, a fee no higher than the one on screen, and a nonce whose authority is the Consumer's S1. Then S2 signs them all behind one biometric (one `LAContext` on iOS, one prompt on a time-bound Android key; an older per-use Android key prompts once per payment) and S1 signs each silently.
 - **Hand-over.** The signed payments are saved first. Then Prydd makes S1 the authority of each nonce, so only the Consumer can void it. A hand-over that stops part-way is finished by the minute job, and a payment is not sent before its own nonce has moved.
 - **Sending.** On the date Prydd adds the fee payer signature, saves the signature, simulates, and broadcasts. The payment shows as sending until the chain confirms it, and the same transaction is broadcast again if it was dropped: its nonce lets it land at most once. One that fails on chain has used up its nonce value and needs a new approval. The payment's last instruction gives the nonce back to Prydd, which closes it in a later transaction and recovers the rent.
 - **Cancel.** The backend stops the schedule at once, and a cancelled schedule can no longer be approved or retried. For each nonce S1 holds, including those of failed payments and one still on its way, the phone signs a single withdraw of the whole balance to Prydd's fee wallet (silently, through Privy), which makes the payment impossible to send and returns the rent.
@@ -45,6 +45,8 @@ Chosen option: **Model A**, shipped now. Model B is the follow-up for schedules 
 ### Fee
 
 0.5% of each payment, capped at $5, added on top, paid to Prydd in the same token (SOL pays SOL directly to the fee wallet). It covers the nonce rent Prydd fronts and the broadcast fees, with a margin.
+
+A recipient with no account for the token costs $0.10 more, once. The first payment carries it and opens the account in the same transaction, so the rent is never fronted and no payment waits on a daily limit. If the recipient closes that account later, Prydd reopens it within the daily allowance for new recipients; past that, the payment is approved again with the fee in it.
 
 ### Naira bank schedules
 

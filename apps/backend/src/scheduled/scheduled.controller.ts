@@ -45,8 +45,8 @@ export class ScheduledTransfersController {
   }
 
   @Get('fee')
-  async fee(@Query(new ZodValidationPipe(FeeQuerySchema)) query: FeeQuery) {
-    return { feeRaw: await this.scheduled.fee(query.mint, query.amountRaw) };
+  fee(@Query(new ZodValidationPipe(FeeQuerySchema)) query: FeeQuery) {
+    return this.scheduled.quote(query);
   }
 
   @Get('held')

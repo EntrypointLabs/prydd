@@ -6,7 +6,7 @@ import { HELD_KEY } from "@/hooks/useHeldPayments";
 import { useScheduleSigning } from "@/hooks/useScheduled";
 import type { SendStart } from "@/hooks/useSendExecutor";
 import { apiClient } from "@/utils/apiClient";
-import type { UnsignedRuns } from "@/utils/scheduled";
+import { openingFeeOf, type UnsignedRuns } from "@/utils/scheduled";
 import { sendRefusal } from "@/utils/sendRefusal";
 
 const SOMETHING_WRONG = "Something went wrong. Nothing has been sent.";
@@ -20,6 +20,8 @@ export interface HeldSend {
   mint: string;
   amountRaw: string;
   delaySeconds: number;
+  /** Taken out of the amount to open the recipient's account. */
+  openingFeeRaw: string;
 }
 
 /**
@@ -55,6 +57,7 @@ export function useHeldSend() {
       send.mint,
       send.amountRaw,
       send.delaySeconds,
+      send.openingFeeRaw,
     ].join(":");
     try {
       const reusable =
@@ -77,6 +80,7 @@ export function useHeldSend() {
     const { runs } = unsettled;
     const outcome = await approve(runs, {
       ...send,
+      amountRaw: (BigInt(send.amountRaw) - openingFeeOf(runs.runs)).toString(),
       feeRaw: "0",
       count: 1,
     });

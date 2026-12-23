@@ -220,17 +220,17 @@ function CryptoAmountStep({
 
   const footnoteOn = (amount: string, terms: SendTerms): string | null => {
     const wait = waitOn(amount, terms);
-    if (wait)
-      return `Your time lock holds it for ${waitLabel(wait)}. You can cancel until then.`;
-    return terms.feeRaw > 0n ? noteOn(amount, terms) : null;
+    const fee = terms.feeRaw > 0n ? noteOn(amount, terms) : null;
+    if (!wait) return fee;
+    const hold = `Your time lock holds it for ${waitLabel(wait)}. You can cancel until then.`;
+    return fee ? `${hold} ${fee}` : hold;
   };
 
   /** What this send comes with, said where the amount is typed. */
   const noteOn = (amount: string, terms: SendTerms | null): string | null => {
     // A schedule charges its own fee, shown on its review.
     if (!terms || onSchedule) return null;
-    // A payment that waits is free.
-    if (terms.feeRaw === 0n || waitOn(amount, terms))
+    if (terms.feeRaw === 0n)
       return terms.history.paidBefore === false
         ? "This is your first send to this address."
         : null;
@@ -264,6 +264,7 @@ function CryptoAmountStep({
           mint: token.mint,
           amountRaw: toRawAmount(amount, token.decimals),
           delaySeconds: wait,
+          openingFeeRaw: terms.feeRaw.toString(),
         })
       : await sendNow(amount, terms);
     // A refusal can mean the fee or the time lock moved since it was read.
@@ -373,7 +374,7 @@ function CryptoAmountStep({
             // A scheduled payment is paid from the balance on its date, not today's.
             if (onSchedule) return "ready";
             if (raw > heldRaw) return "error";
-            return raw > feeRaw || waitOn(amount, shown) ? "ready" : "idle";
+            return raw > feeRaw ? "ready" : "idle";
           }}
           noteFor={(amount) => noteOn(amount, shown)}
           waitFor={(amount) => waitOn(amount, shown)}

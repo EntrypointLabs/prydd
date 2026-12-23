@@ -38,7 +38,7 @@ export function chargedFor(member: boolean): FeeLine[] {
     },
     {
       label: "Scheduled transfer",
-      detail: "On top of each payment, and never more than $5.",
+      detail: `On top of each payment, never more than $5. Someone new adds ${usdc(NEW_RECIPIENT_FEE_RAW)} once.`,
       icon: require("@/assets/icons/notification.png"),
       standard: percent(SCHEDULED_FEE_BPS),
     },

@@ -32,6 +32,7 @@ import type { FiatOrder } from "@/utils/fiat";
 import { sendUntilAnswered } from "@/utils/scheduledRequests";
 import { sendRefusal } from "@/utils/sendRefusal";
 import {
+  openingFeeOf,
   countOfPayments,
   nextAction,
   paymentsToApprove,
@@ -78,9 +79,9 @@ export default function ScheduleScreen() {
 }
 
 /** Asks again when what was prepared is not the number on the button. */
-function confirmCount(count: number): Promise<boolean> {
+function confirmCount(count: number, note?: string): Promise<boolean> {
   return new Promise((resolve) =>
-    Alert.alert(`Approve ${countOfPayments(count)}?`, undefined, [
+    Alert.alert(`Approve ${countOfPayments(count)}?`, note, [
       { text: "Not now", style: "cancel", onPress: () => resolve(false) },
       { text: "Approve", onPress: () => resolve(true) },
     ])
@@ -142,12 +143,19 @@ function ScheduleDetail({
         prepared.runs.length,
         RUNS_PER_APPROVAL[schedule.repeat]
       );
-      if (count !== toApprove && !(await confirmCount(count))) return null;
+      const opening = openingFeeOf(prepared.runs);
+      const note =
+        opening > 0n
+          ? `The first one also pays a ${money(opening)} new recipient fee, because ${first} needs a new account for this token.`
+          : undefined;
+      if ((note || count !== toApprove) && !(await confirmCount(count, note)))
+        return null;
       const outcome = await approve(prepared, {
         toAddress: schedule.toAddress ?? "",
         mint: schedule.mint ?? "",
         amountRaw: schedule.amountRaw ?? "0",
         feeRaw: schedule.feeRaw ?? "0",
+        openingFeeRaw: opening.toString(),
         count,
       });
       return "reason" in outcome ? outcome.reason : null;
@@ -260,6 +268,7 @@ function ScheduleDetail({
       },
     }[action.kind];
 
+  const opening = openingFeeOf(schedule.runs);
   const upcoming = schedule.runs.filter((r) =>
     ["approved", "sending", "due", "needs_reapproval", "failed"].includes(
       r.status
@@ -342,13 +351,31 @@ function ScheduleDetail({
         {wallet ? (
           <>
             <StackedLine
-              label="You send exactly"
-              value={money(BigInt(wallet.amountRaw) + BigInt(wallet.feeRaw))}
+              label={
+                schedule.repeat === "once"
+                  ? "You send exactly"
+                  : "You send each time"
+              }
+              value={money(
+                BigInt(wallet.amountRaw) +
+                  BigInt(wallet.feeRaw) +
+                  (schedule.repeat === "once" ? opening : 0n)
+              )}
             />
             <StackedLine
               label="Fee (0.5%, at most $5)"
               value={money(BigInt(wallet.feeRaw))}
             />
+            {opening > 0n ? (
+              <StackedLine
+                label={
+                  schedule.repeat === "once"
+                    ? "New recipient fee"
+                    : "New recipient, first time only"
+                }
+                value={money(opening)}
+              />
+            ) : null}
             <StackedLine label={`${first} gets exactly`} value={amount} />
           </>
         ) : (

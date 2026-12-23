@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { tokenAmount, useSymbolOf } from "@/components/scheduled/ScheduleParts";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAccount } from "@/hooks/useAccount";
 import { SCHEDULES_KEY, useScheduleSigning } from "@/hooks/useScheduled";
@@ -11,6 +12,7 @@ import {
   readHeldPayments,
   type HeldPayment,
 } from "@/utils/heldPayments";
+import { openingFeeOf } from "@/utils/scheduled";
 import { sendRefusal } from "@/utils/sendRefusal";
 import { showToast } from "@/utils/toast";
 
@@ -48,7 +50,21 @@ export function useHeldPayments() {
 const CANCEL_FAILED = "We could not cancel it. Check your connection.";
 const SOMETHING_WRONG = "Something went wrong. Try again.";
 
+function agreesToFee(fee: string): Promise<boolean> {
+  return new Promise((resolve) =>
+    Alert.alert(
+      `Send with a ${fee} fee?`,
+      "They need a new account for this token. The fee is on top of what you send.",
+      [
+        { text: "Not now", style: "cancel", onPress: () => resolve(false) },
+        { text: "Send", onPress: () => resolve(true) },
+      ]
+    )
+  );
+}
+
 export function useHeldPaymentActions() {
+  const symbolOf = useSymbolOf();
   const queryClient = useQueryClient();
   const { approve, cancel } = useScheduleSigning();
   const [busy, setBusy] = useState<"cancel" | "send" | null>(null);
@@ -98,10 +114,23 @@ export function useHeldPaymentActions() {
           await apiClient.retryScheduledRun(payment.runId);
           return;
         }
-        const outcome = await approve(
-          await apiClient.extendSchedule(payment.id),
-          { ...payment, feeRaw: "0", count: 1 }
-        );
+        const prepared = await apiClient.extendSchedule(payment.id);
+        const openingFee = openingFeeOf(prepared.runs);
+        if (openingFee > 0n) {
+          const fee = tokenAmount(
+            openingFee,
+            payment.mint,
+            payment.decimals,
+            symbolOf(payment.mint)
+          );
+          if (!(await agreesToFee(fee))) return;
+        }
+        const outcome = await approve(prepared, {
+          ...payment,
+          feeRaw: "0",
+          openingFeeRaw: openingFee.toString(),
+          count: 1,
+        });
         if ("reason" in outcome) Alert.alert(outcome.reason);
       } catch (error) {
         Alert.alert(sendRefusal(error) ?? SOMETHING_WRONG);

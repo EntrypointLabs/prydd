@@ -21,7 +21,7 @@ import { IS_MAINNET } from "@/utils/cluster";
 import { SEED_DEMO } from "@/utils/devSeed";
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { sendUntilAnswered } from "@/utils/scheduledRequests";
-import type { UnsignedRuns } from "@/utils/scheduled";
+import { openingFeeOf, type UnsignedRuns } from "@/utils/scheduled";
 
 const SENDING_POLL_MS = 10_000;
 /** The most closes one request takes. */
@@ -63,6 +63,8 @@ export interface ReviewedPayment {
   mint: string;
   amountRaw: string;
   feeRaw: string;
+  /** What they agreed to pay once to open the recipient's account. */
+  openingFeeRaw: string;
   /** How many payments they were told this approves. */
   count: number;
 }
@@ -91,7 +93,10 @@ export function useScheduleSigning() {
       if (!wallet || !account) {
         return { status: "failed", reason: "Your Account is not ready yet." };
       }
-      if (prepared.feeRaw !== reviewed.feeRaw) {
+      if (
+        prepared.feeRaw !== reviewed.feeRaw ||
+        openingFeeOf(prepared.runs) > BigInt(reviewed.openingFeeRaw)
+      ) {
         return {
           status: "failed",
           reason: "The fee changed. Check it and try again.",

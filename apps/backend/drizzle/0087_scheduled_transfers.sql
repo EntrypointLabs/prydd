@@ -12,6 +12,7 @@ CREATE TABLE "scheduled_transfer_runs" (
 	"transfer_id" text,
 	"fiat_order_id" text,
 	"failure_reason" text,
+	"opening_fee_raw" text,
 	"rent_reclaimed_at" timestamp with time zone,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL

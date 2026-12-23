@@ -107,6 +107,7 @@ import {
   type TimeLockState,
 } from "@/utils/timeLock";
 import {
+  type ScheduleFees,
   ClosesSchema,
   ScheduleSchema,
   UnsignedRunsSchema,
@@ -2533,17 +2534,30 @@ class BackendClient {
   }
 
   /** What each payment of a schedule costs on top of it, in the same token. */
-  async scheduledTransferFee(mint: string, amountRaw: string) {
+  async scheduledTransferFee(
+    mint: string,
+    amountRaw: string,
+    toAddress: string
+  ): Promise<ScheduleFees> {
     if (SEED_DEMO) {
       const fee = (BigInt(amountRaw) * 50n) / 10_000n;
-      return fee > 5_000_000n ? 5_000_000n : fee;
+      return {
+        feeRaw: fee > 5_000_000n ? 5_000_000n : fee,
+        openingFeeRaw: 100_000n,
+      };
     }
-    const query = new URLSearchParams({ mint, amountRaw });
-    const raw = await this.request<unknown>(
-      `/scheduled-transfers/fee?${query}`,
-      { auth: true }
-    );
-    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+    const query = new URLSearchParams({ mint, amountRaw, toAddress });
+    const fees = z
+      .object({ feeRaw: z.string(), openingFeeRaw: z.string() })
+      .parse(
+        await this.request<unknown>(`/scheduled-transfers/fee?${query}`, {
+          auth: true,
+        })
+      );
+    return {
+      feeRaw: BigInt(fees.feeRaw),
+      openingFeeRaw: BigInt(fees.openingFeeRaw),
+    };
   }
 
   async createWalletSchedule(input: {
@@ -2554,6 +2568,7 @@ class BackendClient {
     repeat: Repeat;
     startsAt: string;
     timeZone: string;
+    openingFeeRaw: string;
   }) {
     return UnsignedRunsSchema.parse(
       await this.request<unknown>("/scheduled-transfers", {
@@ -2571,6 +2586,7 @@ class BackendClient {
     mint: string;
     amountRaw: string;
     delaySeconds: number;
+    openingFeeRaw: string;
   }) {
     if (SEED_DEMO) return seedHoldSend(input);
     return UnsignedRunsSchema.parse(

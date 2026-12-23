@@ -210,36 +210,33 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('ada')).resolves.toBeUndefined();
   });
 
-  it('counts each account a schedule opens again, and the first only once', async () => {
-    const open = (intentId: string, coveredBy?: string) =>
-      service.reserveOpening('ada', {
-        intentId,
-        destination: 'fresh',
-        coveredBy,
-      });
+  const open = (setupIntentId: string) =>
+    service.reserveOpening('ada', {
+      intentId: `opening-${++n}`,
+      destination: 'fresh',
+      setupIntentId,
+    });
+
+  it('counts every account a schedule opens, the setup standing for one', async () => {
     await send('ada', true, 'fresh', 'setup');
-    await open('run-0', 'setup');
-    for (let i = 1; i < SEND_LIMITS.newRecipientsPerDay; i++) {
-      await open(`run-${i}`);
-      await open(`run-${i}`);
-    }
-    await expect(open('run-late')).rejects.toMatchObject(
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++)
+      await open('setup');
+    await expect(open('setup')).rejects.toMatchObject(
       code('NEW_RECIPIENT_LIMIT'),
     );
-    await expect(open('run-0', 'setup')).resolves.toBeUndefined();
+    await aMomentLater();
+    await expect(send('ada')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
   });
 
-  it('does not let a setup that opened nothing cover an opening', async () => {
+  it('gives no opening to a setup that did not count one', async () => {
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await aMomentLater();
     await send('ada', false, 'fresh', 'setup');
-    await service.reserveOpening('ada', {
-      intentId: 'run-0',
-      destination: 'fresh',
-      coveredBy: 'setup',
-    });
-    const { rows } = await pool.query(
-      `SELECT intent_id FROM sponsored_sends WHERE opens_account`,
+    await expect(open('setup')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
     );
-    expect(rows).toEqual([{ intent_id: 'run-0' }]);
   });
 
   it('stops one person opening more nonces than a day allows', async () => {
