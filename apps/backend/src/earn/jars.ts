@@ -30,6 +30,8 @@ export interface JarMove {
   /** Shares a redemption takes, from its quote, before it confirms. */
   inputAmountRaw?: string | null;
   confirmedAt: Date | null;
+  /** The chain slot it landed in, since several can share a second. */
+  slot?: number | null;
   createdAt: Date;
 }
 
@@ -53,7 +55,8 @@ export function jarHoldings(moves: JarMove[]): JarHoldings {
     .sort(
       (a, b) =>
         (a.confirmedAt ?? a.createdAt).getTime() -
-        (b.confirmedAt ?? b.createdAt).getTime(),
+          (b.confirmedAt ?? b.createdAt).getTime() ||
+        (a.slot ?? 0) - (b.slot ?? 0),
     );
   let shares = 0n,
     principal = 0n;

@@ -51,6 +51,11 @@ class MemoryPrepared implements PreparedTxStore {
     this.store.set(key, value);
     return Promise.resolve();
   }
+  claim<T>(key: string, value: T): Promise<boolean> {
+    if (this.store.has(key)) return Promise.resolve(false);
+    this.store.set(key, value);
+    return Promise.resolve(true);
+  }
   get<T>(key: string): Promise<T | null> {
     return Promise.resolve(
       structuredClone((this.store.get(key) as T | undefined) ?? null),
@@ -1590,6 +1595,27 @@ describe('Jars inside Earn', () => {
         jarId: JAR,
       }),
     ).rejects.toThrow('Amount exceeds your position');
+  });
+  it('never hands one Jar the approval prepared for another', async () => {
+    const h = withJar(null);
+    const prepare = async (jarId?: string) => {
+      const q = await h.service.quote('a', {
+        provider: 'jupiter',
+        action: 'redeem',
+        amountMinor: '1000000',
+        jarId,
+      });
+      return h.service.prepare('a', q.quoteId);
+    };
+    const first = await prepare(JAR);
+    h.compile.mockReturnValue(
+      h.compile.mock.results[0].value as ReturnType<typeof h.compile>,
+    );
+    await expect(prepare()).rejects.toMatchObject({
+      response: { code: 'EARN_PREPARATION_UNAVAILABLE' },
+    });
+    const again = await prepare(JAR);
+    expect(again.messageBase64).toBe(first.messageBase64);
   });
   it("refuses another Consumer's Jar", async () => {
     const h = withJar(null);

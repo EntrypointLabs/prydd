@@ -1,4 +1,35 @@
-import { earlyBreakEstimate, monthsFromToday } from "@/utils/jars";
+import {
+  earlyBreakEstimate,
+  jarWithdrawal,
+  monthsFromToday,
+} from "@/utils/jars";
+
+describe("jarWithdrawal", () => {
+  it("empties a jar whose balance has fractions of a cent", () => {
+    for (const typed of [10, 10.01])
+      expect(jarWithdrawal(typed, "10000123")).toEqual({
+        all: true,
+        over: false,
+        minor: 10_000_123n,
+      });
+    expect(jarWithdrawal(0.01, "4000")).toEqual({
+      all: true,
+      over: false,
+      minor: 4_000n,
+    });
+  });
+
+  it("takes only what was typed below that, and nothing above it", () => {
+    expect(jarWithdrawal(9.99, "10000123")).toEqual({
+      all: false,
+      over: false,
+      minor: 9_990_000n,
+    });
+    expect(jarWithdrawal(10.02, "10000123").over).toBe(true);
+    expect(jarWithdrawal(10.01, "10000000").over).toBe(true);
+    expect(jarWithdrawal(0, "10000123").all).toBe(false);
+  });
+});
 
 describe("earlyBreakEstimate", () => {
   it("charges the interest this share earned plus 1%, and pads the ceiling", () => {

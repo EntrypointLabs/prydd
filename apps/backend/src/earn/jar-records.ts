@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { earnOperations, jars } from '../db/schema';
-import type { JarArt, JarMove } from './jars';
+import { jarHoldings, type JarArt, type JarMove } from './jars';
 
 export const JAR_RECORDS = Symbol('JarRecords');
 
@@ -43,7 +43,7 @@ export interface JarRecords {
     jarId: string,
     change: Partial<Pick<Jar, 'name' | 'art' | 'targetMinor' | 'keepUntil'>>,
   ): Promise<Jar | null>;
-  /** False, and nothing changes, while a move for it is still in flight. */
+  /** False, and nothing changes, while it holds money or a move is in flight. */
   close(userId: string, jarId: string): Promise<boolean>;
   /** Every Earn move that touched one of these Jars, oldest first. */
   moves(userId: string, jarIds: string[]): Promise<JarMoveRow[]>;
@@ -66,6 +66,7 @@ function toMove(row: OperationRow): JarMoveRow {
       typeof quote.inputAmountRaw === 'string' ? quote.inputAmountRaw : null,
     penaltyRaw: typeof quote.penaltyRaw === 'string' ? quote.penaltyRaw : null,
     confirmedAt: row.confirmedAt,
+    slot: row.slot,
     createdAt: row.createdAt,
   };
 }
@@ -122,17 +123,16 @@ export class DrizzleJarRecords implements JarRecords {
         .from(jars)
         .where(and(eq(jars.id, jarId), eq(jars.userId, userId)))
         .for('update');
-      const [inFlight] = await tx
-        .select({ signature: earnOperations.signature })
+      const rows = await tx
+        .select()
         .from(earnOperations)
-        .where(
-          and(
-            eq(earnOperations.jarId, jarId),
-            eq(earnOperations.status, 'pending'),
-          ),
-        )
-        .limit(1);
-      if (inFlight) return false;
+        .where(eq(earnOperations.jarId, jarId));
+      const moves = rows.map(toMove);
+      if (
+        moves.some((m) => m.status === 'pending') ||
+        jarHoldings(moves).shares > 0n
+      )
+        return false;
       await tx
         .update(jars)
         .set({ closedAt: new Date() })

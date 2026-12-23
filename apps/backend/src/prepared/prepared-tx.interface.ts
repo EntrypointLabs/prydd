@@ -14,6 +14,8 @@ export const PREPARED_TX_STORE = Symbol('PREPARED_TX_STORE');
  */
 export interface PreparedTxStore {
   set<T>(key: string, value: T, ttlSeconds: number): Promise<void>;
+  /** Sets it only if the key is free. False, and nothing changes, if not. */
+  claim<T>(key: string, value: T, ttlSeconds: number): Promise<boolean>;
   get<T>(key: string): Promise<T | null>;
   delete(key: string): Promise<void>;
 }

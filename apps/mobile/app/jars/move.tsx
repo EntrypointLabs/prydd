@@ -16,6 +16,7 @@ import { earnDepositLimit } from "@/utils/earn";
 import {
   earlyBreakEstimate,
   formatKeepUntil,
+  jarWithdrawal,
   minorToDollars,
   type JarDetail,
 } from "@/utils/jars";
@@ -50,12 +51,12 @@ function JarMove({ jar, out }: { jar: JarDetail; out: boolean }) {
     ? (minorToDollars(jar.availableMinor) ?? 0)
     : earnDepositLimit(jar.depositableMinor);
   const amount = Number(input || "0");
-  const all = out && amount > 0 && amount >= limit;
-  const minor = BigInt(Math.round(Math.min(amount, limit) * 100)) * 10_000n;
-  const breaking = out && jar.kept && minor > 0n;
-  const charge = breaking ? earlyBreakEstimate(minor, jar) : null;
+  const taking = out ? jarWithdrawal(amount, jar.availableMinor ?? "0") : null;
+  const all = !!taking?.all;
+  const breaking = !!taking && jar.kept && taking.minor > 0n;
+  const charge = breaking ? earlyBreakEstimate(taking.minor, jar) : null;
   const chargeDollars = charge ? Number(charge.estimate) / 1e6 : 0;
-  const over = amount > limit;
+  const over = taking ? taking.over : amount > limit;
   const canMove =
     execution.ready &&
     (execution.hasPending ||

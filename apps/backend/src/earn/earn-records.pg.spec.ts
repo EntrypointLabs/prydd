@@ -257,9 +257,14 @@ suite('Earn ledger against Postgres', () => {
     await deposit('sig-jar-open');
     await expect(jarRecords.close('consumer', id)).resolves.toBe(false);
 
-    await client.query(
-      "UPDATE earn_operations SET status = 'failed' WHERE signature = 'sig-jar-open'",
-    );
+    const settle = (status: string, shares: string) =>
+      client.query(
+        "UPDATE earn_operations SET status = $1, share_delta_raw = $2, cash_delta_raw = '-10' WHERE signature = 'sig-jar-open'",
+        [status, shares],
+      );
+    await settle('confirmed', '9');
+    await expect(jarRecords.close('consumer', id)).resolves.toBe(false);
+    await settle('failed', '0');
     await expect(jarRecords.close('consumer', id)).resolves.toBe(true);
     await expect(deposit('sig-jar-late')).rejects.toMatchObject({
       response: { code: 'JAR_NOT_FOUND' },

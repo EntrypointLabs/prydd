@@ -138,6 +138,7 @@ function setUp({
   const kept = new Map<string, unknown>();
   const prepared: PreparedTxStore = {
     set: (k, v) => Promise.resolve(void kept.set(k, v)),
+    claim: (k, v) => Promise.resolve(!kept.has(k) && Boolean(kept.set(k, v))),
     get: <T>(k: string) => Promise.resolve((kept.get(k) as T) ?? null),
     delete: (k) => Promise.resolve(void kept.delete(k)),
   };
