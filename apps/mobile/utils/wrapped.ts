@@ -1,6 +1,6 @@
 import type { ActivityEntry } from "@/utils/activity";
 import { getUsdcMint } from "@/utils/cluster";
-import { shortBankName } from "@/utils/ramp";
+import { rampOutcome, shortBankName } from "@/utils/ramp";
 
 /**
  * A Consumer's year on Prydd, counted from the same entries Activity shows,
@@ -159,6 +159,15 @@ export function buildWrapped(
     seen.add(once);
     // Dollars that came back from a bank send that did not go through.
     if (entry.ramp?.refund) continue;
+    // And the send itself: the dollars left, but the naira never arrived.
+    const outcome = entry.ramp ? rampOutcome(entry.ramp, entry.status) : null;
+    if (
+      outcome === "failed" ||
+      outcome === "refunding" ||
+      outcome === "refunded"
+    ) {
+      continue;
+    }
 
     const usd = entryUsd(entry) ?? 0;
     const count = () => {
