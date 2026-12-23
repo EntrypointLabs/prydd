@@ -8,6 +8,7 @@ import { useAccount } from "@/hooks/useAccount";
 import { SCHEDULES_KEY, useScheduleSigning } from "@/hooks/useScheduled";
 import { apiClient } from "@/utils/apiClient";
 import {
+  approvingHere,
   nextHeldRead,
   readHeldPayments,
   type HeldPayment,
@@ -125,12 +126,14 @@ export function useHeldPaymentActions() {
           );
           if (!(await agreesToFee(fee))) return;
         }
-        const outcome = await approve(prepared, {
-          ...payment,
-          feeRaw: "0",
-          openingFeeRaw: openingFee.toString(),
-          count: 1,
-        });
+        const outcome = await approvingHere(payment.id, () =>
+          approve(prepared, {
+            ...payment,
+            feeRaw: "0",
+            openingFeeRaw: openingFee.toString(),
+            count: 1,
+          })
+        );
         if ("reason" in outcome) Alert.alert(outcome.reason);
       } catch (error) {
         Alert.alert(sendRefusal(error) ?? SOMETHING_WRONG);

@@ -77,7 +77,7 @@ import LockScreen from "@/components/ui/layout/LockScreen";
 import { usePendingWatch } from "@/hooks/useTransfers";
 import { watchTransfersForBalance } from "@/utils/balanceFollowsActivity";
 import {
-  useArrivalNotices,
+  useLiveNotices,
   useNotificationRouting,
   usePushRegistration,
 } from "@/hooks/usePushRegistration";
@@ -480,7 +480,7 @@ function ActivityWatch() {
   usePendingWatch();
   usePushRegistration();
   useNotificationRouting();
-  useArrivalNotices();
+  useLiveNotices();
   return null;
 }
 

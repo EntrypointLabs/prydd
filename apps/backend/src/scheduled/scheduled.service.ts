@@ -955,12 +955,10 @@ export class ScheduledTransfersService {
     }: Pick<ScheduleRow, 'id' | 'userId' | 'holdSeconds'>,
     notice: { title: string; body: string },
   ): Promise<void> {
+    const about = { ...notice, scheduleId: id };
     return holdSeconds === null
-      ? this.notifications.notifyScheduled(userId, {
-          ...notice,
-          scheduleId: id,
-        })
-      : this.notifications.notifyHeld(userId, notice);
+      ? this.notifications.notifyScheduled(userId, about)
+      : this.notifications.notifyHeld(userId, about);
   }
 
   private tellItWaits(schedule: ScheduleRow, waitSeconds: number) {

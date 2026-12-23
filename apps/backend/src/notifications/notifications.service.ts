@@ -207,11 +207,21 @@ export class NotificationsService {
   /** About a send waiting out a hold. Home shows it, and the way to stop it. */
   async notifyHeld(
     userId: string,
-    notice: { title: string; body: string },
+    {
+      scheduleId,
+      ...alert
+    }: { title: string; body: string; scheduleId: string },
   ): Promise<void> {
     await this.notifyUser(
       userId,
-      { ...notice, data: { kind: NOTICE_KIND.held, url: 'xend://' } },
+      {
+        ...alert,
+        data: {
+          kind: NOTICE_KIND.held,
+          reference: scheduleId,
+          url: 'xend://',
+        },
+      },
       NOTICE_KIND.held,
     );
   }

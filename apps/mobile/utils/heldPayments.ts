@@ -6,6 +6,8 @@ import { ScheduleSchema, type RunStatus } from "@/utils/scheduled";
 export const SENT_FOR_MS = 2_000;
 const SENDING_POLL_MS = 2_000;
 const WAITING_POLL_MS = 30_000;
+/** Finds one approved on another phone when no notification says so. */
+const NOTHING_WAITING_POLL_MS = 60_000;
 /** Two reads place the same moment this far apart when the network is slow. */
 const SAME_MOMENT_MS = 2_000;
 
@@ -110,11 +112,8 @@ export function readHeldPayments(
 }
 
 /** When to ask again: at the end of a wait, and closely while one goes out. */
-export function nextHeldRead(
-  payments: HeldPayment[],
-  now: number
-): number | false {
-  if (payments.length === 0) return false;
+export function nextHeldRead(payments: HeldPayment[], now: number): number {
+  if (payments.length === 0) return NOTHING_WAITING_POLL_MS;
   return Math.min(
     ...payments.map(({ state, dueAt }) => {
       if (state === "sent") return SENT_FOR_MS;
@@ -124,6 +123,25 @@ export function nextHeldRead(
     })
   );
 }
+
+const approvedHere = new Set<string>();
+
+/**
+ * Remembers which waits this phone started, before approving them, because the
+ * notice can arrive ahead of the reply.
+ */
+export async function approvingHere<T extends { status: string }>(
+  id: string,
+  approve: () => Promise<T>
+): Promise<T> {
+  approvedHere.add(id);
+  const outcome = await approve();
+  if (outcome.status !== "approved") approvedHere.delete(id);
+  return outcome;
+}
+
+export const wasApprovedHere = (id: string | undefined): boolean =>
+  id !== undefined && approvedHere.has(id);
 
 /** "4:49", or "1:00:00" for a full hour. */
 export function clockLabel(seconds: number): string {

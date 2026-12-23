@@ -6,8 +6,10 @@ import {
 import { receiptContent } from "@/utils/receipt";
 import {
   clockLabel,
+  approvingHere,
   nextHeldRead,
   readHeldPayments,
+  wasApprovedHere,
   SENT_FOR_MS,
   type HeldPayment,
   type HeldPaymentsResponse,
@@ -107,11 +109,25 @@ describe("readHeldPayments", () => {
 it("asks again when the wait ends, and closely while one goes out", () => {
   const next = (run: Partial<Run>, now = NOW) =>
     nextHeldRead(read([payment(run)]), now);
-  expect(nextHeldRead([], NOW)).toBe(false);
+  expect(nextHeldRead([], NOW)).toBe(60_000);
   expect(next({})).toBe(30_000);
   expect(next({}, NOW + 290_000)).toBe(10_000);
   expect(next({}, NOW + 310_000)).toBe(2_000);
   expect(next({ status: "sending" })).toBe(2_000);
+});
+
+it("knows a wait this phone started, from before the reply", async () => {
+  const during = await approvingHere("mine", () =>
+    Promise.resolve({ status: "approved", known: wasApprovedHere("mine") })
+  );
+  expect(during.known).toBe(true);
+  expect(wasApprovedHere("mine")).toBe(true);
+  await approvingHere("dropped", () =>
+    Promise.resolve({ status: "cancelled" })
+  );
+  expect(wasApprovedHere("dropped")).toBe(false);
+  expect(wasApprovedHere("another-phone")).toBe(false);
+  expect(wasApprovedHere(undefined)).toBe(false);
 });
 
 it("reads as a clock", () => {

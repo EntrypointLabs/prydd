@@ -6,6 +6,7 @@ import { HELD_KEY } from "@/hooks/useHeldPayments";
 import { useScheduleSigning } from "@/hooks/useScheduled";
 import type { SendStart } from "@/hooks/useSendExecutor";
 import { apiClient } from "@/utils/apiClient";
+import { approvingHere } from "@/utils/heldPayments";
 import { openingFeeOf, type UnsignedRuns } from "@/utils/scheduled";
 import { sendRefusal } from "@/utils/sendRefusal";
 
@@ -78,12 +79,16 @@ export function useHeldSend() {
       };
     }
     const { runs } = unsettled;
-    const outcome = await approve(runs, {
-      ...send,
-      amountRaw: (BigInt(send.amountRaw) - openingFeeOf(runs.runs)).toString(),
-      feeRaw: "0",
-      count: 1,
-    });
+    const outcome = await approvingHere(runs.scheduleId, () =>
+      approve(runs, {
+        ...send,
+        amountRaw: (
+          BigInt(send.amountRaw) - openingFeeOf(runs.runs)
+        ).toString(),
+        feeRaw: "0",
+        count: 1,
+      })
+    );
     if (outcome.status === "unconfirmed")
       return { status: "failed", reason: outcome.reason };
     // Kept on a refusal or a dismissed prompt too: an earlier try may have landed.

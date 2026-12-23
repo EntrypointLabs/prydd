@@ -173,7 +173,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let primary: Keypair;
   let approval: Keypair;
   let pushes: { title: string; body?: string }[];
-  const heldPushes: { title: string; body: string }[] = [];
+  const heldPushes: { title: string; body: string; scheduleId: string }[] = [];
   let reserved: { opensAccount: boolean; nonces?: number }[];
   let onReserve: () => void;
   let refuseReserve: boolean;
@@ -303,7 +303,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         pushes.push(notice);
         return Promise.resolve();
       },
-      notifyHeld: (_: string, notice: { title: string; body: string }) => {
+      notifyHeld: (_: string, notice: (typeof heldPushes)[number]) => {
         heldPushes.push(notice);
         return Promise.resolve();
       },
@@ -1378,6 +1378,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         {
           title: 'Your payment to Tolu is waiting',
           body: 'It goes out in 5 minutes. If this was not you, open Prydd and cancel.',
+          scheduleId: created.scheduleId,
         },
       ]);
       expect((await service.get('ada', created.scheduleId)).held).toBe(true);

@@ -13,7 +13,9 @@ import { isOfferingInvite } from "@/utils/offerInvite";
 import { useAccountSetupStatus } from "@/hooks/useAccountSetupStatus";
 import { getPushToken } from "@/utils/pushDevice";
 import { AWAITING_PAYMENTS_KEY } from "@/hooks/useAwaitingPayments";
+import { HELD_KEY } from "@/hooks/useHeldPayments";
 import { requestPendingChangeReview } from "@/hooks/usePendingChangeAcknowledgement";
+import { wasApprovedHere } from "@/utils/heldPayments";
 import { requestApproval } from "@/utils/approvalRequests";
 import { SEED_DEMO } from "@/utils/devSeed";
 import { demoApproval } from "@/utils/devSeedApproval";
@@ -40,6 +42,7 @@ const PAYMENT_APPROVAL_KIND = "payment_approval";
 const PENDING_CHANGE_KIND = "pending_change";
 const DEVICE_LINK_KIND = "device_link";
 const SCHEDULED_KIND = "scheduled";
+const HELD_KIND = "held";
 const CAMPAIGN_KIND = "campaign";
 const HOME = "/(tabs)";
 
@@ -88,17 +91,22 @@ function noticeScreen(
  * on the next poll, and the person it is about is standing at a checkout. That
  * one gets the banner and a sound.
  *
+ * So is a payment another phone put on hold: the only time to stop it is while
+ * it waits. The phone that approved it already shows it on Home.
+ *
  * A campaign has no toast either, so it keeps its banner, but without the
  * sound: a greeting is not worth interrupting someone already in the app.
  */
 Notifications.setNotificationHandler({
   handleNotification: (notification) => {
     const kind = noticeKind(notification);
-    const needsApproval = kind === PAYMENT_APPROVAL_KIND;
+    const needsAttention =
+      kind === PAYMENT_APPROVAL_KIND ||
+      (kind === HELD_KIND && !wasApprovedHere(noticeReference(notification)));
     return Promise.resolve({
-      shouldShowBanner: needsApproval || kind === CAMPAIGN_KIND,
+      shouldShowBanner: needsAttention || kind === CAMPAIGN_KIND,
       shouldShowList: true,
-      shouldPlaySound: needsApproval,
+      shouldPlaySound: needsAttention,
       shouldSetBadge: false,
     });
   },
@@ -174,17 +182,22 @@ export function useNotificationRouting() {
 }
 
 /**
- * A "Money in" notice that lands while the app is open refreshes Activity and
- * the balance together, rather than waiting for the next poll to find the
- * transfer the notice already announced.
+ * A notice that lands while the app is open refreshes what it is about, rather
+ * than waiting for the next poll: Activity and the balance together for "Money
+ * in", and the payments on hold for one of those.
  */
-export function useArrivalNotices() {
+export function useLiveNotices() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
     const sub = Notifications.addNotificationReceivedListener(
       (notification) => {
-        if (noticeKind(notification) !== ARRIVAL_KIND) return;
+        const kind = noticeKind(notification);
+        if (kind === HELD_KIND) {
+          void queryClient.invalidateQueries({ queryKey: HELD_KEY });
+          return;
+        }
+        if (kind !== ARRIVAL_KIND) return;
         void queryClient.invalidateQueries({ queryKey: ["transfers"] });
         void queryClient.invalidateQueries({ queryKey: ["balances"] });
       }
