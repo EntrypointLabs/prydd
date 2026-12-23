@@ -374,6 +374,17 @@ describePg('Group records, on PostgreSQL', () => {
     expect((await records.joinedCounts([bayo])).get(bayo)).toBeUndefined();
     // Closed, so not even the one who started it is held to emptying it.
     expect(await groupVaultsToEmpty(db.client, ada)).toEqual([]);
+
+    const later = new Date(Date.now() + 60_000);
+    expect(await records.closedBefore(ada, new Date(0))).toEqual([]);
+    expect(await records.closedBefore(bayo, later)).toEqual([]);
+    expect((await records.closedBefore(ada, later)).map((g) => g.id)).toEqual([
+      id,
+    ]);
+    await records.reopen(id);
+    expect(await records.closedBefore(ada, later)).toEqual([]);
+    for (const member of [ada, bayo])
+      expect((await records.forUser(member)).map((g) => g.id)).toEqual([id]);
   });
 
   it('counts every group someone started, closed ones included', async () => {

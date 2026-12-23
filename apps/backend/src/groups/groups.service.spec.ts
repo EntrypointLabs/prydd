@@ -180,6 +180,8 @@ function setup({
     startedCount: jest.fn().mockResolvedValue(0),
     create: jest.fn().mockResolvedValue(group),
     forUser: jest.fn().mockResolvedValue([group]),
+    closedBefore: jest.fn().mockResolvedValue([]),
+    reopen: jest.fn().mockResolvedValue(undefined),
     vaultsToEmpty: jest.fn().mockResolvedValue([group.vaultAddress]),
     find: jest.fn((id: string) => Promise.resolve(id === GROUP ? group : null)),
     members: jest.fn().mockResolvedValue(members),
@@ -1270,6 +1272,20 @@ describe('GroupsService', () => {
       await expect(service.list('bayo')).resolves.toMatchObject({
         canCreate: false,
       });
+    });
+
+    it('opens a closed group again when money has reached it', async () => {
+      const { service, records, chain } = setup();
+      records.closedBefore.mockResolvedValue([
+        { id: 'funded', vaultAddress: 'funded-vault' },
+        { id: 'empty', vaultAddress: 'empty-vault' },
+      ]);
+      chain.tokenBalances.mockResolvedValue(new Map([['funded-vault', 1n]]));
+      await service.list('bayo');
+      expect(records.reopen.mock.calls).toEqual([['funded']]);
+      expect(records.reopen.mock.invocationCallOrder[0]).toBeLessThan(
+        records.forUser.mock.invocationCallOrder[0],
+      );
     });
 
     it('says which groups have to be empty before someone can delete', async () => {

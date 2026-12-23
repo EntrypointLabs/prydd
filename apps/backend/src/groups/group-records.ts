@@ -8,6 +8,7 @@ import {
   gte,
   inArray,
   isNull,
+  lt,
   ne,
   notInArray,
   not,
@@ -219,6 +220,13 @@ export interface GroupRecords {
    * out the ones whose outcome is `unclear`.
    */
   close(groupId: string, at: Date, unclear?: string[]): Promise<GroupPayment[]>;
+  /** The latest groups this Consumer took part in that closed before then. */
+  closedBefore(
+    userId: string,
+    before: Date,
+  ): Promise<Pick<Group, 'id' | 'vaultAddress'>[]>;
+  /** Opens a closed group again for everyone who was in it. */
+  reopen(groupId: string): Promise<void>;
   /**
    * The latest `limit` payments sent from these groups, the latest `limit`
    * transfers of `mint` into them, and the latest `limit` payments other
@@ -233,6 +241,7 @@ export interface GroupRecords {
 }
 
 const MAX_NEW_GROUPS_SHOWN = 30;
+const MAX_CLOSED_GROUPS_READ = 30;
 
 /**
  * Whether a member has made a group theirs: started it, put money in, asked
@@ -641,6 +650,31 @@ export class DrizzleGroupRecords implements GroupRecords {
         );
       return this.cancelWaiting(groupId, at, unclear);
     });
+  }
+
+  closedBefore(userId: string, before: Date) {
+    return this.db.client
+      .select({ id: groups.id, vaultAddress: groups.vaultAddress })
+      .from(groups)
+      .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          isNull(groupMembers.leftAt),
+          eq(groups.status, 'closed'),
+          lt(groups.closedAt, before),
+          tookPart,
+        ),
+      )
+      .orderBy(desc(groups.closedAt))
+      .limit(MAX_CLOSED_GROUPS_READ);
+  }
+
+  async reopen(groupId: string) {
+    await this.db.client
+      .update(groups)
+      .set({ status: 'active', closedAt: null })
+      .where(and(eq(groups.id, groupId), eq(groups.status, 'closed')));
   }
 
   private async cancelWaiting(groupId: string, at: Date, except: string[]) {

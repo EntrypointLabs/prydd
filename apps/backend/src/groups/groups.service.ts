@@ -80,6 +80,7 @@ const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const SEED_RETRIES = 3;
 const HISTORIES_PER_READ = 3;
+const REOPEN_AFTER_MS = 60_000;
 const HISTORY_RETRY_MS = 10_000;
 
 export interface GroupInput {
@@ -192,7 +193,27 @@ export class GroupsService {
     private readonly sendLimits: SendLimitsService,
   ) {}
 
+  /**
+   * Money can reach a group as it is being closed, or long after, and only its
+   * members can move it. A group closed a moment ago is left alone, since a
+   * node running behind may still show what emptied it as not sent.
+   */
+  private async reopenFunded(userId: string): Promise<void> {
+    const closed = await this.records.closedBefore(
+      userId,
+      new Date(Date.now() - REOPEN_AFTER_MS),
+    );
+    if (!closed.length) return;
+    const balances = await this.balances(closed.map((g) => g.vaultAddress));
+    for (const group of closed) {
+      if (!balances.get(group.vaultAddress)) continue;
+      await this.records.reopen(group.id);
+      this.logger.log(`group.reopened group_id=${group.id}`);
+    }
+  }
+
   async list(userId: string) {
+    await this.reopenFunded(userId);
     const all = await this.records.forUser(userId);
     if (!all.length)
       return {

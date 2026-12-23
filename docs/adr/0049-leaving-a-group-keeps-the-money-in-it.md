@@ -34,6 +34,7 @@ Chosen option: **"The money stays, and one other member confirms"**, because it 
 - A seat is not reused. A group made for three that now has two still works out its policy addresses from three.
 - Once the lock has run, whichever member's phone gets there first finishes the leave in the background, the leaver's included, without asking anyone: everyone involved has already agreed.
 - A group of two cannot drop below the two signatures every change needs. Either member can close it, but only once it is empty, and closing it takes no signature. Every payment still waiting is settled from the chain first, however recently its history was read. One whose history cannot say stays as it was rather than being recorded as cancelled.
+- Money can still reach a closed group, sent as it was closing or long after, and only its members can move it. When one of them who took part next opens Prydd and it holds anything, it opens again for both.
 - Before confirming or finishing, the phone reads the staged change from the chain and checks it is exactly this member leaving. It also checks that the member list it was given is the group's signers on chain, so a list from anywhere else cannot add a key to the shared policy. For the same reason it reads the leaver's limit and the shared policy, and checks the limit belongs to the leaver alone, so a leave cannot remove someone else's limit and leave the leaver's behind.
 - Prydd pays the rent to stage a leave and gets it back about a day after it is over. A member can have three in one group, or five across all their groups, come to nothing in 24 hours before being asked to wait. Each is counted before Prydd signs it, so many sent at once cannot pass the limit together.
 - Opening a group costs Prydd rent it never gets back, and an empty group can be closed freely, so a Consumer can start up to ten groups in 30 days, closed ones included.
@@ -44,7 +45,7 @@ Chosen option: **"The money stays, and one other member confirms"**, because it 
 - ✅ **Good:** One tap to ask, one to confirm, and nothing for anyone to finish by hand.
 - ⚠️ **Bad:** A leaver who forgets to ask for their share loses it to the group. The leave screen says so before they confirm.
 - ⚠️ **Bad:** Leaving cancels everyone's waiting payments, not only the leaver's, so those have to be asked for again.
-- ⚠️ **Bad:** A closed group's Account stays on chain with both keys. It is empty when it closes, but anything sent to it afterwards shows nowhere in Prydd.
+- ⚠️ **Bad:** A closed group's Account stays on chain with both keys. It is empty when it closes, but anyone who sends money to it afterwards opens it again.
 
 ## Pros and Cons of the Options
 
