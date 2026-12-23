@@ -54,8 +54,28 @@ describe("selectBalanceHistory", () => {
       }),
     ];
     expect(
-      selectBalanceHistory(rows, { ...inputs, internal: new Set([group]) })
+      selectBalanceHistory(rows, {
+        ...inputs,
+        internal: { accounts: new Set([group]), mint: USDC },
+      })
     ).toEqual(selectBalanceHistory([rows[0]!], inputs));
+  });
+
+  it("counts another asset sent to a group as leaving, since the total only holds a group's USDC", () => {
+    const group = "GroupVault1111111111111111111111111111111111";
+    const rows = [
+      row({
+        direction: "SEND",
+        mint: SOL,
+        toAddress: group,
+        amountRaw: "1000000000",
+      }),
+    ];
+    const points = selectBalanceHistory(rows, {
+      ...inputs,
+      internal: { accounts: new Set([group]), mint: USDC },
+    });
+    expect(points[0]!.value).toBeCloseTo(429.57 + 81.914, 2);
   });
 
   it("replays group money moving, so the total another member spends from is undone", () => {
