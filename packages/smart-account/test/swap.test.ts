@@ -17,7 +17,10 @@ import {
   derivePolicyAddress,
   describeTransaction,
   JUPITER_PROGRAM_ID,
+  minimumAmountOut,
+  quoteCovering,
   readJupiterRouteTerms,
+  swapFee,
   swapPaymentAccount,
   SYSTEM_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -958,4 +961,21 @@ describe("reading a swap where a slice of a Buffer is a plain byte array", () =>
       amountIn: 1_000_000n,
     });
   });
+});
+
+describe("quoteCovering", () => {
+  it.each([0n, 25n, 50n])(
+    "is the smallest quote whose floor covers the amount after a %d bps fee",
+    (feeBps) => {
+      for (const asked of [1n, 999n, 50_000_000n, 1_000_000_000_000_007n]) {
+        const kept = (quoted: bigint) => {
+          const floor = minimumAmountOut(quoted, 50);
+          return floor - (feeBps === 0n ? 0n : swapFee(floor, feeBps));
+        };
+        const quoted = quoteCovering(asked, 50, feeBps);
+        expect(kept(quoted)).toBeGreaterThanOrEqual(asked);
+        expect(kept(quoted)).toBeLessThanOrEqual(asked + 2n);
+      }
+    },
+  );
 });

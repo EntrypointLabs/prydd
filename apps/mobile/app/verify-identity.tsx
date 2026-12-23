@@ -11,7 +11,11 @@ import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
 import { ScreenVerificationCodeInput } from "@/components/ui/organisms";
 import { useModalFlow } from "@/contexts/ModalFlowContext";
-import { useOpenNamedAccount } from "@/hooks/useNamedAccount";
+import {
+  useNamedAccount,
+  useNamedAccountOpening,
+  useOpenNamedAccount,
+} from "@/hooks/useNamedAccount";
 import { useNow } from "@/hooks/useNow";
 import { usePalette } from "@/hooks/usePalette";
 import { apiClient } from "@/utils/apiClient";
@@ -22,6 +26,7 @@ import {
   type Verification,
 } from "@/utils/fiat";
 import { analytics } from "@/utils/analytics";
+import { namedAccountOffered, type NamedAccount } from "@/utils/named-account";
 
 const DISPLAY = { fontFamily: "Montserrat_900Black" } as const;
 const RESEND_AFTER_MS = 60_000;
@@ -34,6 +39,13 @@ const DECLINED: Record<string, string> = {
   ATTEMPTS_EXCEEDED: "Too many wrong codes. Start again with your BVN.",
   ALREADY_LINKED:
     "This BVN is already linked to another Prydd account. Contact support if that's not right.",
+};
+
+const ACCOUNT_NOW: Record<NamedAccount["status"], string> = {
+  opening: "Your naira account is opening now.",
+  enabled: "Your naira account is ready.",
+  disabled: "Your naira account is paused.",
+  closed: "Your naira account was closed.",
 };
 
 type Step = "intro" | "bvn" | "code";
@@ -51,9 +63,12 @@ export default function VerifyIdentityScreen() {
   const palette = usePalette();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ for?: string; autoConvert?: string }>();
-  const forAccount = params.for === "naira-account";
+  const { data: naira } = useNamedAccount();
+  const forAccount =
+    params.for === "naira-account" && namedAccountOffered(naira);
   const { showAccountDetails } = useModalFlow();
   const openAccount = useOpenNamedAccount();
+  const opening = useNamedAccountOpening();
   const status = useQuery({
     queryKey: ["fiat", "verification"],
     queryFn: () => apiClient.verification(),
@@ -114,7 +129,6 @@ export default function VerifyIdentityScreen() {
   const startAccount = () => openAccount.mutate(params.autoConvert === "1");
 
   const seeAccount = () => {
-    if (openAccount.isIdle || openAccount.isError) startAccount();
     close();
     showAccountDetails();
   };
@@ -168,12 +182,33 @@ export default function VerifyIdentityScreen() {
     });
 
   if (current?.status === "verified" && forAccount) {
+    const asked =
+      opening.pending || openAccount.isPending || openAccount.isSuccess;
+    const accountStatus =
+      naira?.account?.status ?? (asked ? "opening" : undefined);
+    const failed = opening.error !== null;
     return (
       <Result
         art="verify"
         title="You're verified"
-        body="Your naira account is opening now."
-        action={{ title: "See your account", onPress: seeAccount }}
+        body={
+          accountStatus
+            ? ACCOUNT_NOW[accountStatus]
+            : failed
+              ? "Your naira account didn't open.\nTry again in a moment."
+              : "You're all set to create your naira account."
+        }
+        action={
+          accountStatus
+            ? { title: "See your account", onPress: seeAccount }
+            : {
+                title: failed ? "Try again" : "Create account",
+                onPress: () => {
+                  startAccount();
+                  seeAccount();
+                },
+              }
+        }
       />
     );
   }

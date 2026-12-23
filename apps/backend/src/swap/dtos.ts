@@ -2,11 +2,12 @@ import { z } from 'zod';
 
 const mint = z.string().min(32).max(44);
 
+const amount = z.string().regex(/^[1-9]\d{0,19}$/);
+
 /** Native SOL is named by its wrapped mint, the way a balance read names it. */
-export const SwapQuoteRequestSchema = z.object({
+const SwapQuoteTermsSchema = z.object({
   inputMint: mint,
   outputMint: mint,
-  amountRaw: z.string().regex(/^[1-9]\d{0,19}$/),
   /** Price a route with room left for paying out its proceeds. */
   payout: z.boolean().optional(),
   /** Ask for the swap fee. Builds that cannot check it leave this out. */
@@ -14,6 +15,18 @@ export const SwapQuoteRequestSchema = z.object({
   /** This build checks a Prydd Plus member's lower fee too. */
   plusFee: z.boolean().optional(),
 });
+
+/** One side of the swap is fixed: what is paid, or the least that is received. */
+export const SwapQuoteRequestSchema = z.union([
+  SwapQuoteTermsSchema.extend({
+    amountRaw: amount,
+    receiveRaw: z.undefined().optional(),
+  }),
+  SwapQuoteTermsSchema.extend({
+    receiveRaw: amount,
+    amountRaw: z.undefined().optional(),
+  }),
+]);
 export type SwapQuoteRequest = z.infer<typeof SwapQuoteRequestSchema>;
 
 export const SwapPrepareRequestSchema = z.object({
