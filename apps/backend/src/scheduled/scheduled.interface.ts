@@ -98,6 +98,9 @@ export interface ScheduledChain {
   /** Adds the fee payer's signature, unless it is already there. */
   complete(signedTxBase64: string): Promise<CompletedRun>;
 
+  /** Whether broadcasting it now would have the fee payer open a token account. */
+  opensTokenAccount(txBase64: string): Promise<boolean>;
+
   /** Simulates, and only then broadcasts. */
   broadcast(completeTxBase64: string): Promise<BroadcastResult>;
 

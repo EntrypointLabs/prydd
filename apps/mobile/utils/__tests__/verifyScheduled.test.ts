@@ -34,9 +34,12 @@ const destination = Keypair.generate().publicKey;
 const nonce = Keypair.generate().publicKey;
 const NONCE_VALUE = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
 
-function compile(instructions: TransactionInstruction[]): string {
+function compile(
+  instructions: TransactionInstruction[],
+  payer = feePayer
+): string {
   const message = new TransactionMessage({
-    payerKey: feePayer,
+    payerKey: payer,
     recentBlockhash: NONCE_VALUE,
     instructions,
   }).compileToV0Message();
@@ -198,25 +201,38 @@ describe("checkPayment", () => {
 });
 
 describe("checkNonceClose", () => {
-  const close = (to: PublicKey, authority = primary) =>
-    compile([buildCloseNonce({ nonce, authority, to, lamports: 1_447_680 })]);
+  const closing = {
+    primarySigner: primary.toBase58(),
+    feePayer: feePayer.toBase58(),
+  };
+  const close = (to: PublicKey, authority = primary, payer = feePayer) =>
+    compile(
+      [buildCloseNonce({ nonce, authority, to, lamports: 1_447_680 })],
+      payer
+    );
 
   it("accepts the primary closing a nonce into Prydd's fee payer", () => {
-    expect(checkNonceClose(close(feePayer), vault, primary.toBase58())).toBe(
-      null
-    );
+    expect(checkNonceClose(close(feePayer), vault, closing)).toBe(null);
   });
 
   it("refuses a close that pays anyone else", () => {
+    expect(checkNonceClose(close(stranger), vault, closing)).not.toBeNull();
+  });
+
+  it("refuses a stranger who pays for the close and keeps the rent", () => {
+    const theirs = close(stranger, primary, stranger);
+    expect(checkNonceClose(theirs, vault, closing)).toBe(
+      "it returns the rent to someone else"
+    );
     expect(
-      checkNonceClose(close(stranger), vault, primary.toBase58())
-    ).not.toBeNull();
+      checkNonceClose(theirs, vault, { ...closing, feePayer: null })
+    ).toBeNull();
   });
 
   it("refuses a close signed for another key", () => {
-    expect(
-      checkNonceClose(close(feePayer, stranger), vault, primary.toBase58())
-    ).toBe("it is signed for someone else");
+    expect(checkNonceClose(close(feePayer, stranger), vault, closing)).toBe(
+      "it is signed for someone else"
+    );
   });
 });
 

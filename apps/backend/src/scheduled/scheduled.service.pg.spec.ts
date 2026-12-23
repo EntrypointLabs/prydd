@@ -17,7 +17,11 @@ import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
-import type { SendLimitsService, Leaving } from '../transfer/send-limits';
+import {
+  type Leaving,
+  SendRefusedError,
+  type SendLimitsService,
+} from '../transfer/send-limits';
 import type {
   BroadcastResult,
   OpenedNonce,
@@ -48,6 +52,7 @@ class FakeChain implements ScheduledChain {
   onBroadcast: () => Promise<void> = () => Promise.resolve();
   fate: RunOutcome = 'landed';
   closes = true;
+  opensAccount = false;
 
   async openNonces(
     count: number,
@@ -142,6 +147,10 @@ class FakeChain implements ScheduledChain {
     return Promise.resolve(this.fate);
   }
 
+  opensTokenAccount(): Promise<boolean> {
+    return Promise.resolve(this.opensAccount);
+  }
+
   close(): Promise<boolean> {
     return Promise.resolve(this.closes);
   }
@@ -158,11 +167,14 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let service: ScheduledTransfersService;
   let primary: Keypair;
   let approval: Keypair;
-  let pushes: { title: string }[];
+  let pushes: { title: string; body?: string }[];
   const heldPushes: { title: string; body: string }[] = [];
   let reserved: { opensAccount: boolean; nonces?: number }[];
   let onReserve: () => void;
   let refuseReserve: boolean;
+  let openings: { intentId: string; coveredBy?: string }[];
+  let released: string[];
+  let refuseOpening: Error | null;
   let lockSeconds: number | null;
   let leavingSoon: (Leaving | null)[];
   let whileCounting: (() => Promise<void>) | undefined;
@@ -227,6 +239,9 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     reserved = [];
     onReserve = () => undefined;
     refuseReserve = false;
+    openings = [];
+    released = [];
+    refuseOpening = null;
     chain = new FakeChain();
 
     const accounts = {
@@ -317,6 +332,15 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
         reserved.push(send);
         onReserve();
+        return Promise.resolve();
+      },
+      reserveOpening: (_: string, opening: (typeof openings)[number]) => {
+        if (refuseOpening) return Promise.reject(refuseOpening);
+        openings.push(opening);
+        return Promise.resolve();
+      },
+      release: (intentId: string) => {
+        released.push(intentId);
         return Promise.resolve();
       },
     } as unknown as SendLimitsService;
@@ -712,6 +736,64 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       expect(reserved).toEqual([
         expect.objectContaining({ opensAccount: false, nonces: 1 }),
       ]);
+    });
+  });
+
+  describe('the rent for a recipient who closed their account', () => {
+    const tooMany = () =>
+      new SendRefusedError('NEW_RECIPIENT_LIMIT', 'Too many new recipients');
+
+    it('is counted for every payment that opens it, the first by the setup', async () => {
+      const created = await create('daily');
+      await approveAll(created);
+      chain.opensAccount = true;
+      await makeDue(0);
+      await makeDue(1);
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(2);
+      const setup = `scheduled:${created.scheduleId}`;
+      expect(openings).toHaveLength(2);
+      expect(new Set(openings.map((o) => o.intentId)).size).toBe(2);
+      expect(openings.filter((o) => o.coveredBy === setup)).toHaveLength(1);
+      expect(released).toEqual([]);
+    });
+
+    it('is not counted while the account is open', async () => {
+      await approveAll(await create('daily'));
+      await makeDue(1);
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(1);
+      expect(openings).toEqual([]);
+    });
+
+    it('past the daily limit, holds the payment back until it is sent again', async () => {
+      const created = await create('daily');
+      await approveAll(created);
+      chain.opensAccount = true;
+      chain.fate = 'unlanded';
+      refuseOpening = tooMany();
+      await makeDue(1);
+      await service.tick();
+      expect(chain.broadcasts).toEqual([]);
+      expect((await runs())[1]).toMatchObject({
+        status: 'failed',
+        signature: null,
+      });
+      expect(pushes[0].body).toMatch(/too many new recipients/);
+
+      refuseOpening = null;
+      await service.retry('ada', created.runs[1].id);
+      expect(chain.broadcasts).toHaveLength(1);
+    });
+
+    it('is given back when the payment was refused before it went out', async () => {
+      await approveAll(await create('daily'));
+      chain.opensAccount = true;
+      chain.fate = 'unlanded';
+      chain.result = { kind: 'refused', reason: 'insufficient_balance' };
+      await makeDue(1);
+      await service.tick();
+      expect(released).toEqual([openings[0].intentId]);
     });
   });
 

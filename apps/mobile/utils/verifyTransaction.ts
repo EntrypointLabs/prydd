@@ -364,7 +364,7 @@ function nonceOf(base64: string): string {
 export function checkNonceClose(
   base64: string,
   vault: string,
-  primarySigner: string
+  expected: Pick<ExpectedScheduledRun, "primarySigner" | "feePayer">
 ): string | null {
   const description = describe(base64, vault);
   if (description.kind !== "close-nonce") {
@@ -372,8 +372,11 @@ export function checkNonceClose(
       ? `it is not a cancellation (${description.reason})`
       : `it is not a cancellation (${description.kind})`;
   }
-  if (description.authority.toBase58() !== primarySigner) {
+  if (description.authority.toBase58() !== expected.primarySigner) {
     return "it is signed for someone else";
+  }
+  if (expected.feePayer && description.to.toBase58() !== expected.feePayer) {
+    return "it returns the rent to someone else";
   }
   return null;
 }

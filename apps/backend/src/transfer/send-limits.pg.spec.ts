@@ -210,6 +210,38 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('ada')).resolves.toBeUndefined();
   });
 
+  it('counts each account a schedule opens again, and the first only once', async () => {
+    const open = (intentId: string, coveredBy?: string) =>
+      service.reserveOpening('ada', {
+        intentId,
+        destination: 'fresh',
+        coveredBy,
+      });
+    await send('ada', true, 'fresh', 'setup');
+    await open('run-0', 'setup');
+    for (let i = 1; i < SEND_LIMITS.newRecipientsPerDay; i++) {
+      await open(`run-${i}`);
+      await open(`run-${i}`);
+    }
+    await expect(open('run-late')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+    await expect(open('run-0', 'setup')).resolves.toBeUndefined();
+  });
+
+  it('does not let a setup that opened nothing cover an opening', async () => {
+    await send('ada', false, 'fresh', 'setup');
+    await service.reserveOpening('ada', {
+      intentId: 'run-0',
+      destination: 'fresh',
+      coveredBy: 'setup',
+    });
+    const { rows } = await pool.query(
+      `SELECT intent_id FROM sponsored_sends WHERE opens_account`,
+    );
+    expect(rows).toEqual([{ intent_id: 'run-0' }]);
+  });
+
   it('stops one person opening more nonces than a day allows', async () => {
     const schedule = (nonces: number, userId = 'ada') =>
       service.reserve(userId, {

@@ -8,7 +8,7 @@ import {
   Module,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, count, desc, eq, like, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
@@ -155,6 +155,49 @@ export class SendLimitsService {
         bankDeposit,
         usdValue: waited ? null : (send.leaving?.usdValue ?? null),
         nonces: send.nonces ?? 0,
+      });
+    });
+  }
+
+  /**
+   * Counts the rent for one account a scheduled payment is about to open. The
+   * schedule was counted as one send when it was set up, but its recipient can
+   * close their account after every payment and have it opened again.
+   * `coveredBy` is an earlier reservation that already counted this opening.
+   */
+  async reserveOpening(
+    userId: string,
+    opening: { intentId: string; destination: string; coveredBy?: string },
+  ): Promise<void> {
+    const { intentId, destination, coveredBy } = opening;
+    await this.db.client.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+      );
+      const [counted] = await tx
+        .select({ intentId: sponsoredSends.intentId })
+        .from(sponsoredSends)
+        .where(
+          and(
+            inArray(
+              sponsoredSends.intentId,
+              coveredBy ? [intentId, coveredBy] : [intentId],
+            ),
+            eq(sponsoredSends.userId, userId),
+            eq(sponsoredSends.opensAccount, true),
+          ),
+        )
+        .limit(1);
+      if (counted) return;
+      await this.assertNotBlocked(tx, userId);
+      const bankDeposit = await this.isBankDeposit(tx, userId, destination);
+      await this.assertNewRecipientAllowed(tx, userId, bankDeposit);
+      await tx.insert(sponsoredSends).values({
+        intentId,
+        userId,
+        opensAccount: true,
+        bankDeposit,
+        nonces: 0,
       });
     });
   }
@@ -319,7 +362,17 @@ export class SendLimitsService {
     const waited = send.leaving
       ? await this.applyTimeLock(db, userId, send.leaving, bankDeposit)
       : false;
-    if (!send.opensAccount || send.feePaid) return { bankDeposit, waited };
+    if (send.opensAccount && !send.feePaid) {
+      await this.assertNewRecipientAllowed(db, userId, bankDeposit);
+    }
+    return { bankDeposit, waited };
+  }
+
+  private async assertNewRecipientAllowed(
+    db: Executor,
+    userId: string,
+    bankDeposit: boolean,
+  ): Promise<void> {
     if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
       this.refuse(
         userId,
@@ -327,7 +380,6 @@ export class SendLimitsService {
         'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
       );
     }
-    return { bankDeposit, waited };
   }
 
   // Compared on the database's clock, which also wrote created_at.
