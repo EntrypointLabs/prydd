@@ -240,6 +240,16 @@ function AuthLayout() {
                   name="plus/welcome"
                   options={{ animation: "fade", gestureEnabled: false }}
                 />
+                {/* A story, not a page: it rises over Home and is closed by
+                its own X or a drag down. */}
+                <Stack.Screen
+                  name="wrapped/index"
+                  options={{
+                    animation: "fade_from_bottom",
+                    gestureEnabled: false,
+                    contentStyle: { backgroundColor: "#000000" },
+                  }}
+                />
                 {/* Drawn over Home, which stays on screen blurred behind it;
                 the screen animates itself open from the total. */}
                 <Stack.Screen

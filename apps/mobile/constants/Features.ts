@@ -16,7 +16,8 @@ export type FeatureName =
   | "swap"
   | "earnDeposits"
   | "hideMyWallet"
-  | "guideNudges";
+  | "guideNudges"
+  | "wrapped";
 
 const onUnlessFalse = (value: string | undefined) => value !== "false";
 
@@ -36,4 +37,6 @@ export const BUILD_FEATURES: Record<FeatureName, boolean> = {
    * is and is simply not advertised.
    */
   guideNudges: onUnlessFalse(process.env.EXPO_PUBLIC_ENABLE_GUIDE_NUDGES),
+  /** The year-end story and its banner on Home, in December and January. */
+  wrapped: onUnlessFalse(process.env.EXPO_PUBLIC_ENABLE_WRAPPED),
 };
