@@ -15,6 +15,7 @@ import { getPushToken } from "@/utils/pushDevice";
 import { AWAITING_PAYMENTS_KEY } from "@/hooks/useAwaitingPayments";
 import { HELD_KEY } from "@/hooks/useHeldPayments";
 import { requestPendingChangeReview } from "@/hooks/usePendingChangeAcknowledgement";
+import { NOTICE_KIND } from "@/utils/noticeKinds";
 import { wasApprovedHere } from "@/utils/heldPayments";
 import { requestApproval } from "@/utils/approvalRequests";
 import { SEED_DEMO } from "@/utils/devSeed";
@@ -23,27 +24,19 @@ import { withSystemPrompt } from "@/utils/systemPrompt";
 import { analytics } from "@/utils/analytics";
 
 /**
- * What a notice is about, and where tapping it lands. Mirrors the server's
- * NOTICE_KIND: every notice carries one, because a notification that opens the
- * app and leaves the Consumer to go and find the thing it was about has told
- * them something and then made the finding their problem.
+ * Where tapping a notice lands. A notification that opens the app and leaves
+ * the Consumer to go and find the thing it was about has told them something
+ * and then made the finding their problem.
  *
  * An unrecognised kind, and an older notice sent before any of this existed,
  * lands home rather than nowhere.
  */
 const DESTINATIONS: Record<string, string> = {
-  arrival: "/(tabs)/history",
-  security_alert: "/(tabs)",
-  pending_change: "/(tabs)",
+  [NOTICE_KIND.arrival]: "/(tabs)/history",
+  [NOTICE_KIND.securityAlert]: "/(tabs)",
+  [NOTICE_KIND.pendingChange]: "/(tabs)",
 };
 
-const ARRIVAL_KIND = "arrival";
-const PAYMENT_APPROVAL_KIND = "payment_approval";
-const PENDING_CHANGE_KIND = "pending_change";
-const DEVICE_LINK_KIND = "device_link";
-const SCHEDULED_KIND = "scheduled";
-const HELD_KIND = "held";
-const CAMPAIGN_KIND = "campaign";
 const HOME = "/(tabs)";
 
 /**
@@ -101,10 +94,11 @@ Notifications.setNotificationHandler({
   handleNotification: (notification) => {
     const kind = noticeKind(notification);
     const needsAttention =
-      kind === PAYMENT_APPROVAL_KIND ||
-      (kind === HELD_KIND && !wasApprovedHere(noticeReference(notification)));
+      kind === NOTICE_KIND.paymentApproval ||
+      (kind === NOTICE_KIND.held &&
+        !wasApprovedHere(noticeReference(notification)));
     return Promise.resolve({
-      shouldShowBanner: needsAttention || kind === CAMPAIGN_KIND,
+      shouldShowBanner: needsAttention || kind === NOTICE_KIND.campaign,
       shouldShowList: true,
       shouldPlaySound: needsAttention,
       shouldSetBadge: false,
@@ -130,7 +124,7 @@ export function useNotificationRouting() {
     Notifications.clearLastNotificationResponse();
     const kind = noticeKind(response.notification);
     const campaign =
-      kind === CAMPAIGN_KIND
+      kind === NOTICE_KIND.campaign
         ? noticeReference(response.notification)
         : undefined;
     analytics.track("notification_opened", {
@@ -141,7 +135,7 @@ export function useNotificationRouting() {
     // The approval takeover sits above every screen, so there is nowhere to
     // navigate: name the Payment and let it come forward once the list (fetched
     // before this Payment existed) catches up.
-    if (kind === PAYMENT_APPROVAL_KIND) {
+    if (kind === NOTICE_KIND.paymentApproval) {
       void queryClient.invalidateQueries({ queryKey: AWAITING_PAYMENTS_KEY });
       const reference = noticeReference(response.notification);
       if (reference) {
@@ -155,23 +149,23 @@ export function useNotificationRouting() {
     // about. Asked for, so it opens even on the phone that staged the change
     // and even after the alarm was swiped away: someone who tapped the notice
     // wants to see the change, whichever phone they are holding.
-    if (kind === PENDING_CHANGE_KIND) {
+    if (kind === NOTICE_KIND.pendingChange) {
       void requestPendingChangeReview(queryClient);
     }
 
     // The phone that asked gets the notice too, and its approve screen sends
     // it back home on seeing its own request.
     const reference = noticeReference(response.notification);
-    if (kind === DEVICE_LINK_KIND && reference) {
+    if (kind === NOTICE_KIND.deviceLink && reference) {
       router.push(`/devices/approve/${encodeURIComponent(reference)}` as never);
       return;
     }
-    if (kind === SCHEDULED_KIND && reference) {
+    if (kind === NOTICE_KIND.scheduled && reference) {
       router.push(`/scheduled/${encodeURIComponent(reference)}` as never);
       return;
     }
 
-    if (kind === CAMPAIGN_KIND) {
+    if (kind === NOTICE_KIND.campaign) {
       const screen = noticeScreen(response.notification);
       router.push(((screen && CAMPAIGN_SCREENS[screen]) ?? HOME) as never);
       return;
@@ -193,11 +187,11 @@ export function useLiveNotices() {
     const sub = Notifications.addNotificationReceivedListener(
       (notification) => {
         const kind = noticeKind(notification);
-        if (kind === HELD_KIND) {
+        if (kind === NOTICE_KIND.held) {
           void queryClient.invalidateQueries({ queryKey: HELD_KEY });
           return;
         }
-        if (kind !== ARRIVAL_KIND) return;
+        if (kind !== NOTICE_KIND.arrival) return;
         void queryClient.invalidateQueries({ queryKey: ["transfers"] });
         void queryClient.invalidateQueries({ queryKey: ["balances"] });
       }
