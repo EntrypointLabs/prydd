@@ -630,14 +630,18 @@ export class GroupsService {
           { balanceRaw: balance.toString() },
         );
       // What emptied the group may not have been saved as sent yet.
-      await this.reconcile(
+      const waiting = await this.reconcile(
         group,
         members,
         await this.records.waiting(group.id),
+        true,
       );
-      const cancelled = await this.records.close(group.id, new Date());
+      const unclear = waiting
+        .filter((w) => w.payment.transactionIndex !== null && !w.proposal)
+        .map((w) => w.payment.id);
+      const cancelled = await this.records.close(group.id, new Date(), unclear);
       this.logger.log(
-        `group.closed group_id=${group.id} user_id=${userId} cancelled=${cancelled.length}`,
+        `group.closed group_id=${group.id} user_id=${userId} cancelled=${cancelled.length} unclear=${unclear.length}`,
       );
       return { closed: true as const };
     }
@@ -1276,7 +1280,18 @@ export class GroupsService {
   private async closedPayments(
     policy: string,
     indexes: bigint[],
+    all: boolean,
   ): Promise<Map<bigint, ClosedPayment | null>> {
+    if (all) {
+      const found = new Map<bigint, ClosedPayment | null>();
+      for (let i = 0; i < indexes.length; i += HISTORIES_PER_READ)
+        await Promise.all(
+          indexes.slice(i, i + HISTORIES_PER_READ).map(async (index) => {
+            found.set(index, await this.chain.closedPayment(policy, index));
+          }),
+        );
+      return found;
+    }
     const now = Date.now();
     const due = indexes
       .map((index) => ({ index, key: `${policy}:${index}` }))
@@ -1302,6 +1317,7 @@ export class GroupsService {
     group: Group,
     members: GroupMember[],
     waiting: GroupPayment[],
+    everyHistory = false,
   ): Promise<{ payment: GroupPayment; proposal?: ProposalState }[]> {
     const shared = waiting.filter((p) => p.transactionIndex !== null);
     if (!shared.length) return waiting.map((payment) => ({ payment }));
@@ -1327,6 +1343,7 @@ export class GroupsService {
       shared
         .map((p) => p.transactionIndex!)
         .filter((index) => !proposals.has(index)),
+      everyHistory,
     );
     const still: { payment: GroupPayment; proposal?: ProposalState }[] = [];
     for (const payment of waiting) {

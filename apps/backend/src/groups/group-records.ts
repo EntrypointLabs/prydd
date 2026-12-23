@@ -9,6 +9,7 @@ import {
   inArray,
   isNull,
   ne,
+  notInArray,
   not,
   or,
   sql,
@@ -211,8 +212,11 @@ export interface GroupRecords {
    */
   finishLeave(leave: GroupLeave, at: Date): Promise<void>;
   voidLeave(leaveId: string, at: Date): Promise<void>;
-  /** Ends the group for everyone in it. The payments it cancelled. */
-  close(groupId: string, at: Date): Promise<GroupPayment[]>;
+  /**
+   * Ends the group for everyone in it. The payments it cancelled, which leave
+   * out the ones whose outcome is `unclear`.
+   */
+  close(groupId: string, at: Date, unclear?: string[]): Promise<GroupPayment[]>;
   /**
    * The latest `limit` payments sent from these groups, the latest `limit`
    * transfers of `mint` into them, and the latest `limit` payments other
@@ -614,7 +618,7 @@ export class DrizzleGroupRecords implements GroupRecords {
       );
   }
 
-  close(groupId: string, at: Date) {
+  close(groupId: string, at: Date, unclear: string[] = []) {
     return this.db.withTransaction(async () => {
       await this.db.client
         .update(groups)
@@ -629,11 +633,11 @@ export class DrizzleGroupRecords implements GroupRecords {
             eq(groupLeaves.status, 'waiting'),
           ),
         );
-      return this.cancelWaiting(groupId, at);
+      return this.cancelWaiting(groupId, at, unclear);
     });
   }
 
-  private async cancelWaiting(groupId: string, at: Date) {
+  private async cancelWaiting(groupId: string, at: Date, except: string[]) {
     return (await this.db.client
       .update(groupPayments)
       .set({ status: 'cancelled', decidedAt: at })
@@ -641,6 +645,7 @@ export class DrizzleGroupRecords implements GroupRecords {
         and(
           eq(groupPayments.groupId, groupId),
           eq(groupPayments.status, 'waiting'),
+          notInArray(groupPayments.id, except),
         ),
       )
       .returning()) as GroupPayment[];

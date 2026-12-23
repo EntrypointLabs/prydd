@@ -359,8 +359,14 @@ describePg('Group records, on PostgreSQL', () => {
     const { id } = await group([ada, bayo]);
     await records.activate(id, new Date());
     const waiting = await records.insertPayment(payment(id, ada, {}));
-    const cancelled = await records.close(id, new Date());
+    const unclear = await records.insertPayment(
+      payment(id, ada, { transactionIndex: 2n }),
+    );
+    const cancelled = await records.close(id, new Date(), [unclear.id]);
     expect(cancelled.map((p) => p.id)).toEqual([waiting.id]);
+    expect(await records.findPayment(id, unclear.id)).toMatchObject({
+      status: 'waiting',
+    });
     expect(await records.find(id)).toMatchObject({ status: 'closed' });
     expect(await records.forUser(ada)).toEqual([]);
     expect(await records.forUser(bayo)).toEqual([]);

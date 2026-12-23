@@ -1722,13 +1722,42 @@ describe('GroupsService', () => {
       );
     });
 
+    it('reads every missing payment before closing and writes off none it cannot tell', async () => {
+      const payments = [3n, 4n, 5n, 6n, 7n].map((transactionIndex) => ({
+        id: `payment-${transactionIndex}`,
+        transactionIndex,
+      }));
+      const { service, records, chain, members } = setup({
+        balance: 0n,
+        payments,
+      });
+      records.members.mockResolvedValue(members.slice(0, 2));
+      chain.readProposals.mockResolvedValue(
+        new Map([[7n, proposal('Active', { approved: [members[0].signer] })]]),
+      );
+      chain.closedPayment.mockImplementation((_policy: string, index: bigint) =>
+        Promise.resolve(index === 6n ? 'executed' : null),
+      );
+      await service.prepareLeave('bayo', GROUP);
+      expect(records.decide).toHaveBeenCalledTimes(1);
+      expect(records.decide).toHaveBeenCalledWith(
+        'payment-6',
+        expect.objectContaining({ status: 'sent' }),
+      );
+      expect(records.close).toHaveBeenCalledWith(GROUP, expect.any(Date), [
+        'payment-3',
+        'payment-4',
+        'payment-5',
+      ]);
+    });
+
     it('closes an empty group of two without a signature', async () => {
       const { service, records, members, compiled } = setup({ balance: 0n });
       records.members.mockResolvedValue(members.slice(0, 2));
       await expect(service.prepareLeave('bayo', GROUP)).resolves.toEqual({
         closed: true,
       });
-      expect(records.close).toHaveBeenCalledWith(GROUP, expect.any(Date));
+      expect(records.close).toHaveBeenCalledWith(GROUP, expect.any(Date), []);
       expect(compiled).toHaveLength(0);
     });
 
