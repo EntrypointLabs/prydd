@@ -1580,7 +1580,10 @@ export class ScheduledTransfersService {
     }
   }
 
-  /** Null when the run or its schedule moved on before it could be claimed. */
+  /**
+   * Null when the run or its schedule moved on before it could be claimed. A
+   * run approved again waits anew, so an earlier wait's timer finds it not due.
+   */
   private claimForSending(
     run: Pick<RunRow, 'id' | 'scheduleId'>,
   ): Promise<{ run: RunRow; schedule: ScheduleRow } | null> {
@@ -1593,6 +1596,7 @@ export class ScheduledTransfersService {
           and(
             eq(scheduledTransferRuns.id, run.id),
             eq(scheduledTransferRuns.status, 'approved'),
+            lte(scheduledTransferRuns.dueAt, new Date()),
           ),
         )
         .returning();

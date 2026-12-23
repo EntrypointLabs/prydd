@@ -1441,6 +1441,26 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       }
     });
 
+    it('does not go early on the timer of an approval it has since replaced', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'Date'] });
+      try {
+        await approveAll(await hold(300));
+        await pool.query(
+          `UPDATE scheduled_transfer_runs SET due_at = now() + interval '4 minutes'`,
+        );
+        jest.advanceTimersByTime(300_000);
+        await new Promise((resolve) =>
+          jest
+            .requireActual<typeof import('timers')>('timers')
+            .setTimeout(resolve, 200),
+        );
+        expect(await statuses()).toEqual(['approved']);
+        expect(chain.broadcasts).toHaveLength(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('takes the new recipient fee out of the amount once the free ones are used', async () => {
       lacksAccount = true;
       const request = {
