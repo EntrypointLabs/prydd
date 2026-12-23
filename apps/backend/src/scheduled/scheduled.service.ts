@@ -52,10 +52,11 @@ import {
   type TokenPriceProvider,
 } from '../prices/token-price.interface';
 import { usdValueOf } from '../prices/usd-value';
-import { SendLimitsService } from '../transfer/send-limits';
+import { SendLimitsService, SendRefusedError } from '../transfer/send-limits';
 import { isValidTimeZone, runDueAt, type Repeat } from './schedule-dates';
 import {
   SCHEDULED_CHAIN,
+  type BroadcastResult,
   type OpenedNonce,
   type ScheduledChain,
 } from './scheduled.interface';
@@ -234,7 +235,7 @@ export class ScheduledTransfersService {
     const scheduleId = createId();
     const sequences = sequencesFrom(0, req.repeat);
     await this.limits.reserve(userId, {
-      intentId: `scheduled:${scheduleId}`,
+      intentId: setupIntent(scheduleId),
       destination: req.toAddress,
       opensAccount: built.opensAccount,
       nonces: sequences.length,
@@ -1258,7 +1259,10 @@ export class ScheduledTransfersService {
     });
     if (!sending) return;
 
-    const result = await this.chain.broadcast(sending.signedTxBase64!);
+    const overLimit = !(await this.reserveRent(sending, schedule));
+    const result: BroadcastResult = overLimit
+      ? { kind: 'refused', reason: 'refused' }
+      : await this.chain.broadcast(sending.signedTxBase64!);
     if (result.kind === 'broadcast') {
       this.logger.log(
         `scheduled.run_broadcast run=${run.id} signature=${sending.signature}`,
@@ -1271,6 +1275,7 @@ export class ScheduledTransfersService {
     if (outcome === 'landed') return this.markSent(sending, schedule);
     if (outcome === 'dead') return this.markDead(sending, schedule);
     if (outcome === 'landing') return;
+    if (!run.signature) await this.limits.release(rentIntent(run.id));
 
     // Not retried: a short balance on the day is the Consumer's to fix, and
     // trying again until it fits would send the payment at a time they did
@@ -1287,11 +1292,36 @@ export class ScheduledTransfersService {
       body:
         result.reason === 'insufficient_balance'
           ? 'There was not enough in your account. Add money, then send it from Scheduled transfers.'
-          : 'Open Scheduled transfers to see what happened.',
+          : overLimit
+            ? 'You have paid too many new recipients today. Send it from Scheduled transfers tomorrow.'
+            : 'Open Scheduled transfers to see what happened.',
     });
     this.logger.warn(
       `scheduled.run_failed run=${run.id} reason=${result.reason}`,
     );
+  }
+
+  /**
+   * False when opening the recipient's token account would go past what Prydd
+   * pays for in a day. Setting the schedule up counted one opening, which is
+   * the first payment's.
+   */
+  private async reserveRent(
+    run: RunRow,
+    schedule: ScheduleRow,
+  ): Promise<boolean> {
+    if (!(await this.chain.opensTokenAccount(run.signedTxBase64!))) return true;
+    try {
+      await this.limits.reserveOpening(schedule.userId, {
+        intentId: rentIntent(run.id),
+        destination: schedule.toAddress!,
+        coveredBy: run.sequence === 0 ? setupIntent(schedule.id) : undefined,
+      });
+      return true;
+    } catch (err) {
+      if (err instanceof SendRefusedError) return false;
+      throw err;
+    }
   }
 
   /** The chain says it landed, whatever was thought of it here. */
@@ -1861,6 +1891,9 @@ export class ScheduledTransfersService {
       );
   }
 }
+
+const setupIntent = (scheduleId: string) => `scheduled:${scheduleId}`;
+const rentIntent = (runId: string) => `scheduled-rent:${runId}`;
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

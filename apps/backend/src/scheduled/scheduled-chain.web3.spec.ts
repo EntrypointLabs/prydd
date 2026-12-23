@@ -7,6 +7,10 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+} from '@solana/spl-token';
 import { getBase58Decoder, getBase58Encoder } from '@solana/kit';
 import {
   buildAuthorizeNonce,
@@ -110,6 +114,30 @@ describe('Web3ScheduledChain', () => {
     tx.sign([primary]);
     return Buffer.from(tx.serialize()).toString('base64');
   };
+
+  it('knows when a payment would open an account at our cost', async () => {
+    const mint = Keypair.generate().publicKey;
+    const owner = Keypair.generate().publicKey;
+    const ata = getAssociatedTokenAddressSync(mint, owner);
+    const { unsignedTxBase64 } = await chain.compileOnNonce({
+      instructions: [
+        createAssociatedTokenAccountIdempotentInstruction(
+          feePayer.publicKey,
+          ata,
+          owner,
+          mint,
+        ),
+      ],
+      nonce: { address, value: VALUE },
+      primarySigner: primary.publicKey.toBase58(),
+    });
+    await expect(chain.opensTokenAccount(unsignedTxBase64)).resolves.toBe(true);
+    accounts.set(ata.toBase58(), nonceAccount(owner));
+    await expect(chain.opensTokenAccount(unsignedTxBase64)).resolves.toBe(
+      false,
+    );
+    await expect(chain.opensTokenAccount(run())).resolves.toBe(false);
+  });
 
   describe('outcome', () => {
     const outcome = () =>

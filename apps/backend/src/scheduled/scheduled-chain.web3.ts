@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
 } from '@solana/spl-token';
@@ -265,6 +266,20 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
       signedTxBase64: complete,
       signature: getBase58Decoder().decode(signature),
     };
+  }
+
+  async opensTokenAccount(txBase64: string): Promise<boolean> {
+    const { message } = readTransaction(Buffer.from(txBase64, 'base64'));
+    const keys = message.staticAccountKeys;
+    const opened = message.compiledInstructions
+      .filter((ix) =>
+        keys[ix.programIdIndex].equals(ASSOCIATED_TOKEN_PROGRAM_ID),
+      )
+      .map((ix) => keys[ix.accountKeyIndexes[1]]);
+    for (const account of opened) {
+      if (!(await this.rpc.getAccountInfo(account, 'confirmed'))) return true;
+    }
+    return false;
   }
 
   async broadcast(completeTxBase64: string): Promise<BroadcastResult> {

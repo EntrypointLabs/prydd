@@ -26,6 +26,8 @@ const SENDING_POLL_MS = 10_000;
 /** The most closes one request takes. */
 const CLOSES_PER_REQUEST = 30;
 
+const FEE_PAYER = IS_MAINNET ? PRYDD_FEE_WALLET : null;
+
 export const SCHEDULES_KEY = ["scheduled-transfers"] as const;
 
 export function useSchedules() {
@@ -100,7 +102,7 @@ export function useScheduleSigning() {
         amountRaw: reviewed.amountRaw,
         feeRaw: reviewed.feeRaw,
         primarySigner: account.signers.primary,
-        feePayer: IS_MAINNET ? PRYDD_FEE_WALLET : null,
+        feePayer: FEE_PAYER,
       });
       if (mismatch) {
         Sentry.captureException(
@@ -176,7 +178,10 @@ export function useScheduleSigning() {
             const mismatch = checkNonceClose(
               close.unsignedTxBase64,
               account.address,
-              account.signers.primary
+              {
+                primarySigner: account.signers.primary,
+                feePayer: FEE_PAYER,
+              }
             );
             if (mismatch) throw new Error(`nonce close mismatch: ${mismatch}`);
             const { signedTransaction } = await provider.request({
