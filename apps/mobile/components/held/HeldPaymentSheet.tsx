@@ -19,7 +19,6 @@ import { useHeldPaymentActions } from "@/hooks/useHeldPayments";
 import { usePalette } from "@/hooks/usePalette";
 import { useSecondsUntil } from "@/hooks/useSecondsUntil";
 import { cn } from "@/utils/cn";
-import { truncateAddress } from "@/utils/helper";
 import {
   clockLabel,
   isStuck,
@@ -64,14 +63,8 @@ function Detail({
   const stuck = isStuck(payment);
   const waiting = payment.state === "waiting" && seconds > 0;
   const sent = payment.state === "sent";
-  const named = payment.recipientLabel !== truncateAddress(payment.toAddress);
   const status = STATUS_META[stuck ? "failed" : sent ? "confirmed" : "pending"];
   const tint = statusColor(status.tone, palette);
-
-  const copyAddress = async () => {
-    await Clipboard.setStringAsync(payment.toAddress);
-    void notificationAsync(NotificationFeedbackType.Success);
-  };
 
   return (
     <View className="items-center">
@@ -101,7 +94,7 @@ function Detail({
         {format(new Date(payment.createdAt), "MMM d, yyyy 'at' h:mma")}
       </Typography>
 
-      <View className="w-full pb-3">
+      <View className="w-full pb-2">
         <View className={cn(ROW, "items-center")}>
           <Typography weight="600" className="text-foreground">
             {waiting ? "Goes out in" : "Status"}
@@ -123,42 +116,17 @@ function Detail({
           </Typography>
         ) : null}
 
-        {named ? (
-          <View className={cn(ROW, "items-center gap-6")}>
-            <Typography weight="600" className={LABEL}>
-              To
-            </Typography>
-            <Typography
-              weight="600"
-              numberOfLines={1}
-              className="shrink text-foreground"
-            >
-              {payment.recipientLabel}
-            </Typography>
-          </View>
-        ) : null}
-
-        {/* Whole, because a lookalike address only differs in the middle. */}
-        <View className={cn(ROW, "items-start gap-6")}>
+        <View className={cn(ROW, "items-center gap-6")}>
           <Typography weight="600" className={LABEL}>
-            {named ? "Address" : "To"}
+            To
           </Typography>
-          <HapticPressable
-            onPress={() => void copyAddress()}
-            className="flex-1 flex-row items-start justify-end"
-            accessibilityRole="button"
-            accessibilityLabel={`${payment.toAddress}. Copy address`}
+          <Typography
+            weight="600"
+            numberOfLines={1}
+            className="shrink text-foreground"
           >
-            <Typography
-              weight="600"
-              className="mr-1 max-w-[212px] shrink text-right text-foreground"
-            >
-              {payment.toAddress}
-            </Typography>
-            <View className="pt-[3px]">
-              <Ionicons name="copy-outline" size={14} color={palette.fg(0.3)} />
-            </View>
-          </HapticPressable>
+            {payment.recipientLabel}
+          </Typography>
         </View>
 
         <View className={cn(ROW, "items-center")}>
@@ -179,7 +147,9 @@ function Detail({
         </View>
       </View>
 
-      <View className="w-full flex-row gap-3">
+      <ConfirmAddress address={payment.toAddress} />
+
+      <View className="mt-5 w-full flex-row gap-3">
         {waiting || stuck ? (
           <PillButton
             title="Cancel"
@@ -211,5 +181,46 @@ function Detail({
         onCancel={() => void cancelNow(payment)}
       />
     </View>
+  );
+}
+
+/**
+ * The whole address in fours, like a card number. A lookalike keeps the ends
+ * and changes the middle, so the short form above cannot catch it.
+ */
+function ConfirmAddress({ address }: { address: string }) {
+  const palette = usePalette();
+  const fours = address.match(/.{1,4}/g) ?? [];
+  const copy = async () => {
+    await Clipboard.setStringAsync(address);
+    void notificationAsync(NotificationFeedbackType.Success);
+  };
+  return (
+    <HapticPressable
+      onPress={() => void copy()}
+      className="w-full rounded-[16px] bg-foreground/[0.035] px-4 pb-3 pt-3.5"
+      accessibilityRole="button"
+      accessibilityLabel={`Confirm address, ${address}. Copy`}
+    >
+      <View className="mb-2 flex-row items-center justify-between">
+        <Typography weight="600" className={LABEL}>
+          Confirm address
+        </Typography>
+        <Ionicons name="copy-outline" size={14} color={palette.fg(0.3)} />
+      </View>
+      {[fours.slice(0, 6), fours.slice(6)].map((line, row) => (
+        <View key={row} className="flex-row">
+          {Array.from({ length: 6 }, (_, column) => (
+            <Typography
+              key={column}
+              weight="600"
+              className="flex-1 leading-[24px] text-foreground"
+            >
+              {line[column] ?? ""}
+            </Typography>
+          ))}
+        </View>
+      ))}
+    </HapticPressable>
   );
 }
