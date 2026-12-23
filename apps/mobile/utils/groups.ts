@@ -68,7 +68,12 @@ export const GroupMovementSchema = z.object({
 });
 
 export const GroupListSchema = z.object({
-  groups: z.array(GroupSummarySchema),
+  groups: z.array(
+    GroupSummarySchema.extend({
+      /** Whether its money has to go out before the Consumer can delete. */
+      mustEmpty: z.boolean().default(true),
+    })
+  ),
   /** Newest first: payments out, and money Prydd Accounts put in. */
   movements: z.array(GroupMovementSchema).default([]),
   /**
@@ -123,6 +128,16 @@ export function groupsUsd(list: GroupList | undefined): number | null {
   return list
     ? list.groups.reduce((n, g) => n + Number(g.balanceRaw) / 1e6, 0)
     : null;
+}
+
+/**
+ * What has to leave the Consumer's groups before they can delete their
+ * account. Money in a group they were only added to is not theirs to move.
+ */
+export function groupsToEmptyUsd(list: GroupList | undefined): number | null {
+  return groupsUsd(
+    list && { ...list, groups: list.groups.filter((g) => g.mustEmpty) }
+  );
 }
 
 export const GroupPaymentWaitingSchema = z.object({

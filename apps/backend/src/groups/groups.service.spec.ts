@@ -153,6 +153,7 @@ function setup({
     startedCount: jest.fn().mockResolvedValue(0),
     create: jest.fn().mockResolvedValue(group),
     forUser: jest.fn().mockResolvedValue([group]),
+    vaultsToEmpty: jest.fn().mockResolvedValue([group.vaultAddress]),
     find: jest.fn((id: string) => Promise.resolve(id === GROUP ? group : null)),
     members: jest.fn().mockResolvedValue(members),
     activate: jest.fn().mockResolvedValue(undefined),
@@ -1184,6 +1185,15 @@ describe('GroupsService', () => {
       await expect(service.list('bayo')).resolves.toMatchObject({
         canCreate: false,
       });
+    });
+
+    it('says which groups have to be empty before someone can delete', async () => {
+      const { service, records } = setup();
+      const mustEmpty = async () =>
+        (await service.list('bayo')).groups.map((g) => g.mustEmpty);
+      await expect(mustEmpty()).resolves.toEqual([true]);
+      records.vaultsToEmpty.mockResolvedValue([]);
+      await expect(mustEmpty()).resolves.toEqual([false]);
     });
 
     it('lists the money moving in and out of the groups, for the balance chart', async () => {

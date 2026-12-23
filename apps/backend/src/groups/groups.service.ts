@@ -173,7 +173,7 @@ export class GroupsService {
         movementsCompleteAfter: null,
         canCreate: true,
       };
-    const [balances, others, moved, started] = await Promise.all([
+    const [balances, others, moved, started, toEmpty] = await Promise.all([
       this.balances(groups.map((g) => g.vaultAddress)),
       this.records.waitingCounts(
         groups.map((g) => g.id),
@@ -185,6 +185,7 @@ export class GroupsService {
         MOVEMENT_LIMIT,
       ),
       this.records.startedCount(userId),
+      this.records.vaultsToEmpty(userId),
     ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
@@ -198,9 +199,14 @@ export class GroupsService {
       ),
     );
     return {
-      groups: groups.map((g) =>
-        summary(g, balances.get(g.vaultAddress) ?? 0n, waiting.get(g.id) ?? 0),
-      ),
+      groups: groups.map((g) => ({
+        ...summary(
+          g,
+          balances.get(g.vaultAddress) ?? 0n,
+          waiting.get(g.id) ?? 0,
+        ),
+        mustEmpty: toEmpty.includes(g.vaultAddress),
+      })),
       // Every member's total includes all of a group's money, so whoever
       // moves it moves everyone's total. The balance chart replays these.
       movements: moved.movements.map((m) => ({

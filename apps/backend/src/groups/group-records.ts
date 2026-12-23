@@ -115,6 +115,8 @@ export interface GroupRecords {
    * not taken part in, only the newest, so nobody can bury their own.
    */
   forUser(userId: string): Promise<Group[]>;
+  /** The vaults that have to be empty before this Consumer can delete. */
+  vaultsToEmpty(userId: string): Promise<string[]>;
   find(groupId: string): Promise<Group | null>;
   /** In policy order, the creator first. */
   members(groupId: string): Promise<GroupMember[]>;
@@ -241,6 +243,10 @@ export class DrizzleGroupRecords implements GroupRecords {
     return rows
       .filter((r) => r.tookPart || spare-- <= 0)
       .map((r) => r.group as Group);
+  }
+
+  vaultsToEmpty(userId: string) {
+    return groupVaultsToEmpty(this.db.client, userId);
   }
 
   async find(groupId: string) {
