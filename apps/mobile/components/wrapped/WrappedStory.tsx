@@ -187,13 +187,18 @@ export function WrappedStory({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, last, progress]);
 
+  // Kept apart from `held`, which is still on its way to 1 when a pause is
+  // undone at once, as a share that fails before it starts does.
+  const paused = useRef(false);
   const pause = () => {
     if (last) return;
+    paused.current = true;
     cancelAnimation(progress);
     held.value = withTiming(1, { duration: 160 });
   };
   const resume = () => {
-    if (held.value === 0) return;
+    if (!paused.current) return;
+    paused.current = false;
     held.value = withTiming(0, { duration: 160 });
     if (last) return;
     progress.value = withTiming(
