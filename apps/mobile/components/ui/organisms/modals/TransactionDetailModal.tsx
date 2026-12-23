@@ -40,7 +40,7 @@ interface TransactionDetailModalProps {
   item: ActivityEntry | null;
 }
 
-const STATUS_META: Record<ActivityEntry["status"], StatusMeta> = {
+export const STATUS_META: Record<ActivityEntry["status"], StatusMeta> = {
   confirmed: {
     label: "Completed",
     tone: "success",

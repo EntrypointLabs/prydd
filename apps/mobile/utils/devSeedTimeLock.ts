@@ -4,7 +4,10 @@ import type {
   TimeLockState,
 } from "@/utils/timeLock";
 
-let state: TimeLockState = { lock: null, pending: null };
+/** On from the start, and long enough to look around before a send leaves. */
+export const SEED_LOCK: TimeLock = { fromUsd: 500, delaySeconds: 3600 };
+
+let state: TimeLockState = { lock: SEED_LOCK, pending: null };
 
 export function seedTimeLock(): TimeLockState {
   return state;
