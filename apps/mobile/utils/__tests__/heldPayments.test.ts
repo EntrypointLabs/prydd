@@ -1,8 +1,7 @@
-import { heldPaymentEntries, statusLabel } from "@/utils/activity";
-import { receiptContent } from "@/utils/receipt";
 import {
   clockLabel,
   nextHeldRead,
+  notYetListed,
   readHeldPayments,
   SENT_FOR_MS,
   type HeldPayment,
@@ -106,19 +105,13 @@ it("asks again when the wait ends, and closely while one goes out", () => {
 });
 
 it("reads as a clock", () => {
-  expect(clockLabel(300)).toBe("5:00");
-  expect(clockLabel(9)).toBe("0:09");
+  expect(clockLabel(300)).toBe("05:00");
+  expect(clockLabel(9)).toBe("00:09");
   expect(clockLabel(3_600)).toBe("1:00:00");
 });
 
-describe("in Activity", () => {
-  it("is a row with no receipt until the transfer takes over", () => {
-    const held = read([payment({ status: "sending", signature: "sig" })]);
-    const [row] = heldPaymentEntries(held, [], "me");
-    expect(statusLabel(row)).toBe("Sending…");
-    expect(receiptContent(row, { nameOf: () => null, me: "Me" })).toBeNull();
-    expect(
-      heldPaymentEntries(held, [{ id: "t", signature: "sig" }], "me")
-    ).toEqual([]);
-  });
+it("leaves Activity's card once the transfer itself is listed", () => {
+  const held = read([payment({ status: "sending", signature: "sig" })]);
+  expect(notYetListed(held, [{ id: "other", signature: null }])).toEqual(held);
+  expect(notYetListed(held, [{ id: "t", signature: "sig" }])).toEqual([]);
 });

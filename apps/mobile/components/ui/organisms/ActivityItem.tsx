@@ -31,8 +31,6 @@ import { truncateAddress } from "@/utils/helper";
 import { formatAmount } from "@/utils/solana";
 import HapticPressable from "../atoms/HapticPressable";
 import { usePalette } from "@/hooks/usePalette";
-import { useSecondsUntil } from "@/hooks/useSecondsUntil";
-import { clockLabel, type HeldPayment } from "@/utils/heldPayments";
 import { cn } from "@/utils/cn";
 import { describeToken } from "@/utils/tokens";
 import { formatUsdFromString } from "@/utils/balances";
@@ -104,10 +102,6 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
   // "-0", which reads as a Payment that already went out.
   if (entry.kind === "awaiting") {
     return <AwaitingPaymentItem entry={entry} onPress={onPress} />;
-  }
-
-  if (entry.held) {
-    return <HeldItem entry={entry} held={entry.held} onPress={onPress} />;
   }
 
   if (entry.naira) {
@@ -799,65 +793,6 @@ function AwaitingPaymentItem({
       </View>
     </HapticPressable>
   );
-}
-
-/** A send waiting out a time lock, counting down in place of its status. */
-function HeldItem({
-  entry,
-  held,
-  onPress,
-}: {
-  entry: ActivityEntry;
-  held: HeldPayment;
-  onPress?: () => void;
-}) {
-  const tone = useRowTone();
-  const seconds = useSecondsUntil(held.dueAt);
-  const { name, symbol } = describeToken(entry.mint);
-  const waiting = held.state === "waiting" && seconds > 0;
-  return (
-    <HapticPressable
-      className="flex-row items-center gap-3.5 py-3"
-      onPress={onPress}
-    >
-      <TokenMark mint={entry.mint} label={name} size={40} />
-      <View className="flex-1 flex-row items-center justify-between">
-        <View className="shrink flex-col">
-          <Typography
-            weight="600"
-            className={cn("mb-0.5 tabular-nums", tone.ink)}
-          >
-            {waiting
-              ? `Goes out in ${clockLabel(seconds)}`
-              : statusLabel({ ...entry, held: asGoing(held) })}
-          </Typography>
-          <Typography
-            weight="500"
-            numberOfLines={1}
-            className={cn("text-sm", tone.muted)}
-          >
-            To: {held.recipientLabel}
-          </Typography>
-        </View>
-        <View className="flex-row items-center gap-1">
-          <Typography
-            weight="600"
-            className={cn("text-sm tracking-[0.5px]", tone.muted)}
-          >
-            {symbol === "USDC"
-              ? formatDollarsMinor(entry.amountRaw, entry.decimals)
-              : `${formatAmount(entry.amountRaw, entry.decimals)} ${symbol}`}
-          </Typography>
-          <Ionicons name="chevron-forward" size={14} color={tone.chevron} />
-        </View>
-      </View>
-    </HapticPressable>
-  );
-}
-
-/** Its time is up, so it reads as going before the server says so. */
-function asGoing(held: HeldPayment): HeldPayment {
-  return held.state === "waiting" ? { ...held, state: "sending" } : held;
 }
 
 const EVENT_ILLUSTRATIONS = {

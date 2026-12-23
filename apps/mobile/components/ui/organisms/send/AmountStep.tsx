@@ -32,6 +32,7 @@ import { usePalette } from "@/hooks/usePalette";
 import { useRouter } from "expo-router";
 import Animated, {
   Easing,
+  FadeIn,
   FadeInDown,
   FadeOut,
   LinearTransition,
@@ -68,6 +69,7 @@ import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
 import type { ScheduleDraft } from "@/utils/scheduled";
 import {
   requiredWait,
+  lockLengthLabel,
   waitLabel,
   type TimeLockAllowance,
 } from "@/utils/timeLock";
@@ -372,6 +374,7 @@ function CryptoAmountStep({
           }}
           noteFor={(amount) => noteOn(amount, shown)}
           waitFor={(amount) => waitOn(amount, shown)}
+          action={onSchedule ? "Continue" : "Send"}
           onBack={onBack}
           onContinue={checkThenSend}
           onSending={onClose}
@@ -1002,6 +1005,8 @@ interface AmountPadProps {
   noteFor?: (amount: string) => string | null;
   /** Seconds the time lock would hold this amount for. */
   waitFor?: (amount: string) => number | null;
+  /** What the button says once there is an amount to act on. */
+  action?: string;
   /** The amount in dollars, under the number. Absent when it cannot be priced. */
   worthOf?: (amount: string) => string;
   onBack: () => void;
@@ -1009,8 +1014,9 @@ interface AmountPadProps {
   onSending: () => void;
 }
 
-/** Says what the time lock does to this amount, in its banner's colour. */
+/** Names the wait a time lock adds to this amount. */
 function TimeLockTag({ wait }: { wait: number }) {
+  const palette = usePalette();
   return (
     <Animated.View
       entering={FadeInDown.duration(240).easing(Easing.out(Easing.cubic))}
@@ -1020,11 +1026,11 @@ function TimeLockTag({ wait }: { wait: number }) {
       <View
         accessible
         accessibilityLiveRegion="polite"
-        className="flex-row items-center gap-2 rounded-full bg-[#DCD1EE] py-2 pl-3 pr-4"
+        className="flex-row items-center gap-2 rounded-full bg-foreground/10 py-2 pl-3 pr-4"
       >
-        <Ionicons name="time" size={18} color="#0E0F0C" />
-        <Typography weight="600" className="text-[14px] text-[#0E0F0C]">
-          {`Time lock: ${waitLabel(wait)} to cancel`}
+        <Ionicons name="time" size={18} color={palette.foreground} />
+        <Typography weight="600" className="text-[14px] text-foreground">
+          {`${lockLengthLabel(wait)} time lock`}
         </Typography>
       </View>
     </Animated.View>
@@ -1042,6 +1048,7 @@ function AmountPad({
   statusOf,
   noteFor,
   waitFor,
+  action = "Continue",
   worthOf,
   onBack,
   onContinue,
@@ -1085,12 +1092,7 @@ function AmountPad({
 
   const status = statusOf(amount);
   const wait = status === "ready" ? (waitFor?.(amount) ?? null) : null;
-  const label =
-    status === "error"
-      ? "Insufficient balance"
-      : wait
-        ? `Send in ${waitLabel(wait)}`
-        : "Continue";
+  const label = status === "error" ? "Insufficient balance" : action;
 
   const formattedAmount = useMemo(() => {
     if (amount === "") return `${prefix}0`;
@@ -1212,19 +1214,21 @@ function AmountPad({
 
         {/* Height held whether or not there is a note, so crossing the limit
             does not shift the button out from under a thumb already moving. */}
-        <View className="min-h-5 justify-center pb-2">
+        <View className="min-h-[28px] justify-end pb-2">
           {note && (
-            <Typography
-              weight="500"
-              className={cn(
-                "text-center text-sm",
-                failure
-                  ? "text-destructive"
-                  : "text-gray-500 dark:text-foreground/55"
-              )}
-            >
-              {note}
-            </Typography>
+            <Animated.View key={note} entering={FadeIn.duration(240)}>
+              <Typography
+                weight="500"
+                className={cn(
+                  "text-center text-sm",
+                  failure
+                    ? "text-destructive"
+                    : "text-gray-500 dark:text-foreground/55"
+                )}
+              >
+                {note}
+              </Typography>
+            </Animated.View>
           )}
         </View>
 
@@ -1239,6 +1243,10 @@ function AmountPad({
           )}
           onPress={handleContinue}
           disabled={busy || status === "error" || status === "idle"}
+          accessibilityRole="button"
+          accessibilityLabel={
+            wait ? `${label}. ${waitLabel(wait)} to cancel` : label
+          }
         >
           {busy ? (
             <ActivityIndicator

@@ -5,7 +5,6 @@ import type {
 } from "@/utils/apiClient";
 import { earnAssetByMint, JUPITER_EARN_ASSETS } from "@prydd/smart-account";
 import { getUsdcMint } from "@/utils/cluster";
-import type { HeldPayment } from "@/utils/heldPayments";
 import { formatRawAmount, WRAPPED_SOL_MINT } from "@/utils/swap";
 import type { MerchantCategory } from "@/utils/merchantCategory";
 import { describeToken, formatTokenAmount } from "@/utils/tokens";
@@ -32,9 +31,7 @@ export interface ActivityEntry {
   // Consumer's own bank account. The first two are lowercase matching the
   // backend transfer_kind wire literal; the rest are client-side only, since
   // CONTEXT.md defines Activity as covering non-money events too.
-  kind: "transfer" | "payment" | "security" | "awaiting" | "held" | "naira";
-  /** Set only on `held` entries: the send waiting out a time lock. */
-  held?: HeldPayment;
+  kind: "transfer" | "payment" | "security" | "awaiting" | "naira";
   /**
    * One side of the Consumer's own swap. Still a transfer, with a direction
    * and an amount, but the other party is a trading venue: showing its
@@ -651,11 +648,6 @@ export function statusLabel(entry: ActivityEntry): string {
   if (entry.kind === "awaiting") {
     return "Needs your approval";
   }
-  if (entry.held) {
-    const { state } = entry.held;
-    if (state === "waiting") return "Waiting to go out";
-    return state === "sending" || state === "sent" ? "Sending…" : "Not sent";
-  }
   if (entry.naira) {
     if (entry.naira.status === "reversed") return "Returned";
     if (entry.status === "failed") return "Failed";
@@ -780,46 +772,6 @@ export function awaitingPaymentActivityEntry(
     createdAt: payment.deferredAt,
     confirmedAt: null,
   };
-}
-
-/**
- * Sends waiting out a time lock. The transfer itself takes over as soon as the
- * feed has it, so one send is never two rows.
- */
-export function heldPaymentEntries(
-  payments: HeldPayment[],
-  transfers: { id: string; signature: string | null }[],
-  selfAddress: string
-): ActivityEntry[] {
-  return payments
-    .filter(
-      ({ transferId, signature }) =>
-        !transfers.some(
-          (transfer) =>
-            transfer.id === transferId ||
-            (signature !== null && transfer.signature === signature)
-        )
-    )
-    .map((payment) => ({
-      id: `held:${payment.id}`,
-      direction: "send",
-      status:
-        payment.state === "failed" || payment.state === "needs_approval"
-          ? "failed"
-          : "pending",
-      kind: "held",
-      held: payment,
-      merchantName: null,
-      mint: payment.mint,
-      amountRaw: payment.amountRaw,
-      decimals: payment.decimals,
-      self: selfAddress,
-      counterparty: payment.toAddress,
-      signature: payment.signature,
-      memo: null,
-      createdAt: payment.createdAt,
-      confirmedAt: null,
-    }));
 }
 
 const NAIRA_STATUS: Record<

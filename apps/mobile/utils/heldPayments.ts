@@ -121,6 +121,33 @@ export function clockLabel(seconds: number): string {
   const two = (value: number) => String(value).padStart(2, "0");
   const minutes = Math.floor(seconds / 60);
   return minutes < 60
-    ? `${minutes}:${two(seconds % 60)}`
+    ? `${two(minutes)}:${two(seconds % 60)}`
     : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`;
+}
+
+export function isStuck({ state }: HeldPayment): boolean {
+  return state === "failed" || state === "needs_approval";
+}
+
+export function stuckReason({ state, failureReason }: HeldPayment): string {
+  if (state === "needs_approval")
+    return "Your keys changed while it waited. No money moved.";
+  return failureReason === "insufficient_balance"
+    ? "There was not enough in your account. Add money, then try again."
+    : "Something stopped it on the network. You can try again.";
+}
+
+/** Without the ones Activity already lists as transfers, so none shows twice. */
+export function notYetListed(
+  payments: HeldPayment[],
+  transfers: { id: string; signature: string | null }[]
+): HeldPayment[] {
+  return payments.filter(
+    ({ transferId, signature }) =>
+      !transfers.some(
+        (transfer) =>
+          transfer.id === transferId ||
+          (signature !== null && transfer.signature === signature)
+      )
+  );
 }

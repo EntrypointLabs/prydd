@@ -2,6 +2,7 @@ import {
   lockAmountLabel,
   requiredWait,
   TimeLockStateSchema,
+  lockLengthLabel,
   waitLabel,
 } from "../timeLock";
 
@@ -27,6 +28,8 @@ describe("requiredWait", () => {
 it("names waits and amounts", () => {
   expect(waitLabel(300)).toBe("5 minutes");
   expect(waitLabel(3_600)).toBe("1 hour");
+  expect(lockLengthLabel(300)).toBe("5-minute");
+  expect(lockLengthLabel(3_600)).toBe("1-hour");
   expect(lockAmountLabel(0)).toBe("Every payment");
   expect(lockAmountLabel(1_000)).toBe("$1,000 or more");
 });

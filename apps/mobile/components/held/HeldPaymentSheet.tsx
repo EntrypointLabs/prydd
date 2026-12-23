@@ -10,7 +10,12 @@ import { ActionModal } from "@/components/ui/organisms/ActionModal";
 import { useHeldPaymentActions } from "@/hooks/useHeldPayments";
 import { useSecondsUntil } from "@/hooks/useSecondsUntil";
 import { truncateAddress } from "@/utils/helper";
-import { clockLabel, type HeldPayment } from "@/utils/heldPayments";
+import {
+  clockLabel,
+  isStuck,
+  stuckReason,
+  type HeldPayment,
+} from "@/utils/heldPayments";
 
 /** What is about to go out, and to exactly whom, while it can still be stopped. */
 export function HeldPaymentSheet({
@@ -46,8 +51,7 @@ function Detail({
     payment.decimals,
     symbol
   );
-  const stuck =
-    payment.state === "failed" || payment.state === "needs_approval";
+  const stuck = isStuck(payment);
   const waiting = payment.state === "waiting" && seconds > 0;
   const named = payment.recipientLabel !== truncateAddress(payment.toAddress);
 
@@ -130,12 +134,4 @@ function Detail({
       </View>
     </View>
   );
-}
-
-function stuckReason({ state, failureReason }: HeldPayment): string {
-  if (state === "needs_approval")
-    return "Your keys changed while it waited. No money moved.";
-  return failureReason === "insufficient_balance"
-    ? "There was not enough in your account. Add money, then try again."
-    : "Something stopped it on the network. You can try again.";
 }

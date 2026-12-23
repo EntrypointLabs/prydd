@@ -96,12 +96,7 @@ export function receiptContent(
   entry: ActivityEntry,
   { nameOf, me }: ReceiptPeople
 ): ReceiptContent | null {
-  if (
-    entry.kind === "security" ||
-    entry.kind === "awaiting" ||
-    entry.kind === "held"
-  )
-    return null;
+  if (entry.kind === "security" || entry.kind === "awaiting") return null;
 
   const settled = entry.status === "confirmed";
   const date = row(

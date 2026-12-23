@@ -48,6 +48,11 @@ export function waitLabel(seconds: number): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+/** The wait as an adjective: "5-minute", "1-hour". */
+export function lockLengthLabel(seconds: number): string {
+  return waitLabel(seconds).replace(" ", "-").replace(/s$/, "");
+}
+
 export function lockAmountLabel(fromUsd: number): string {
   return fromUsd === 0
     ? "Every payment"

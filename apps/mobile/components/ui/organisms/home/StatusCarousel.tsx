@@ -35,10 +35,14 @@ import {
   PRESS_OUT_MS,
   PRESSED_SCALE,
 } from "@/components/ui/atoms/HapticPressable";
-import { HeldAside } from "@/components/held/HeldAside";
+import {
+  HeldBannerControls,
+  HeldBannerFace,
+  HeldBannerSurface,
+} from "@/components/held/HeldBanner";
+import { heldTitle } from "@/components/held/HeldParts";
 import { HeldPaymentSheet } from "@/components/held/HeldPaymentSheet";
 import { tokenAmount, useSymbolOf } from "@/components/scheduled/ScheduleParts";
-import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { useOnPhoto } from "@/components/ui/glass";
 import {
   STATUS_CARD_HEIGHT,
@@ -59,8 +63,7 @@ import { usePendingChangeAcknowledgement } from "@/hooks/usePendingChangeAcknowl
 import { usePasskeyLogin } from "@/hooks/usePasskeyLogin";
 import { cn } from "@/utils/cn";
 import { requestApproval } from "@/utils/approvalRequests";
-import { getUsdcMint } from "@/utils/cluster";
-import type { HeldPayment } from "@/utils/heldPayments";
+import { isStuck, type HeldPayment } from "@/utils/heldPayments";
 
 export type StatusItem = StatusCardProps & { key: string };
 
@@ -210,31 +213,26 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   // runs out that fast.
   const heldPayments = held ?? [];
   for (const payment of heldPayments) {
-    const symbol = symbolOf(payment.mint);
     const amount = tokenAmount(
       payment.amountRaw,
       payment.mint,
       payment.decimals,
-      symbol
+      symbolOf(payment.mint)
     );
-    const stuck =
-      payment.state === "failed" || payment.state === "needs_approval";
     banners.push({
       key: `held-${payment.id}`,
       art: "clock",
-      title: stuck
-        ? `${amount} did not go out`
-        : `${payment.state === "sent" ? "Sent" : "Sending"} ${amount}`,
-      subtitle: stuck ? "Tap to see why" : `To ${payment.recipientLabel}`,
-      mark:
-        payment.mint === getUsdcMint() ? undefined : (
-          <TokenMark mint={payment.mint} label={symbol} size={28} />
-        ),
-      aside: stuck
-        ? undefined
-        : (ignorePress) => (
-            <HeldAside payment={payment} ignorePress={ignorePress} />
-          ),
+      title: heldTitle(payment),
+      subtitle: `${amount} to ${payment.recipientLabel}`,
+      custom: {
+        surface: <HeldBannerSurface />,
+        face: <HeldBannerFace payment={payment} />,
+        controls: isStuck(payment)
+          ? undefined
+          : (ignorePress) => (
+              <HeldBannerControls payment={payment} ignorePress={ignorePress} />
+            ),
+      },
       onPress: () => {
         setOpenHeld(payment);
         setHeldVisible(true);
@@ -523,17 +521,17 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
               className="overflow-hidden rounded-[24px]"
               style={{ height: STATUS_CARD_HEIGHT }}
             >
-              {banners.map(({ key, art }, index) => (
+              {banners.map(({ key, art, custom }, index) => (
                 <WashLayer
                   key={key}
                   index={index}
                   last={last}
                   position={position}
                 >
-                  <Wash scene={art} />
+                  {custom?.surface ?? <Wash scene={art} />}
                 </WashLayer>
               ))}
-              {banners.map(({ key, onPress: _, ...face }, index) => (
+              {banners.map(({ key, onPress: _, custom, ...face }, index) => (
                 <FaceLayer
                   key={key}
                   index={index}
@@ -541,14 +539,14 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
                   position={position}
                   drift={drift}
                 >
-                  <StatusCardFace {...face} />
+                  {custom?.face ?? <StatusCardFace {...face} />}
                 </FaceLayer>
               ))}
             </Pressable>
             {/* Beside the card's own press rather than inside it, so a screen
                 reader reaches the controls. */}
-            {banners.map(({ key, aside }, index) =>
-              aside ? (
+            {banners.map(({ key, custom }, index) =>
+              custom?.controls ? (
                 <FaceLayer
                   key={key}
                   index={index}
@@ -561,7 +559,7 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
                     pointerEvents="box-none"
                     className="flex-1 flex-row items-center justify-end pr-4"
                   >
-                    {aside(notAPress)}
+                    {custom.controls(notAPress)}
                   </View>
                 </FaceLayer>
               ) : null

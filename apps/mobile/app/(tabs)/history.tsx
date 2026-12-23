@@ -18,6 +18,7 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
 import { useBalances } from "@/hooks/useBalances";
 import { useNamedAccount } from "@/hooks/useNamedAccount";
+import { HeldCards } from "@/components/held/HeldCards";
 import { HeldPaymentSheet } from "@/components/held/HeldPaymentSheet";
 import { useHeldPayments } from "@/hooks/useHeldPayments";
 import {
@@ -27,14 +28,13 @@ import {
 import {
   awaitingPaymentActivityEntry,
   groupIntoSections,
-  heldPaymentEntries,
   mapAccountEventToActivityEntry,
   mapTransferRowsToActivityEntries,
   nairaActivityEntry,
   pendingSwapEntries,
   type ActivityEntry,
 } from "@/utils/activity";
-import type { HeldPayment } from "@/utils/heldPayments";
+import { notYetListed, type HeldPayment } from "@/utils/heldPayments";
 import { requestApproval } from "@/utils/approvalRequests";
 import { analytics } from "@/utils/analytics";
 
@@ -94,8 +94,6 @@ export default function HistoryScreen() {
     awaitingPaymentActivityEntry(payment, address ?? "")
   );
 
-  const heldRows = heldPaymentEntries(held ?? [], rawTransfers, address ?? "");
-
   // Naira paid into the Consumer's own bank account is not on chain either.
   // Only as far back as the transfers loaded so far, or older payments would
   // sit under a gap that later pages then fill in above them.
@@ -110,7 +108,6 @@ export default function HistoryScreen() {
     ...transferRows,
     ...eventRows,
     ...awaitingRows,
-    ...heldRows,
     ...nairaRows,
   ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
@@ -143,11 +140,6 @@ export default function HistoryScreen() {
     // finished instead.
     if (item.kind === "awaiting") {
       requestApproval(item.id.replace(/^awaiting:/, ""));
-      return;
-    }
-    if (item.held) {
-      setOpenHeld(item.held);
-      setHeldVisible(true);
       return;
     }
     setSelectedItem(item);
@@ -195,6 +187,15 @@ export default function HistoryScreen() {
         // ListHeaderComponent={
         //   <MonthHero flow={summariseMonthlyFlow(transferRows)} />
         // }
+        ListHeaderComponent={
+          <HeldCards
+            payments={notYetListed(held ?? [], rawTransfers)}
+            onOpen={(payment) => {
+              setOpenHeld(payment);
+              setHeldVisible(true);
+            }}
+          />
+        }
         sections={sections}
         onEndReached={() => fetchNextPage()}
         hasNextPage={hasNextPage}
