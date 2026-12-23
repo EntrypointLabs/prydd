@@ -35,8 +35,8 @@ const BENEFITS: FeatureBenefit[] = [
   },
 ];
 
-const toSettings = () =>
-  router.canGoBack() ? router.back() : router.replace("/settings" as never);
+const close = () =>
+  router.canGoBack() ? router.back() : router.replace("/(tabs)");
 
 /** Where an Account made before it existed turns on paying with other assets. */
 export default function OtherAssetsScreen() {
@@ -50,7 +50,7 @@ export default function OtherAssetsScreen() {
       <ErrorState
         message="Paying with other assets is not available right now. Try again in a moment."
         onRetry={() => void refetch()}
-        onClose={toSettings}
+        onClose={close}
       />
     );
   }

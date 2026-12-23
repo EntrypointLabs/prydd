@@ -150,6 +150,8 @@ const FULL_SCREEN_ROUTES = [
   "naira-limits",
   "invite/index",
   "invite/code",
+  "other-assets",
+  "finish-payment",
   "name/index",
   "name/choose",
   "earn/[provider]",

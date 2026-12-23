@@ -305,7 +305,7 @@ function HomeScreenContent() {
           router.push("/invite");
           return;
         case "pay-with-any-token":
-          router.push("/settings/other-assets");
+          router.push("/other-assets");
           return;
         case "earn":
           router.push("/earn");
