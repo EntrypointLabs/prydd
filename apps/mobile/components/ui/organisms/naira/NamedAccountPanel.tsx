@@ -7,6 +7,7 @@ import * as Haptics from "expo-haptics";
 import { RingedMark } from "@/components/ui/atoms/RingedMark";
 import { Toggle } from "@/components/ui/atoms/Toggle";
 import { Typography } from "@/components/ui/atoms/Typography";
+import { ComingSoonButton } from "@/components/ui/feature/FeatureIntro";
 import { Footnote, PillButton } from "@/components/ui/kit";
 import { Reveal } from "@/components/ui/motion/Reveal";
 import { Rise } from "@/components/ui/motion/Rise";
@@ -120,15 +121,13 @@ export function NamedAccountPanel({ onLeave }: { onLeave: () => void }) {
       />
     );
   }
-  if (!namedAccountOffered(view)) {
-    return (
-      <Notice
-        title="Naira accounts are not open yet"
-        body="You will be able to receive naira here soon."
-      />
-    );
-  }
-  return <CreateAccount verified={view.verified} onLeave={onLeave} />;
+  return (
+    <CreateAccount
+      offered={namedAccountOffered(view)}
+      verified={view.verified}
+      onLeave={onLeave}
+    />
+  );
 }
 
 function Notice({
@@ -165,9 +164,11 @@ function Notice({
 }
 
 function CreateAccount({
+  offered,
   verified,
   onLeave,
 }: {
+  offered: boolean;
   verified: boolean;
   onLeave: () => void;
 }) {
@@ -198,12 +199,20 @@ function CreateAccount({
               {errorMessage(error)}
             </Footnote>
           ) : null}
-          <PillButton
-            title="Create account"
-            style={{ height: pt(48) }}
-            textStyle={text("action")}
-            onPress={create}
-          />
+          {offered ? (
+            <PillButton
+              title="Create account"
+              style={{ height: pt(48) }}
+              textStyle={text("action")}
+              onPress={create}
+            />
+          ) : (
+            <ComingSoonButton
+              feature="naira_account"
+              style={{ height: pt(48) }}
+              textStyle={text("action")}
+            />
+          )}
         </View>
       }
     >
