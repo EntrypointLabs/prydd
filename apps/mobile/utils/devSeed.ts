@@ -1,3 +1,4 @@
+import { seedSentHeld } from "@/utils/devSeedHeld";
 import type { SwapTokenCategory, SwapTokenListing } from "@/utils/swap";
 import { SWAP_TOKEN_CATEGORIES, WRAPPED_SOL_MINT } from "@/utils/swap";
 import type {
@@ -422,7 +423,7 @@ export function seedTransfers(): TransferListResponse {
       .map((row): TransferListResponse["transfers"][number] =>
         withFrozenValue(row)
       )
-      .concat(seedSwaps(mint, sig)),
+      .concat(seedSwaps(mint, sig), seedSentHeld(WALLET)),
   };
 }
 

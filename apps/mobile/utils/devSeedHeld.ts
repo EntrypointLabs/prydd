@@ -1,4 +1,5 @@
 import type { HeldPaymentsResponse } from "@/utils/heldPayments";
+import type { TransferListResponse } from "@/utils/apiClient";
 import type { UnsignedRuns } from "@/utils/scheduled";
 
 type Held = HeldPaymentsResponse["payments"][number];
@@ -27,7 +28,11 @@ function asOf({ payment, dueAt }: (typeof held)[number], now: number): Held {
         : status === "cancelled"
           ? "cancelled"
           : "active",
-    runs: payment.runs.map((run) => ({ ...run, status })),
+    runs: payment.runs.map((run) => ({
+      ...run,
+      status,
+      transferId: status === "sent" ? `${payment.id}-sent` : null,
+    })),
   };
 }
 
@@ -105,4 +110,36 @@ export function seedCancelHeld(id: string): boolean {
         : other
     );
   return true;
+}
+
+/** The transfers that take over from held payments once they have gone out. */
+export function seedSentHeld(
+  fromAddress: string
+): TransferListResponse["transfers"] {
+  const now = Date.now();
+  return held.flatMap((entry) => {
+    const { payment, dueAt } = entry;
+    const { toAddress, mint, amountRaw, decimals } = payment;
+    if (asOf(entry, now).runs[0].status !== "sent") return [];
+    if (!toAddress || !mint || !amountRaw) return [];
+    const at = new Date(dueAt).toISOString();
+    return [
+      {
+        id: `${payment.id}-sent`,
+        direction: "SEND" as const,
+        mint,
+        amountRaw,
+        decimals: decimals ?? undefined,
+        fromAddress,
+        toAddress,
+        status: "CONFIRMED" as const,
+        signature: null,
+        memo: null,
+        kind: "transfer" as const,
+        merchantName: null,
+        createdAt: at,
+        confirmedAt: at,
+      },
+    ];
+  });
 }

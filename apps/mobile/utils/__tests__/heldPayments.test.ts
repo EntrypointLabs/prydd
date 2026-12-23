@@ -1,7 +1,12 @@
 import {
+  heldPaymentEntries,
+  joinPendingSends,
+  statusLabel,
+} from "@/utils/activity";
+import { receiptContent } from "@/utils/receipt";
+import {
   clockLabel,
   nextHeldRead,
-  notYetListed,
   readHeldPayments,
   SENT_FOR_MS,
   type HeldPayment,
@@ -63,6 +68,11 @@ describe("readHeldPayments", () => {
     expect(held.dueAt - phone).toBe(300_000);
   });
 
+  it("knows the whole wait to the minute, whatever is left of it", () => {
+    const created = { ...payment({}), createdAt: at(-2) };
+    expect(read([created], [], NOW + 200_000)[0].waitSeconds).toBe(300);
+  });
+
   it("holds the end still between reads a slow network spread apart", () => {
     const first = read([payment({})]);
     const [again] = read([payment({})], first, NOW + 1_400, NOW + 600);
@@ -110,8 +120,47 @@ it("reads as a clock", () => {
   expect(clockLabel(3_600)).toBe("1:00:00");
 });
 
-it("leaves Activity's card once the transfer itself is listed", () => {
-  const held = read([payment({ status: "sending", signature: "sig" })]);
-  expect(notYetListed(held, [{ id: "other", signature: null }])).toEqual(held);
-  expect(notYetListed(held, [{ id: "t", signature: "sig" }])).toEqual([]);
+describe("in Activity", () => {
+  it("is a row with no receipt until the transfer takes over", () => {
+    const held = read([payment({ status: "sending", signature: "sig" })]);
+    const [row] = heldPaymentEntries(held, [], "me");
+    expect(statusLabel(row)).toBe("Sending…");
+    expect(receiptContent(row, { nameOf: () => null, me: "Me" })).toBeNull();
+    expect(
+      heldPaymentEntries(held, [{ id: "t", signature: "sig" }], "me")
+    ).toEqual([]);
+  });
+
+  it("joins pending sends until another row comes between them", () => {
+    const [send] = heldPaymentEntries(
+      read([payment({ status: "approved" })]),
+      [],
+      "me"
+    );
+    const row = (id: string) => ({ ...send, id });
+    const paid = { ...send, id: "paid", kind: "payment" as const };
+    const rows = joinPendingSends([
+      row("a"),
+      row("b"),
+      { ...paid, held: undefined },
+      row("c"),
+    ]);
+    expect(rows.map(({ together }) => together?.map(({ id }) => id))).toEqual([
+      ["a", "b"],
+      undefined,
+      ["c"],
+    ]);
+    expect(new Set(rows.map(({ id }) => id)).size).toBe(3);
+  });
+
+  it("reads like any other send once it has gone out", () => {
+    const [send] = heldPaymentEntries(
+      read([payment({ status: "approved" })]),
+      [],
+      "me"
+    );
+    const sent = { ...send, held: { ...send.held!, state: "sent" as const } };
+    expect(statusLabel(sent)).toBe("Sent");
+    expect(joinPendingSends([sent, send])[0]).toBe(sent);
+  });
 });

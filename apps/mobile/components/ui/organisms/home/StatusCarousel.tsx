@@ -38,9 +38,8 @@ import {
 import {
   HeldBannerControls,
   HeldBannerFace,
-  HeldBannerSurface,
+  heldWords,
 } from "@/components/held/HeldBanner";
-import { heldTitle } from "@/components/held/HeldParts";
 import { HeldPaymentSheet } from "@/components/held/HeldPaymentSheet";
 import { tokenAmount, useSymbolOf } from "@/components/scheduled/ScheduleParts";
 import { useOnPhoto } from "@/components/ui/glass";
@@ -221,11 +220,10 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
     );
     banners.push({
       key: `held-${payment.id}`,
-      art: "clock",
-      title: heldTitle(payment),
-      subtitle: `${amount} to ${payment.recipientLabel}`,
+      art: "held",
+      title: amount,
+      subtitle: `${heldWords(payment)} ${payment.recipientLabel}`,
       custom: {
-        surface: <HeldBannerSurface />,
         face: <HeldBannerFace payment={payment} />,
         controls: isStuck(payment)
           ? undefined
@@ -358,6 +356,24 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   useEffect(() => {
     if (position.value > last) position.value = withSpring(last, SETTLE);
   }, [last, position]);
+
+  // The banner showing stays put when one before it arrives or leaves.
+  const keys = banners.map(({ key }) => key);
+  useAnimatedReaction(
+    () => keys,
+    (next, previous) => {
+      if (!previous) return;
+      const at = Math.round(position.value);
+      const moved = next.indexOf(previous[at]);
+      if (moved >= 0 && moved !== at)
+        position.value = withTiming(moved, {
+          duration: CHANGE_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        });
+    },
+    [keys.join()]
+  );
 
   useAnimatedReaction(
     () => newestHeld,
@@ -521,14 +537,14 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
               className="overflow-hidden rounded-[24px]"
               style={{ height: STATUS_CARD_HEIGHT }}
             >
-              {banners.map(({ key, art, custom }, index) => (
+              {banners.map(({ key, art }, index) => (
                 <WashLayer
                   key={key}
                   index={index}
                   last={last}
                   position={position}
                 >
-                  {custom?.surface ?? <Wash scene={art} />}
+                  <Wash scene={art} />
                 </WashLayer>
               ))}
               {banners.map(({ key, onPress: _, custom, ...face }, index) => (

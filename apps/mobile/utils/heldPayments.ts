@@ -40,6 +40,8 @@ export interface HeldPayment {
   createdAt: string;
   /** When it goes out, on this phone's clock. */
   dueAt: number;
+  /** The whole wait it was given, to the minute. */
+  waitSeconds: number;
   /** When this phone saw it had gone out. */
   sentAt: number | null;
 }
@@ -93,6 +95,13 @@ export function readHeldPayments(
             before && Math.abs(before.dueAt - dueAt) < SAME_MOMENT_MS
               ? before.dueAt
               : dueAt,
+          waitSeconds:
+            Math.max(
+              1,
+              Math.round(
+                (Date.parse(run.dueAt) - Date.parse(schedule.createdAt)) / 60000
+              )
+            ) * 60,
           sentAt,
         },
       ];
@@ -135,19 +144,4 @@ export function stuckReason({ state, failureReason }: HeldPayment): string {
   return failureReason === "insufficient_balance"
     ? "There was not enough in your account. Add money, then try again."
     : "Something stopped it on the network. You can try again.";
-}
-
-/** Without the ones Activity already lists as transfers, so none shows twice. */
-export function notYetListed(
-  payments: HeldPayment[],
-  transfers: { id: string; signature: string | null }[]
-): HeldPayment[] {
-  return payments.filter(
-    ({ transferId, signature }) =>
-      !transfers.some(
-        (transfer) =>
-          transfer.id === transferId ||
-          (signature !== null && transfer.signature === signature)
-      )
-  );
 }

@@ -90,20 +90,6 @@ export function useHeldPaymentActions() {
       }
     });
 
-  const confirmCancel = (payment: HeldPayment) =>
-    Alert.alert(
-      "Cancel this payment?",
-      "It will not go out, and the money stays with you.",
-      [
-        { text: "Keep it", style: "cancel" },
-        {
-          text: "Cancel payment",
-          style: "destructive",
-          onPress: () => void cancelNow(payment),
-        },
-      ]
-    );
-
   /** Sends one that did not go out, signing it again when the keys changed. */
   const sendAgain = (payment: HeldPayment) =>
     run("send", async () => {
@@ -122,5 +108,5 @@ export function useHeldPaymentActions() {
       }
     });
 
-  return { busy, confirmCancel, sendAgain };
+  return { busy, cancelNow, sendAgain };
 }

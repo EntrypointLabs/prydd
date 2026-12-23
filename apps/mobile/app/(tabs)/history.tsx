@@ -18,7 +18,6 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
 import { useBalances } from "@/hooks/useBalances";
 import { useNamedAccount } from "@/hooks/useNamedAccount";
-import { HeldCards } from "@/components/held/HeldCards";
 import { HeldPaymentSheet } from "@/components/held/HeldPaymentSheet";
 import { useHeldPayments } from "@/hooks/useHeldPayments";
 import {
@@ -28,13 +27,15 @@ import {
 import {
   awaitingPaymentActivityEntry,
   groupIntoSections,
+  heldPaymentEntries,
+  joinPendingSends,
   mapAccountEventToActivityEntry,
   mapTransferRowsToActivityEntries,
   nairaActivityEntry,
   pendingSwapEntries,
   type ActivityEntry,
 } from "@/utils/activity";
-import { notYetListed, type HeldPayment } from "@/utils/heldPayments";
+import type { HeldPayment } from "@/utils/heldPayments";
 import { requestApproval } from "@/utils/approvalRequests";
 import { analytics } from "@/utils/analytics";
 
@@ -104,7 +105,10 @@ export default function HistoryScreen() {
     .map((entry) => nairaActivityEntry(entry, address ?? ""))
     .filter((row) => !(Date.parse(row.createdAt) < loadedBackTo));
 
+  const heldRows = heldPaymentEntries(held ?? [], rawTransfers, address ?? "");
+
   const rows = [
+    ...heldRows,
     ...transferRows,
     ...eventRows,
     ...awaitingRows,
@@ -142,16 +146,23 @@ export default function HistoryScreen() {
       requestApproval(item.id.replace(/^awaiting:/, ""));
       return;
     }
+    if (item.held) {
+      setOpenHeld(item.held);
+      setHeldVisible(true);
+      return;
+    }
     setSelectedItem(item);
     setModalVisible(true);
   }, []);
 
   const sections = groupIntoSections(rows).map((section) => ({
     ...section,
-    data: section.data.map((item) => ({
-      ...item,
-      onPress: () => handleItemPress(item),
-    })),
+    data: joinPendingSends(
+      section.data.map((item) => ({
+        ...item,
+        onPress: () => handleItemPress(item),
+      }))
+    ),
   }));
 
   const onRefresh = useCallback(async () => {
@@ -187,15 +198,6 @@ export default function HistoryScreen() {
         // ListHeaderComponent={
         //   <MonthHero flow={summariseMonthlyFlow(transferRows)} />
         // }
-        ListHeaderComponent={
-          <HeldCards
-            payments={notYetListed(held ?? [], rawTransfers)}
-            onOpen={(payment) => {
-              setOpenHeld(payment);
-              setHeldVisible(true);
-            }}
-          />
-        }
         sections={sections}
         onEndReached={() => fetchNextPage()}
         hasNextPage={hasNextPage}

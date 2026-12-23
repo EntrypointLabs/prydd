@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { View } from "react-native";
 
 import { tokenAmount, useSymbolOf } from "@/components/scheduled/ScheduleParts";
@@ -7,6 +7,7 @@ import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { PillButton } from "@/components/ui/kit";
 import { ActionModal } from "@/components/ui/organisms/ActionModal";
+import { CancelHeldSheet } from "@/components/held/HeldSheets";
 import { useHeldPaymentActions } from "@/hooks/useHeldPayments";
 import { useSecondsUntil } from "@/hooks/useSecondsUntil";
 import { truncateAddress } from "@/utils/helper";
@@ -44,7 +45,8 @@ function Detail({
 }) {
   const symbol = useSymbolOf()(payment.mint);
   const seconds = useSecondsUntil(payment.dueAt);
-  const { busy, confirmCancel, sendAgain } = useHeldPaymentActions();
+  const { busy, cancelNow, sendAgain } = useHeldPaymentActions();
+  const [asking, setAsking] = useState(false);
   const amount = tokenAmount(
     payment.amountRaw,
     payment.mint,
@@ -115,7 +117,7 @@ function Detail({
             className="flex-1 px-3"
             loading={busy === "cancel"}
             disabled={busy !== null}
-            onPress={() => confirmCancel(payment)}
+            onPress={() => setAsking(true)}
           />
         ) : null}
         <PillButton
@@ -132,6 +134,11 @@ function Detail({
           onPress={stuck ? () => void sendAgain(payment) : onClose}
         />
       </View>
+      <CancelHeldSheet
+        visible={asking && (waiting || stuck)}
+        onClose={() => setAsking(false)}
+        onCancel={() => void cancelNow(payment)}
+      />
     </View>
   );
 }

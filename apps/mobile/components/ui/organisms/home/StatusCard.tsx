@@ -23,7 +23,7 @@ const ART_WIDTH = 88;
 export const STATUS_CARD_HEIGHT = 80;
 
 /** Each scene's wash, light to deep, so pages read apart as they swipe past. */
-type StatusArt = StatusScene | "name" | "invite" | "convert" | "plus";
+type StatusArt = StatusScene | "name" | "invite" | "convert" | "held" | "plus";
 
 /** Plus is the one dark banner, in the black it wears everywhere else. */
 const DARK: ReadonlySet<StatusArt> = new Set(["plus"]);
@@ -39,6 +39,7 @@ const WASH: Record<StatusArt, [string, string, string]> = {
   name: ["#F5E7DA", "#EEDAC6", "#E5C9AD"],
   invite: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   convert: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
+  held: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   plus: ["#3A3A3F", "#1F1F23", "#111114"],
 };
 
@@ -48,9 +49,8 @@ export interface StatusCardProps {
   /** One line; the card does not wrap it. */
   subtitle: string;
   art: StatusArt;
-  /** Draws the card itself, in place of the wash, words and art. */
+  /** Lays the card out itself, in place of the words and art. */
   custom?: {
-    surface: React.ReactNode;
     face: React.ReactNode;
     /** Buttons at the card's right edge, with a press of their own. */
     controls?: (ignorePress: () => boolean) => React.ReactNode;
@@ -103,6 +103,8 @@ export function StatusCardFace({
         </View>
       ) : art === "name" || art === "invite" || art === "convert" ? (
         <Illustration name={art} size={ART_WIDTH} />
+      ) : art === "held" ? (
+        <Illustration name="verify" size={ART_WIDTH} />
       ) : (
         <StatusIllustration scene={art} width={ART_WIDTH} />
       )}

@@ -3,39 +3,59 @@ import { View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { Typography } from "@/components/ui/atoms/Typography";
-import { useSurfaceFor } from "@/components/ui/glass";
+import { Illustration } from "@/components/ui/feature/Illustration";
+import { cn } from "@/utils/cn";
 import { isStuck, type HeldPayment } from "@/utils/heldPayments";
-import { HeldControls, HeldGlyph, HeldRoute, heldTitle } from "./HeldParts";
+import {
+  type ControlTone,
+  HeldControls,
+  HeldRecipient,
+  useHeldAmount,
+} from "./HeldParts";
 
-/** A held payment in a Home banner's shape. */
+/** The washes are light in both modes, so everything on one stays ink. */
+const ON_WASH: ControlTone = {
+  cancel: "bg-[#0E0F0C]/[0.08]",
+  cancelText: "text-[#0E0F0C]",
+  pill: "bg-[#0E0F0C]",
+  pillText: "text-white",
+  pillColor: "#FFFFFF",
+};
+
+/** What the banner is about, read out in place of its layout. */
+export function heldWords(payment: HeldPayment): string {
+  if (isStuck(payment)) return "Did not go out:";
+  return payment.state === "sent" ? "Sent to" : "To";
+}
+
+/** A held payment as a Home banner: the art leads, since the controls need the end. */
 export function HeldBannerFace({ payment }: { payment: HeldPayment }) {
-  // The banner is a solid card, so it reads the same over a photo.
-  const surface = useSurfaceFor(false);
+  const amount = useHeldAmount(payment);
   const stuck = isStuck(payment);
   return (
-    <View className="flex-1 flex-row items-center pl-[18px] pr-4">
-      <View className="flex-1 gap-1">
-        <View className="flex-row items-center gap-1.5">
-          <HeldGlyph payment={payment} surface={surface} />
-          <Typography
-            weight="600"
-            numberOfLines={1}
-            className="text-[14px] leading-[18px] text-foreground/55"
-          >
-            {heldTitle(payment)}
-          </Typography>
-        </View>
-        <HeldRoute payment={payment} surface={surface} />
+    <View className="flex-1 flex-row items-center pl-3 pr-4">
+      <Illustration name="verify" size={56} />
+      <View className="ml-2 flex-1">
+        <Typography
+          weight="500"
+          numberOfLines={1}
+          className="text-[18px] leading-[23px] tracking-[-0.2px] text-[#0E0F0C]"
+        >
+          {amount}
+        </Typography>
+        <HeldRecipient
+          payment={payment}
+          prefix={heldWords(payment)}
+          className="mt-0.5 text-[13px] leading-[17px] text-[#0E0F0C]/65"
+        />
       </View>
       {stuck ? (
-        <Ionicons
-          name="chevron-forward"
-          size={18}
-          color={surface.colors.caption}
-        />
+        <Ionicons name="chevron-forward" size={18} color="#0E0F0CA6" />
       ) : (
         // Room for the controls, which lie over the card's own press.
-        <View className="w-[146px]" />
+        <View
+          className={cn(payment.state === "waiting" ? "w-[142px]" : "w-[42px]")}
+        />
       )}
     </View>
   );
@@ -51,15 +71,9 @@ export function HeldBannerControls({
   return (
     <HeldControls
       payment={payment}
-      surface={useSurfaceFor(false)}
+      tone={ON_WASH}
+      size="banner"
       ignorePress={ignorePress}
     />
-  );
-}
-
-/** The one banner with no wash: a plain card, set apart from the offers. */
-export function HeldBannerSurface() {
-  return (
-    <View className="absolute inset-0 rounded-[24px] border border-foreground/[0.08] bg-[#FAFAFA] dark:bg-card" />
   );
 }
