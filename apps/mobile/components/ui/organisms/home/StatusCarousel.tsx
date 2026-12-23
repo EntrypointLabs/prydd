@@ -229,7 +229,7 @@ export function StatusCarousel({
       onPress: () =>
         waiting.length === 1
           ? requestApproval(waiting[0].reference)
-          : router.push("/settings/finish-payment" as never),
+          : router.push("/finish-payment"),
     });
   }
 
