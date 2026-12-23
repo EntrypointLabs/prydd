@@ -247,6 +247,19 @@ export const RUNS_PER_APPROVAL: Record<Repeat, number> = {
   monthly: 12,
 };
 
+/** How many payments a schedule's next approval is for. */
+export function paymentsToApprove(schedule: Schedule): number {
+  const again = schedule.runs.filter(
+    (run) => run.status === "needs_reapproval"
+  ).length;
+  const most = RUNS_PER_APPROVAL[schedule.repeat];
+  return again ? Math.min(again, most) : most;
+}
+
+export function countOfPayments(count: number): string {
+  return count === 1 ? "1 payment" : `${count} payments`;
+}
+
 /** Naira payments are asked for on the morning of their date. */
 export const BANK_REMINDER_MINUTES = 8 * 60;
 

@@ -2,6 +2,7 @@ import {
   earliestSlot,
   monthGrid,
   nextAction,
+  paymentsToApprove,
   scheduleStatus,
   startAt,
   type RunStatus,
@@ -125,5 +126,16 @@ describe("scheduleStatus", () => {
     expect(text(["sent"], "ended")).toBe("Sent");
     expect(text(["missed"], "ended")).toBe("Finished");
     expect(text(["cancelled"], "cancelled")).toBe("Cancelled");
+  });
+});
+
+describe("paymentsToApprove", () => {
+  it("is the payments that need it again, or a full batch", () => {
+    const monthly = schedule(["sent", "approved"]);
+    expect(paymentsToApprove({ ...monthly, repeat: "monthly" })).toBe(12);
+    const again = schedule(["needs_reapproval", "needs_reapproval", "sent"]);
+    expect(paymentsToApprove({ ...again, repeat: "monthly" })).toBe(2);
+    const many = schedule(Array<RunStatus>(15).fill("needs_reapproval"));
+    expect(paymentsToApprove({ ...many, repeat: "weekly" })).toBe(12);
   });
 });

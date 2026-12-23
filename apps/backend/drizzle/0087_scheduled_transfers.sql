@@ -40,6 +40,7 @@ CREATE TABLE "scheduled_transfers" (
 	"cancelled_at" timestamp with time zone
 );
 --> statement-breakpoint
+ALTER TABLE "sponsored_sends" ADD COLUMN "nonces" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "scheduled_transfer_runs" ADD CONSTRAINT "scheduled_transfer_runs_schedule_id_scheduled_transfers_id_fk" FOREIGN KEY ("schedule_id") REFERENCES "public"."scheduled_transfers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "scheduled_transfers" ADD CONSTRAINT "scheduled_transfers_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "scheduled_transfers" ADD CONSTRAINT "scheduled_transfers_smart_account_id_smart_accounts_id_fk" FOREIGN KEY ("smart_account_id") REFERENCES "public"."smart_accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

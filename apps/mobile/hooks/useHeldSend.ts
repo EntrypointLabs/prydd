@@ -71,7 +71,11 @@ export function useHeldSend() {
       };
     }
     const { runs } = unsettled;
-    const outcome = await approve(runs, { ...send, feeRaw: "0" });
+    const outcome = await approve(runs, {
+      ...send,
+      feeRaw: "0",
+      count: 1,
+    });
     if (outcome.status === "unconfirmed")
       return { status: "failed", reason: outcome.reason };
     // Kept on a refusal or a dismissed prompt too: an earlier try may have landed.

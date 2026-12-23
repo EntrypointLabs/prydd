@@ -2409,6 +2409,8 @@ export const sponsoredSends = pgTable(
     bankDeposit: boolean('bank_deposit').notNull(),
     /** What left without waiting, counted towards the Consumer's time lock. */
     usdValue: numeric('usd_value', { precision: 24, scale: 6 }),
+    /** Nonce accounts opened for it, whose rent the Consumer could keep. */
+    nonces: integer('nonces').default(0).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [

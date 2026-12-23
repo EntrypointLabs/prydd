@@ -278,6 +278,12 @@ function spendMismatch(
   return null;
 }
 
+export interface ExpectedScheduledRun extends ExpectedSpend {
+  primarySigner: string;
+  /** Prydd's own fee wallet. Null off mainnet, where it differs per setup. */
+  feePayer: string | null;
+}
+
 /**
  * One payment of a schedule: the Spend the Consumer reviewed, held on a
  * durable nonce whose authority is the primary signer, so they can void it
@@ -286,11 +292,7 @@ function spendMismatch(
  */
 export function checkScheduledRun(
   base64: string,
-  expected: ExpectedSpend & {
-    primarySigner: string;
-    /** Prydd's own fee wallet. Null off mainnet, where it differs per setup. */
-    feePayer: string | null;
-  }
+  expected: ExpectedScheduledRun
 ): string | null {
   let description: TransactionDescription;
   try {
@@ -321,6 +323,38 @@ export function checkScheduledRun(
     return "it pays the fee to someone else";
   }
   return spendMismatch(description, expected);
+}
+
+/**
+ * Checks a whole batch before either key signs any of it. The number of
+ * payments is part of what was reviewed: every one could be right on its own
+ * and still add up to more than the Consumer agreed to.
+ */
+export function checkScheduledBatch(
+  runs: { id: string; unsignedTxBase64: string }[],
+  count: number,
+  expected: ExpectedScheduledRun
+): string | null {
+  if (runs.length !== count) {
+    return `there are ${runs.length} payments, not ${count}`;
+  }
+  const nonces = new Set<string>();
+  for (const run of runs) {
+    const mismatch = checkScheduledRun(run.unsignedTxBase64, expected);
+    if (mismatch) return mismatch;
+    nonces.add(nonceOf(run.unsignedTxBase64));
+  }
+  if (nonces.size !== count || new Set(runs.map((r) => r.id)).size !== count) {
+    return "the same payment is in it twice";
+  }
+  return null;
+}
+
+/** The nonce account a scheduled payment advances, its first instruction. */
+function nonceOf(base64: string): string {
+  const { message } = readTransaction(Buffer.from(base64, "base64"));
+  const account = message.compiledInstructions[0].accountKeyIndexes[0];
+  return message.staticAccountKeys[account].toBase58();
 }
 
 /**

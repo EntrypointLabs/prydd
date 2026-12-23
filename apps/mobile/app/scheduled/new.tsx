@@ -202,6 +202,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
           mint: draft.mint,
           amountRaw: draft.amountRaw,
           feeRaw: fee.data.toString(),
+          count: RUNS_PER_APPROVAL[repeat],
         });
         if (outcome.status === "cancelled") return;
         if (outcome.status !== "approved") {
