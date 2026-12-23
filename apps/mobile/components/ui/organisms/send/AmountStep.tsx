@@ -175,8 +175,6 @@ function CryptoAmountStep({
     queryKey: ["transfer-fee", recipient, token.mint],
     queryFn: () => apiClient.transferFee(recipient, token.mint),
     staleTime: 0,
-    // A schedule charges its own fee, shown on its review.
-    enabled: !onSchedule,
   });
   // Charged once the free new recipients are used, and only in dollars.
   const feeRaw = about.data?.feeRaw ?? 0n;
@@ -208,7 +206,11 @@ function CryptoAmountStep({
 
   /** How long the time lock makes this send wait. Null when it goes now. */
   const waitOn = (amount: string, terms: SendTerms | null): number | null => {
-    if (!terms || BigInt(toRawAmount(amount, token.decimals)) === 0n)
+    if (
+      onSchedule ||
+      !terms ||
+      BigInt(toRawAmount(amount, token.decimals)) === 0n
+    )
       return null;
     return requiredWait(
       terms.timeLock,
@@ -225,7 +227,8 @@ function CryptoAmountStep({
 
   /** What this send comes with, said where the amount is typed. */
   const noteOn = (amount: string, terms: SendTerms | null): string | null => {
-    if (!terms) return null;
+    // A schedule charges its own fee, shown on its review.
+    if (!terms || onSchedule) return null;
     // A payment that waits is free.
     if (terms.feeRaw === 0n || waitOn(amount, terms))
       return terms.history.paidBefore === false
@@ -240,6 +243,19 @@ function CryptoAmountStep({
   };
 
   const send = async (amount: string, terms: SendTerms): Promise<SendStart> => {
+    if (onSchedule) {
+      onSchedule({
+        rail: "wallet",
+        toAddress: recipient,
+        recipientLabel: name ?? truncateAddress(recipient),
+        mint: token.mint,
+        symbol: token.symbol,
+        decimals: token.decimals,
+        iconUrl: token.iconUrl,
+        amountRaw: toRawAmount(amount, token.decimals),
+      });
+      return { status: "sending" };
+    }
     const wait = waitOn(amount, terms);
     const start = wait
       ? await holdSend({
@@ -285,19 +301,6 @@ function CryptoAmountStep({
 
   const checkThenSend = async (typed: string): Promise<SendStart> => {
     const amount = typed.replace(/\.$/, "");
-    if (onSchedule) {
-      onSchedule({
-        rail: "wallet",
-        toAddress: recipient,
-        recipientLabel: name ?? truncateAddress(recipient),
-        mint: token.mint,
-        symbol: token.symbol,
-        decimals: token.decimals,
-        iconUrl: token.iconUrl,
-        amountRaw: toRawAmount(amount, token.decimals),
-      });
-      return { status: "sending" };
-    }
     const latest = about.isSuccess ? about : await about.refetch();
     if (!latest.isSuccess)
       return {
@@ -385,6 +388,7 @@ function CryptoAmountStep({
           recipient={recipient}
           resembles={warning.resembles}
           footnote={footnoteOn(warning.amount, shown)}
+          proceedTitle={onSchedule ? "Schedule anyway" : "Send anyway"}
           onSend={() => send(warning.amount, shown)}
           onBack={() => setWarning(null)}
           onChangeRecipient={() => {

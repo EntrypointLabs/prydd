@@ -27,6 +27,7 @@ export function LookalikeWarning({
   recipient,
   resembles,
   footnote,
+  proceedTitle,
   onSend,
   onBack,
   onChangeRecipient,
@@ -36,6 +37,7 @@ export function LookalikeWarning({
   resembles: string;
   /** What else the send comes with, such as a fee. */
   footnote: string | null;
+  proceedTitle: string;
   onSend: () => Promise<SendStart>;
   onBack: () => void;
   onChangeRecipient: () => void;
@@ -127,7 +129,7 @@ export function LookalikeWarning({
         ) : null}
         <View className="flex-row gap-3">
           <PillButton
-            title="Send anyway"
+            title={proceedTitle}
             tone="quiet"
             className="flex-1 px-3"
             loading={busy}
