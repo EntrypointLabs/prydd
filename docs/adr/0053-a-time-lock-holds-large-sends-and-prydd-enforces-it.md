@@ -35,8 +35,7 @@ The rules:
 - The wait is counted from the approval, so a prompt left open does not use it up.
 - A lock needs an Account. Before one is set up, sends leave the login wallet directly and cannot be held.
 - A scheduled transfer that would start sooner than the wait is refused. If it was fine when it was set up but is approved so late that a payment is now due sooner than the wait, that payment moves to the end of the wait. Later dates keep their place. A failed payment sent again waits out whatever is left of the wait since it was approved, unless the allowance covers it.
-- Waiting is free. A held dollar payment to a new recipient pays what any other
-  send does: nothing for the first three a day, then $0.10 out of the amount.
+- Waiting is free. A held payment to a new recipient pays what any other send does: nothing for the first three a day, then $0.10 out of the amount, in the token being sent. A token Jupiter has not verified cannot pay it, because its price can be faked, so it waits for the next day instead.
 - The amount page says a send will wait, and one approval there is the whole flow. There is no review step.
 - A held payment is a send that is waiting, not a scheduled transfer. It counts down on Home and in Activity, where it can be cancelled, and never appears in the Scheduled list.
 - A timer sends it the moment the wait ends. The job that sends scheduled transfers every minute picks it up if the server restarted in between.

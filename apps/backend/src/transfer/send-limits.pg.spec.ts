@@ -121,6 +121,31 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('obi')).resolves.toBeUndefined();
   });
 
+  it('bounds the accounts opened for fees without counting them as sends', async () => {
+    const open = (userId: string, mint: string) =>
+      service.reserveFeeAccount(userId, mint);
+    for (let i = 0; i < SEND_LIMITS.feeAccountsPerDay; i++)
+      await open('ada', `mint-${i}`);
+    await expect(open('ada', 'one-more')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+    await expect(open('obi', 'one-more')).resolves.toBeUndefined();
+
+    await pool.query(
+      `INSERT INTO sponsored_sends (intent_id, user_id, opens_account, bank_deposit)
+       SELECT 'fee-account:other-' || i, 'ada', false, false
+       FROM generate_series(1, $1::int) i`,
+      [SEND_LIMITS.allFeeAccountsPerDay],
+    );
+    await expect(open('obi', 'another')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+    await pool.query(
+      `DELETE FROM sponsored_sends WHERE intent_id LIKE 'fee-account:other-%'`,
+    );
+    await expect(send('ada')).resolves.toBeUndefined();
+  });
+
   it('lets a new recipient through once its fee is paid', async () => {
     for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
     await aMomentLater();

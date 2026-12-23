@@ -568,6 +568,7 @@ export const PrepareTransferRequestSchema = z.object({
   amountRaw: z.string().regex(/^\d+$/),
   memo: z.string().max(120).optional(),
   acceptsFee: z.boolean().optional(),
+  shownFeeRaw: z.string().regex(/^\d+$/).optional(),
 });
 export type PrepareTransferRequest = z.infer<
   typeof PrepareTransferRequestSchema
@@ -2486,14 +2487,18 @@ class BackendClient {
         timeLock: seedTimeLockAllowance(),
         ...seedRecipientHistory(toAddress),
       };
-    const query = new URLSearchParams({ toAddress, mint });
+    const query = new URLSearchParams({
+      toAddress,
+      mint,
+      anyToken: "true",
+    });
     const raw = await this.request<unknown>(`/transfers/fee?${query}`, {
       method: "GET",
       auth: true,
     });
     const { feeRaw, ...history } = z
       .object({
-        feeRaw: z.string(),
+        feeRaw: RawAmountSchema,
         paidBefore: z.boolean().nullable().default(null),
         resembles: z.string().nullable().default(null),
         timeLock: TimeLockAllowanceSchema.nullable().default(null),

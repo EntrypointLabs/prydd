@@ -7,7 +7,6 @@ import {
   Logger,
   NotFoundException,
   Optional,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import {
@@ -56,6 +55,10 @@ import {
   type TokenPriceProvider,
 } from '../prices/token-price.interface';
 import { usdValueOf } from '../prices/usd-value';
+import {
+  NewRecipientFees,
+  newRecipientFeeIn,
+} from '../transfer/new-recipient-fee';
 import { SendLimitsService, SendRefusedError } from '../transfer/send-limits';
 import { waitPhrase } from '../transfer/time-lock';
 import { isValidTimeZone, runDueAt, type Repeat } from './schedule-dates';
@@ -91,12 +94,6 @@ const BANK_RUNS_AHEAD = 3;
 
 /** The scheduling fee never exceeds this, in dollars. */
 const FEE_CAP_USD = 5;
-
-/** What opening a new recipient's token account costs, in dollars. */
-const OPENING_FEE_USD = 0.1;
-
-/** How far the price may move between the quote on screen and the setup. */
-const QUOTE_DRIFT_PERCENT = 10n;
 
 /** A prepared run nobody signed within this long is abandoned. */
 const UNAPPROVED_TTL_MS = 60 * 60 * 1000;
@@ -207,6 +204,7 @@ export class ScheduledTransfersService {
     private readonly notifications: NotificationsService,
     private readonly limits: SendLimitsService,
     @Inject(TOKEN_PRICE_PROVIDER) private readonly prices: TokenPriceProvider,
+    private readonly recipientFees: NewRecipientFees,
     @Optional() private readonly reconciler?: ReconcilerService,
   ) {}
 
@@ -256,19 +254,8 @@ export class ScheduledTransfersService {
     decimals: number,
     agreedRaw?: string,
   ): Promise<string> {
-    const price = (await this.prices.getUsdPrices([mint])).get(mint)?.usdPrice;
-    if (!price || price <= 0) {
-      throw new ServiceUnavailableException({
-        code: 'PRICE_UNAVAILABLE',
-        message: 'We could not get a price for this token. Try again shortly.',
-      });
-    }
-    const usd = Math.abs(price - 1) < 0.02 ? 1 : price;
-    const fee = BigInt(Math.ceil((OPENING_FEE_USD / usd) * 10 ** decimals));
-    const agreed = agreedRaw === undefined ? fee : BigInt(agreedRaw);
-    const near =
-      agreed * 100n >= fee * (100n - QUOTE_DRIFT_PERCENT) && agreed <= fee;
-    return (near ? agreed : fee).toString();
+    const price = (await this.prices.getUsdPrices([mint])).get(mint);
+    return newRecipientFeeIn(price?.usdPrice, decimals, agreedRaw).toString();
   }
 
   // ── create ─────────────────────────────────────────────────────────
@@ -322,7 +309,7 @@ export class ScheduledTransfersService {
     );
   }
 
-  /** Null unless the phone showed one and it is still due. */
+  /** Null unless the phone showed one, it is still due, and the token can pay it. */
   private async heldOpeningFee(
     userId: string,
     { mint, toAddress, openingFeeRaw }: HoldRequest,
@@ -332,7 +319,12 @@ export class ScheduledTransfersService {
     if (!(await this.limits.newRecipientFeeDue(userId, toAddress))) return null;
     if (!(await this.spends.lacksTokenAccount(mint, parseAddress(toAddress))))
       return null;
-    return this.openingFee(mint, await this.decimalsOf(mint), openingFeeRaw);
+    const fee = await this.recipientFees.quote(
+      mint,
+      await this.decimalsOf(mint),
+      openingFeeRaw,
+    );
+    return fee?.toString() ?? null;
   }
 
   private async prepareWallet(

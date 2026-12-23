@@ -1,3 +1,4 @@
+import type { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readFileSync } from 'node:fs';
@@ -18,6 +19,8 @@ import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
+import { NewRecipientFees } from '../transfer/new-recipient-fee';
+import type { SwapTokenDirectory } from '../swap/swap-tokens.interface';
 import {
   type Leaving,
   SendRefusedError,
@@ -184,6 +187,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let whileCounting: (() => Promise<void>) | undefined;
   let lacksAccount: boolean;
   let freeRecipientsUsed: boolean;
+  let tokenTrust: 'verified' | 'unverified';
   let spendFees: (string | undefined)[];
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
@@ -250,6 +254,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     refuseOpening = null;
     lacksAccount = false;
     freeRecipientsUsed = false;
+    tokenTrust = 'verified';
     spendFees = [];
     chain = new FakeChain();
 
@@ -368,6 +373,14 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       notifications,
       limits,
       prices,
+      new NewRecipientFees(
+        prices,
+        {
+          search: (mint: string) =>
+            Promise.resolve([{ mint, trust: tokenTrust }]),
+        } as unknown as SwapTokenDirectory,
+        { get: () => undefined } as unknown as ConfigService,
+      ),
     );
   });
 
@@ -824,6 +837,16 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       await expect(
         activity.feesAmong(rows[0].id, ['paid', 'other']),
       ).resolves.toEqual(new Map([['paid', '1350000']]));
+
+      await pool.query(
+        `INSERT INTO transfers (id, smart_account_id, signature, direction, mint, amount_raw, from_address, to_address, status)
+         SELECT 'person', smart_account_id, 'other', 'SEND', $1, '9000000', $2, $3, 'CONFIRMED'
+         FROM scheduled_transfers LIMIT 1`,
+        [USDC, vault, recipient],
+      );
+      await expect(activity.feesAmong(rows[0].id, ['other'])).resolves.toEqual(
+        new Map([['other', '1350000']]),
+      );
     });
 
     it('costs nothing more when there is one already', async () => {
@@ -1490,6 +1513,25 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       await expect(
         service.hold('ada', { ...request, amountRaw: '100000' }),
       ).rejects.toThrow('more than $0.10');
+    });
+
+    it('takes no fee in a token nobody vouches for', async () => {
+      lacksAccount = true;
+      freeRecipientsUsed = true;
+      tokenTrust = 'unverified';
+      const held = await service.hold('ada', {
+        toAddress: recipient,
+        recipientLabel: 'Tolu',
+        mint: USDC,
+        amountRaw: '600000000',
+        delaySeconds: 300,
+        openingFeeRaw: '100000',
+      });
+      expect(held.runs[0].openingFeeRaw).toBeNull();
+      expect(reserved.at(-1)).toMatchObject({
+        opensAccount: true,
+        feePaid: false,
+      });
     });
 
     it('counts the wait from the approval, however late that comes', async () => {

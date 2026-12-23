@@ -6,7 +6,7 @@ import type {
 import { earnAssetByMint, JUPITER_EARN_ASSETS } from "@prydd/smart-account";
 import { getUsdcMint } from "@/utils/cluster";
 import type { HeldPayment } from "@/utils/heldPayments";
-import { formatRawAmount, WRAPPED_SOL_MINT } from "@/utils/swap";
+import { formatRawAmount, formatRawCost, WRAPPED_SOL_MINT } from "@/utils/swap";
 import type { MerchantCategory } from "@/utils/merchantCategory";
 import { describeToken, formatTokenAmount } from "@/utils/tokens";
 import { formatUsdFromString } from "@/utils/balances";
@@ -406,6 +406,16 @@ function earnEntry(
     counterparty: "",
     earn: { ...earn },
   };
+}
+
+/** "$0.10" for USDC, "0.0005 JUP" for a fee paid in any other token. */
+export function feeAmountLabel(
+  feeRaw: string,
+  { mint, decimals, tokenSymbol, tokenName }: ActivityEntry
+): string {
+  const { symbol } = describeToken(mint, tokenSymbol, tokenName);
+  if (symbol === "USDC") return formatDollarsMinor(feeRaw, decimals);
+  return [formatRawCost(feeRaw, decimals), symbol].filter(Boolean).join(" ");
 }
 
 /** "Deposit" or "Withdrawal". */

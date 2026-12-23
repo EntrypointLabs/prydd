@@ -16,7 +16,13 @@ import { Image } from "expo-image";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { getUsdcMint } from "@/utils/cluster";
-import { formatRawAmountShort, toAmountInput, toRawAmount } from "@/utils/swap";
+import { sendRefusal } from "@/utils/sendRefusal";
+import {
+  formatRawAmountShort,
+  formatRawCost,
+  toAmountInput,
+  toRawAmount,
+} from "@/utils/swap";
 import { heldSwapTokens, type HeldSwapToken } from "@/utils/swapTokens";
 import { formatUsdFromString } from "@/utils/balances";
 import { Ionicons } from "@expo/vector-icons";
@@ -176,7 +182,7 @@ function CryptoAmountStep({
     queryFn: () => apiClient.transferFee(recipient, token.mint),
     staleTime: 0,
   });
-  // Charged once the free new recipients are used, and only in dollars.
+  // Charged once the free new recipients are used.
   const feeRaw = about.data?.feeRaw ?? 0n;
   const [warning, setWarning] = useState<{
     amount: string;
@@ -234,11 +240,11 @@ function CryptoAmountStep({
       return terms.history.paidBefore === false
         ? "This is your first send to this address."
         : null;
-    const fee = dollars(terms.feeRaw, token.decimals);
+    const fee = recipientFeeLabel(terms.feeRaw, token, price);
     const typed = BigInt(toRawAmount(amount, token.decimals));
     if (typed === 0n) return `${fee} new recipient fee.`;
     return typed > terms.feeRaw
-      ? `${fee} new recipient fee. They get ${dollars(typed - terms.feeRaw, token.decimals)}.`
+      ? `${fee} new recipient fee. They get ${receivedLabel(typed - terms.feeRaw, token)}.`
       : `Send more than the ${fee} new recipient fee.`;
   };
 
@@ -307,6 +313,7 @@ function CryptoAmountStep({
       return {
         status: "failed",
         reason:
+          sendRefusal(latest.error) ??
           "We could not check this address. Check your connection and try again.",
       };
     const terms = termsOf(latest.data);
@@ -403,10 +410,26 @@ function CryptoAmountStep({
   );
 }
 
-function dollars(amountRaw: bigint, decimals: number): string {
-  return formatUsdFromString(
-    String(Number(amountRaw) / 10 ** decimals)
-  ).toString();
+type Token = Pick<HeldSwapToken, "mint" | "symbol" | "decimals">;
+
+/** In dollars, or in the token when nothing prices it. */
+function recipientFeeLabel(
+  feeRaw: bigint,
+  { symbol, decimals }: Token,
+  price: number | null
+): string {
+  if (price === null)
+    return `${formatRawCost(feeRaw.toString(), decimals)} ${symbol}`;
+  return formatUsdFromString(String((Number(feeRaw) / 10 ** decimals) * price));
+}
+
+function receivedLabel(
+  amountRaw: bigint,
+  { mint, symbol, decimals }: Token
+): string {
+  if (mint === getUsdcMint())
+    return formatUsdFromString(String(Number(amountRaw) / 10 ** decimals));
+  return `${formatRawAmountShort(amountRaw.toString(), decimals, 6)} ${symbol}`;
 }
 
 /** A balance as the pill shows it: dollars to the cent, other tokens cut short. */

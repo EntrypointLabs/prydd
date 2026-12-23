@@ -20,7 +20,10 @@ import type { ApprovalSignerStore } from '../turnkey/approval-signer.store';
 import { InMemoryPreparedTxStore } from '../prepared/prepared-tx.memory';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { presencePreimage } from './presence-proof';
+import { NewRecipientFees } from './new-recipient-fee';
 import type { SendLimitsService } from './send-limits';
+import type { ScheduledChain } from '../scheduled/scheduled.interface';
+import type { SwapTokenDirectory } from '../swap/swap-tokens.interface';
 import {
   InvalidRecipientError,
   IntentExpiredError,
@@ -369,6 +372,10 @@ function makeService(opts: {
   /** Ramp details of bank payout orders, by order id. */
   payouts?: Record<string, unknown>;
   limits?: Partial<SendLimitsService>;
+  /** Tokens Jupiter vouches for. */
+  verified?: string[];
+  directoryDown?: boolean;
+  openTokenAccount?: ScheduledChain['openTokenAccount'];
 }) {
   const account = opts.account ?? makeAccount();
   const store: FakeStore = opts.store ?? {
@@ -392,6 +399,18 @@ function makeService(opts: {
       prepare: () =>
         Promise.reject(new Error('SpendService should not be reached here')),
     } as unknown as SpendService);
+
+  const prices = {
+    getUsdPrices: () =>
+      Promise.resolve(
+        new Map(
+          Object.entries(opts.prices ?? {}).map(([mint, p]) => [
+            mint,
+            { ...p, priceChange24h: null },
+          ]),
+        ),
+      ),
+  } as TokenPriceProvider;
 
   const service = new TransferService(
     db,
@@ -428,23 +447,29 @@ function makeService(opts: {
           ),
         ),
     } as unknown as RampActivityService,
-    {
-      getUsdPrices: () =>
-        Promise.resolve(
-          new Map(
-            Object.entries(opts.prices ?? {}).map(([mint, p]) => [
-              mint,
-              { ...p, priceChange24h: null },
-            ]),
-          ),
-        ),
-    } as TokenPriceProvider,
+    prices,
     (opts.limits ?? {
       assertAllowed: () => Promise.resolve(),
       reserve: () => Promise.resolve(),
       release: () => Promise.resolve(),
       timeLockAllowance: () => Promise.resolve(null),
     }) as unknown as SendLimitsService,
+    new NewRecipientFees(
+      prices,
+      {
+        search: (mint: string) => {
+          if (opts.directoryDown) return Promise.reject(new Error('down'));
+          return Promise.resolve([
+            {
+              mint,
+              trust: opts.verified?.includes(mint) ? 'verified' : 'unverified',
+            },
+          ]);
+        },
+      } as unknown as SwapTokenDirectory,
+      config,
+    ),
+    { openTokenAccount: opts.openTokenAccount ?? jest.fn() },
   );
   return { service, store, account, reconciler };
 }
@@ -858,6 +883,130 @@ describe('TransferService.submit', () => {
           'u_test',
           expect.objectContaining({ feePaid: false }),
         );
+      });
+    });
+
+    describe('past the free new recipients, in a token that is not dollars', () => {
+      const feePayer = Keypair.generate().publicKey.toBase58();
+      const toAddress = Keypair.generate().publicKey.toBase58();
+      const build = (
+        opts: Partial<Parameters<typeof makeService>[0]> & {
+          feeAccountOpen?: boolean;
+        } = {},
+      ) => {
+        const { spends, prepare, mintDecimals } = makeVaultSpend();
+        mintDecimals.mockResolvedValue(6);
+        Object.assign(spends, {
+          feePayer,
+          lacksTokenAccount: (_mint: string, owner: string) =>
+            Promise.resolve(owner !== feePayer || !opts.feeAccountOpen),
+        });
+        const assertAllowed = jest.fn().mockResolvedValue(undefined);
+        const reserveFeeAccount = jest.fn().mockResolvedValue(undefined);
+        const openTokenAccount = jest.fn(
+          (_mint: string, _owner: string, reserve: () => Promise<void>) =>
+            reserve(),
+        );
+        const { service } = makeService({
+          solana: makeSolana({ getSolBalance: getSolBalance() }),
+          squadsAccount: { settingsAddress: 'settings' },
+          spends,
+          prices: { [JUP]: { usdPrice: 0.5, decimals: 6 } },
+          verified: [JUP],
+          openTokenAccount,
+          limits: {
+            newRecipientFeeDue: () => Promise.resolve(true),
+            timeLockAllowance: () => Promise.resolve(null),
+            assertAllowed,
+            reserveFeeAccount,
+          },
+          ...opts,
+        });
+        const send = (shownFeeRaw?: string, mint = JUP) =>
+          service.prepare('u_test', {
+            toAddress,
+            mint,
+            amountRaw: '5000000',
+            acceptsFee: true,
+            shownFeeRaw,
+          });
+        const charged = () => ({
+          feeRaw: (prepare.mock.calls[0] as [{ feeRaw?: string }])[0].feeRaw,
+          feePaid: (assertAllowed.mock.calls[0] as [string, unknown])[1],
+        });
+        return { service, send, charged, openTokenAccount, reserveFeeAccount };
+      };
+      const free = {
+        feeRaw: undefined,
+        feePaid: expect.objectContaining({ feePaid: false }) as unknown,
+      };
+
+      it('takes ten cents of the token out of the amount', async () => {
+        const { service, send, charged, openTokenAccount, reserveFeeAccount } =
+          build();
+        await expect(
+          service.fee('u_test', { toAddress, mint: JUP, anyToken: 'true' }),
+        ).resolves.toMatchObject({ feeRaw: '200000' });
+        await expect(send('200000')).resolves.toMatchObject({
+          feeRaw: '200000',
+        });
+        expect(charged()).toEqual({
+          feeRaw: '200000',
+          feePaid: expect.objectContaining({ feePaid: true }) as unknown,
+        });
+        expect(openTokenAccount).toHaveBeenCalledWith(
+          JUP,
+          feePayer,
+          expect.anything(),
+        );
+        expect(reserveFeeAccount).toHaveBeenCalledWith('u_test', JUP);
+      });
+
+      it('opens no account when Prydd already holds the token', async () => {
+        const { send, openTokenAccount } = build({ feeAccountOpen: true });
+        await send('200000');
+        expect(openTokenAccount).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a little lower', '190000', '190000'],
+        ['a little higher', '210000', '210000'],
+        ['far lower', '100000', '200000'],
+        ['far higher', '400000', '200000'],
+        ['nothing', '0', '200000'],
+      ])('charges what was shown when that was %s', async (_, shown, fee) => {
+        const { send } = build();
+        await expect(send(shown)).resolves.toMatchObject({ feeRaw: fee });
+      });
+
+      it('takes nothing in a token nobody vouches for, however it is priced', async () => {
+        const { send, charged } = build({ verified: [] });
+        await send('200000');
+        expect(charged()).toEqual(free);
+      });
+
+      it('takes nothing from a build that only knows dollar fees', async () => {
+        const { service, send, charged } = build();
+        await expect(
+          service.fee('u_test', { toAddress, mint: JUP }),
+        ).resolves.toMatchObject({ feeRaw: '0' });
+        await send();
+        expect(charged()).toEqual(free);
+      });
+
+      it('takes nothing for SOL, which needs no account', async () => {
+        const { send, charged } = build({ verified: [JUP, WRAPPED_SOL] });
+        await send('0', WRAPPED_SOL);
+        expect(charged()).toEqual(free);
+      });
+
+      it.each([
+        ['its price is missing', { prices: {} }],
+        ['the token list is down', { directoryDown: true }],
+      ])('asks for another try when %s', async (_, opts) => {
+        await expect(build(opts).send('200000')).rejects.toMatchObject({
+          response: { code: 'PRICE_UNAVAILABLE' },
+        });
       });
     });
 

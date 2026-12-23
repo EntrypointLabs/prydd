@@ -19,6 +19,11 @@ export const PrepareRequestSchema = z.object({
    * free new recipients, as they would reject a transaction carrying one.
    */
   acceptsFee: z.boolean().optional(),
+  /**
+   * The fee on screen, "0" for none. Set by builds that can verify one in any
+   * token; without it only dollars are charged.
+   */
+  shownFeeRaw: z.string().regex(/^\d+$/).optional(),
 });
 export type PrepareRequest = z.infer<typeof PrepareRequestSchema>;
 
@@ -49,6 +54,8 @@ export type PrepareResponse = z.infer<typeof PrepareResponseSchema>;
 export const TransferFeeQuerySchema = z.object({
   toAddress: z.string(),
   mint: z.string(),
+  /** Set by builds that can show and verify a fee in any token. */
+  anyToken: z.literal('true').optional(),
 });
 export type TransferFeeQuery = z.infer<typeof TransferFeeQuerySchema>;
 

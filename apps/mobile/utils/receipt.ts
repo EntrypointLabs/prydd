@@ -4,6 +4,7 @@ import {
   activityDetailTimestamp,
   earnAmountLabel,
   earnUsdLabel,
+  feeAmountLabel,
   EARN_PROVIDER_NAMES,
   rampSoldSide,
   rampTokenAmountLabel,
@@ -283,7 +284,7 @@ export function receiptContent(
   // Free unless a new-recipient fee travelled with the send.
   const fee = row(
     "Fee",
-    entry.feeRaw ? formatDollarsMinor(entry.feeRaw, entry.decimals) : "Free"
+    entry.feeRaw ? feeAmountLabel(entry.feeRaw, entry) : "Free"
   );
 
   if (entry.fee) {

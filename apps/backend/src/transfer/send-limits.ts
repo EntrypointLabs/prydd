@@ -8,7 +8,8 @@ import {
   Module,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, count, desc, eq, like, or, sql } from 'drizzle-orm';
+import { createId } from '@paralleldrive/cuid2';
+import { and, count, desc, eq, like, notLike, or, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
@@ -59,8 +60,12 @@ export const SEND_LIMITS = {
    */
   noncesPerDay: 60,
   allNoncesPerDay: 600,
+  /** Accounts opened for Prydd itself, one per token a fee is paid in. */
+  feeAccountsPerDay: 5,
+  allFeeAccountsPerDay: 20,
 } as const;
 
+const FEE_ACCOUNT = 'fee-account';
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const SEND_WINDOWS = [
@@ -198,6 +203,34 @@ export class SendLimitsService {
         userId,
         opensAccount: true,
         bankDeposit,
+      });
+    });
+  }
+
+  /**
+   * Counts an account Prydd opens to receive a fee in a new token. Its rent
+   * stays Prydd's, but opening many at once would empty the fee wallet.
+   */
+  async reserveFeeAccount(userId: string, mint: string): Promise<void> {
+    await this.db.client.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+      );
+      const opened = and(
+        this.within(DAY_MS),
+        like(sponsoredSends.intentId, `${FEE_ACCOUNT}:%`),
+      );
+      const own = and(opened, eq(sponsoredSends.userId, userId));
+      if (
+        (await this.sent(tx, own)) >= SEND_LIMITS.feeAccountsPerDay ||
+        (await this.sent(tx, opened)) >= SEND_LIMITS.allFeeAccountsPerDay
+      )
+        this.refuseNewRecipient(userId);
+      await tx.insert(sponsoredSends).values({
+        intentId: `${FEE_ACCOUNT}:${mint}:${createId()}`,
+        userId,
+        opensAccount: false,
+        bankDeposit: false,
       });
     });
   }
@@ -341,7 +374,10 @@ export class SendLimitsService {
   ): Promise<{ bankDeposit: boolean; waited: boolean }> {
     await this.assertNotBlocked(db, userId);
 
-    const own = eq(sponsoredSends.userId, userId);
+    const own = and(
+      eq(sponsoredSends.userId, userId),
+      notLike(sponsoredSends.intentId, `${FEE_ACCOUNT}:%`),
+    );
     for (const window of SEND_WINDOWS) {
       if (
         (await this.sent(db, and(this.within(window.ms), own))) >= window.max
@@ -374,12 +410,16 @@ export class SendLimitsService {
     bankDeposit: boolean,
   ): Promise<void> {
     if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
-      this.refuse(
-        userId,
-        'NEW_RECIPIENT_LIMIT',
-        'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
-      );
+      this.refuseNewRecipient(userId);
     }
+  }
+
+  private refuseNewRecipient(userId: string): never {
+    this.refuse(
+      userId,
+      'NEW_RECIPIENT_LIMIT',
+      'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
+    );
   }
 
   // Compared on the database's clock, which also wrote created_at.

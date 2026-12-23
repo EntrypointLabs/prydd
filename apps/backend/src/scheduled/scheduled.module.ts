@@ -4,18 +4,18 @@ import { SpendModule } from '../account/spend.module';
 import { ActivityModule } from '../activity/activity.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PricesModule } from '../prices/prices.module';
-import { SettlementAuthorityModule } from '../settlement/settlement-authority.module';
+import { NewRecipientFeeModule } from '../transfer/new-recipient-fee';
 import { SendLimitsModule } from '../transfer/send-limits';
-import { Web3ScheduledChain } from './scheduled-chain.web3';
+import { ScheduledChainModule } from './scheduled-chain.module';
 import { ScheduledTransfersController } from './scheduled.controller';
-import { SCHEDULED_CHAIN } from './scheduled.interface';
 import { ScheduledTransfersRunner } from './scheduled.runner';
 import { ScheduledTransfersService } from './scheduled.service';
 
 @Module({
   imports: [
     SpendModule,
-    SettlementAuthorityModule,
+    ScheduledChainModule,
+    NewRecipientFeeModule,
     NotificationsModule,
     PricesModule,
     SendLimitsModule,
@@ -23,10 +23,6 @@ import { ScheduledTransfersService } from './scheduled.service';
     ActivityModule,
   ],
   controllers: [ScheduledTransfersController],
-  providers: [
-    ScheduledTransfersService,
-    ScheduledTransfersRunner,
-    { provide: SCHEDULED_CHAIN, useClass: Web3ScheduledChain },
-  ],
+  providers: [ScheduledTransfersService, ScheduledTransfersRunner],
 })
 export class ScheduledTransfersModule {}

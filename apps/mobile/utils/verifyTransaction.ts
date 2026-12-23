@@ -231,13 +231,17 @@ export function checkSpend(
   base64: string,
   expected: ExpectedSpend
 ): string | null {
+  const fee = BigInt(expected.feeRaw ?? "0");
+  if (expected.mint === getUsdcMint() && fee > NEW_RECIPIENT_FEE_RAW) {
+    return "it charges too much for a new recipient";
+  }
   let description: TransactionDescription;
   try {
     description = describe(
       base64,
       expected.vault,
       undefined,
-      expected.feeRaw ? NEW_RECIPIENT_FEE_RAW : undefined
+      fee > 0n ? fee : undefined
     );
   } catch (err) {
     return `it could not be read (${(err as Error).message})`;
