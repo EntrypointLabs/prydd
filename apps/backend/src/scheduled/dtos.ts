@@ -6,6 +6,7 @@ const integer = z.string().regex(/^\d+$/);
 export const FeeQuerySchema = z.object({
   mint: z.string(),
   amountRaw: integer,
+  toAddress: z.string().min(32).max(44).optional(),
 });
 export type FeeQuery = z.infer<typeof FeeQuerySchema>;
 
@@ -19,6 +20,7 @@ export const CreateWalletScheduleSchema = z.object({
   /** The first run, ISO-8601. Later runs keep its wall-clock time in `timeZone`. */
   startsAt: z.string().datetime({ offset: true }),
   timeZone: z.string().min(1).max(64),
+  openingFeeRaw: integer.optional(),
 });
 export type CreateWalletScheduleRequest = z.infer<
   typeof CreateWalletScheduleSchema

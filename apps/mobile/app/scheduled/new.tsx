@@ -133,11 +133,16 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
       "scheduled-fee",
       draft.rail === "wallet" ? draft.mint : "",
       draft.rail === "wallet" ? draft.amountRaw : "",
+      draft.rail === "wallet" ? draft.toAddress : "",
     ],
     queryFn: () =>
       draft.rail === "wallet"
-        ? apiClient.scheduledTransferFee(draft.mint, draft.amountRaw)
-        : Promise.resolve(0n),
+        ? apiClient.scheduledTransferFee(
+            draft.mint,
+            draft.amountRaw,
+            draft.toAddress
+          )
+        : Promise.resolve({ feeRaw: 0n, openingFeeRaw: 0n }),
     enabled: draft.rail === "wallet",
   });
 
@@ -195,13 +200,15 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
             repeat,
             startsAt,
             timeZone: deviceTimeZone(),
+            openingFeeRaw: fee.data.openingFeeRaw.toString(),
           }),
         };
         const outcome = await approve(prepared.current.runs, {
           toAddress: draft.toAddress,
           mint: draft.mint,
           amountRaw: draft.amountRaw,
-          feeRaw: fee.data.toString(),
+          feeRaw: fee.data.feeRaw.toString(),
+          openingFeeRaw: fee.data.openingFeeRaw.toString(),
           count: RUNS_PER_APPROVAL[repeat],
         });
         if (outcome.status === "cancelled") return;
@@ -242,7 +249,18 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
   }
 
   if (step === "review") {
-    const feeRaw = fee.data;
+    const fees = fee.data;
+    const once = repeat === "once";
+    const inToken = (raw: bigint) =>
+      draft.rail === "wallet"
+        ? tokenAmount(raw, draft.mint, draft.decimals, draft.symbol)
+        : "";
+    const problem =
+      failure ??
+      (fee.isError
+        ? (sendRefusal(fee.error) ??
+          "We could not get the fee. Check your connection and try again.")
+        : null);
     const first = name.split(" ")[0];
     const toWhen = () => setStep("when");
     const repeats = repeat === "once" ? "Never" : repeatPhrase(repeat);
@@ -251,19 +269,19 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
         onBack={toWhen}
         footer={
           <View className="gap-3">
-            {failure ? (
+            {problem ? (
               <Typography
                 weight="500"
                 className="text-center text-[14px] text-destructive"
               >
-                {failure}
+                {problem}
               </Typography>
             ) : null}
             <PillButton
               title="Schedule payment"
               onPress={confirm}
               loading={busy}
-              disabled={!bank && feeRaw === undefined}
+              disabled={!bank && fees === undefined}
             />
           </View>
         }
@@ -281,30 +299,28 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
             <DetailLine
               label="You send"
               value={
-                feeRaw === undefined
-                  ? "…"
-                  : tokenAmount(
-                      BigInt(draft.amountRaw) + feeRaw,
-                      draft.mint,
-                      draft.decimals,
-                      draft.symbol
+                fees
+                  ? inToken(
+                      BigInt(draft.amountRaw) +
+                        fees.feeRaw +
+                        (once ? fees.openingFeeRaw : 0n)
                     )
+                  : "…"
               }
               strong
             />
             <DetailLine
               label="Fee (0.5%, at most $5)"
-              value={
-                feeRaw === undefined
-                  ? "…"
-                  : tokenAmount(
-                      feeRaw,
-                      draft.mint,
-                      draft.decimals,
-                      draft.symbol
-                    )
-              }
+              value={fees ? inToken(fees.feeRaw) : "…"}
             />
+            {fees && fees.openingFeeRaw > 0n ? (
+              <DetailLine
+                label={
+                  once ? "New recipient fee" : "New recipient, first payment"
+                }
+                value={inToken(fees.openingFeeRaw)}
+              />
+            ) : null}
             <DetailLine label={`${first} gets exactly`} value={amount} />
           </DetailSection>
         ) : (

@@ -8,7 +8,7 @@ import {
   Module,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, eq, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
@@ -137,43 +137,43 @@ export class SendLimitsService {
 
   /**
    * Counts the rent for one account a scheduled payment is about to open. The
-   * schedule was counted as one send when it was set up, but its recipient can
-   * close their account after every payment and have it opened again.
-   * `coveredBy` is an earlier reservation that already counted this opening.
+   * recipient can close it again after every payment, so each opening counts.
+   * Setting the schedule up already counted one, under `setupIntentId`: the
+   * first opening takes that count over, and the rest need room of their own.
    */
   async reserveOpening(
     userId: string,
-    opening: { intentId: string; destination: string; coveredBy?: string },
+    opening: { intentId: string; destination: string; setupIntentId: string },
   ): Promise<void> {
-    const { intentId, destination, coveredBy } = opening;
     await this.db.client.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
       );
-      const [counted] = await tx
-        .select({ intentId: sponsoredSends.intentId })
-        .from(sponsoredSends)
+      await this.assertNotBlocked(tx, userId);
+      const bankDeposit = await this.isBankDeposit(
+        tx,
+        userId,
+        opening.destination,
+      );
+      const [takenOver] = await tx
+        .update(sponsoredSends)
+        .set({ opensAccount: false })
         .where(
           and(
-            inArray(
-              sponsoredSends.intentId,
-              coveredBy ? [intentId, coveredBy] : [intentId],
-            ),
+            eq(sponsoredSends.intentId, opening.setupIntentId),
             eq(sponsoredSends.userId, userId),
             eq(sponsoredSends.opensAccount, true),
           ),
         )
-        .limit(1);
-      if (counted) return;
-      await this.assertNotBlocked(tx, userId);
-      const bankDeposit = await this.isBankDeposit(tx, userId, destination);
-      await this.assertNewRecipientAllowed(tx, userId, bankDeposit);
+        .returning({ intentId: sponsoredSends.intentId });
+      if (!takenOver) {
+        await this.assertNewRecipientAllowed(tx, userId, bankDeposit);
+      }
       await tx.insert(sponsoredSends).values({
-        intentId,
+        intentId: opening.intentId,
         userId,
         opensAccount: true,
         bankDeposit,
-        nonces: 0,
       });
     });
   }

@@ -282,6 +282,8 @@ export interface ExpectedScheduledRun extends ExpectedSpend {
   primarySigner: string;
   /** Prydd's own fee wallet. Null off mainnet, where it differs per setup. */
   feePayer: string | null;
+  /** What this run also pays to open the recipient's account. */
+  openingFeeRaw?: string;
 }
 
 /**
@@ -294,13 +296,17 @@ export function checkScheduledRun(
   base64: string,
   expected: ExpectedScheduledRun
 ): string | null {
+  const openingFee = BigInt(expected.openingFeeRaw ?? "0");
+  if (expected.mint === getUsdcMint() && openingFee > NEW_RECIPIENT_FEE_RAW) {
+    return "it charges too much for a new recipient";
+  }
   let description: TransactionDescription;
   try {
     description = describe(
       base64,
       expected.vault,
       undefined,
-      maxScheduledTransferFee(BigInt(expected.amountRaw))
+      maxScheduledTransferFee(BigInt(expected.amountRaw)) + openingFee
     );
   } catch (err) {
     return `it could not be read (${(err as Error).message})`;
@@ -322,7 +328,10 @@ export function checkScheduledRun(
   if (expected.feePayer && payer?.toBase58() !== expected.feePayer) {
     return "it pays the fee to someone else";
   }
-  return spendMismatch(description, expected);
+  return spendMismatch(description, {
+    ...expected,
+    feeRaw: (BigInt(expected.feeRaw ?? "0") + openingFee).toString(),
+  });
 }
 
 /**
@@ -331,16 +340,26 @@ export function checkScheduledRun(
  * and still add up to more than the Consumer agreed to.
  */
 export function checkScheduledBatch(
-  runs: { id: string; unsignedTxBase64: string }[],
+  runs: {
+    id: string;
+    unsignedTxBase64: string;
+    openingFeeRaw?: string | null;
+  }[],
   count: number,
-  expected: ExpectedScheduledRun
+  expected: Omit<ExpectedScheduledRun, "openingFeeRaw">
 ): string | null {
   if (runs.length !== count) {
     return `there are ${runs.length} payments, not ${count}`;
   }
+  if (runs.slice(1).some((run) => BigInt(run.openingFeeRaw ?? "0") > 0n)) {
+    return "it charges for a new recipient more than once";
+  }
   const nonces = new Set<string>();
   for (const run of runs) {
-    const mismatch = checkScheduledRun(run.unsignedTxBase64, expected);
+    const mismatch = checkScheduledRun(run.unsignedTxBase64, {
+      ...expected,
+      openingFeeRaw: run.openingFeeRaw ?? "0",
+    });
     if (mismatch) return mismatch;
     nonces.add(nonceOf(run.unsignedTxBase64));
   }

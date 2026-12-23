@@ -8,8 +8,8 @@ import {
   VersionedTransaction,
 } from '@solana/web3.js';
 import {
-  createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
+  TOKEN_PROGRAM_ID,
 } from '@solana/spl-token';
 import { getBase58Decoder, getBase58Encoder } from '@solana/kit';
 import {
@@ -115,28 +115,46 @@ describe('Web3ScheduledChain', () => {
     return Buffer.from(tx.serialize()).toString('base64');
   };
 
-  it('knows when a payment would open an account at our cost', async () => {
+  describe('opening a token account', () => {
     const mint = Keypair.generate().publicKey;
     const owner = Keypair.generate().publicKey;
     const ata = getAssociatedTokenAddressSync(mint, owner);
-    const { unsignedTxBase64 } = await chain.compileOnNonce({
-      instructions: [
-        createAssociatedTokenAccountIdempotentInstruction(
-          feePayer.publicKey,
-          ata,
-          owner,
-          mint,
-        ),
-      ],
-      nonce: { address, value: VALUE },
-      primarySigner: primary.publicKey.toBase58(),
+    const reserve = jest.fn(() => Promise.resolve());
+    const open = () =>
+      chain.openTokenAccount(mint.toBase58(), owner.toBase58(), reserve);
+
+    beforeEach(() => {
+      reserve.mockReset().mockResolvedValue(undefined);
+      accounts.set(mint.toBase58(), {
+        ...nonceAccount(owner),
+        owner: TOKEN_PROGRAM_ID,
+      });
     });
-    await expect(chain.opensTokenAccount(unsignedTxBase64)).resolves.toBe(true);
-    accounts.set(ata.toBase58(), nonceAccount(owner));
-    await expect(chain.opensTokenAccount(unsignedTxBase64)).resolves.toBe(
-      false,
-    );
-    await expect(chain.opensTokenAccount(run())).resolves.toBe(false);
+
+    it('reserves the rent before spending it', async () => {
+      reserve.mockImplementation(() => {
+        expect(feePayerTxs).toHaveLength(0);
+        return Promise.resolve();
+      });
+      await open();
+      expect(reserve).toHaveBeenCalledTimes(1);
+      expect(feePayerTxs).toHaveLength(1);
+    });
+
+    it('spends nothing when refused, or when there is one already', async () => {
+      reserve.mockRejectedValueOnce(new Error('limit'));
+      await expect(open()).rejects.toThrow('limit');
+      accounts.set(ata.toBase58(), nonceAccount(owner));
+      await open();
+      expect(reserve).toHaveBeenCalledTimes(1);
+      expect(feePayerTxs).toHaveLength(0);
+    });
+
+    it('reserves nothing the fee payer cannot afford', async () => {
+      simulated = { err: 'InsufficientFundsForFee', logs: [] };
+      await expect(open()).rejects.toThrow('cannot open');
+      expect(reserve).not.toHaveBeenCalled();
+    });
   });
 
   describe('outcome', () => {
