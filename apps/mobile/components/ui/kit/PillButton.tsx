@@ -1,5 +1,10 @@
 import React from "react";
-import { ActivityIndicator } from "react-native";
+import {
+  ActivityIndicator,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";
@@ -18,6 +23,9 @@ export function PillButton({
   disabled = false,
   loading = false,
   className,
+  textClassName,
+  style,
+  textStyle,
   accessibilityLabel,
 }: {
   title: string;
@@ -27,6 +35,10 @@ export function PillButton({
   disabled?: boolean;
   loading?: boolean;
   className?: string;
+  textClassName?: string;
+  /** For sizes worked out from the screen; everything else is a class. */
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
   accessibilityLabel?: string;
 }) {
   const solid = tone === "solid";
@@ -36,6 +48,7 @@ export function PillButton({
     <HapticPressable
       onPress={onPress}
       disabled={inactive}
+      hitSlop={size === "sm" ? 4 : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: inactive, busy: loading }}
@@ -46,6 +59,7 @@ export function PillButton({
         disabled && !loading && "opacity-30",
         className
       )}
+      style={style}
     >
       {loading ? (
         <ActivityIndicator
@@ -57,8 +71,10 @@ export function PillButton({
         weight="600"
         className={cn(
           size === "md" ? "text-[15px]" : "text-[13px]",
-          solid ? "text-primary-foreground" : "text-foreground"
+          solid ? "text-primary-foreground" : "text-foreground",
+          textClassName
         )}
+        style={textStyle}
       >
         {title}
       </Typography>

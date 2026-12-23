@@ -85,12 +85,17 @@ describePg('NamedAccountsService (Postgres)', () => {
     await pool.query(`CREATE SCHEMA ${name}`);
     await pool.query(`CREATE TABLE users (id text PRIMARY KEY)`);
     await pool.query(`INSERT INTO users VALUES ('ada'), ('obi')`);
-    const migration = readFileSync(
-      join(__dirname, '../../../drizzle/0085_named_accounts.sql'),
-      'utf8',
-    ).replaceAll('"public".', '');
-    for (const statement of migration.split('--> statement-breakpoint'))
-      await pool.query(statement);
+    for (const file of [
+      '0085_named_accounts',
+      '0086_named_account_auto_convert',
+    ]) {
+      const migration = readFileSync(
+        join(__dirname, `../../../drizzle/${file}.sql`),
+        'utf8',
+      ).replaceAll('"public".', '');
+      for (const statement of migration.split('--> statement-breakpoint'))
+        await pool.query(statement);
+    }
     db = drizzle(pool, { schema });
     service = new NamedAccountsService(
       { client: db } as unknown as DbService,
@@ -170,28 +175,34 @@ describePg('NamedAccountsService (Postgres)', () => {
 
     await expect(service.view('ada')).resolves.toEqual({
       available: false,
+      convertAvailable: false,
       verified: false,
       account: null,
+      entries: [],
     });
-    await expect(service.open('ada')).rejects.toMatchObject({ status: 503 });
+    await expect(service.open('ada', true)).rejects.toMatchObject({
+      status: 503,
+    });
     expect(paj.openVirtualAccount).not.toHaveBeenCalled();
   });
 
   it('asks an unverified Consumer to verify first', async () => {
-    await expect(service.open('obi')).rejects.toMatchObject({
+    await expect(service.open('obi', true)).rejects.toMatchObject({
       status: 403,
       response: { code: 'VERIFICATION_REQUIRED' },
     });
     await expect(service.view('obi')).resolves.toEqual({
       available: true,
+      convertAvailable: false,
       verified: false,
       account: null,
+      entries: [],
     });
   });
 
   it('opens once and keeps PAJ’s figures in kobo', async () => {
-    const first = await service.open('ada');
-    const second = await service.open('ada');
+    const first = await service.open('ada', true);
+    const second = await service.open('ada', true);
 
     expect(first.account).toMatchObject({
       status: 'enabled',
@@ -207,12 +218,71 @@ describePg('NamedAccountsService (Postgres)', () => {
     expect(paj.openVirtualAccount).toHaveBeenCalledWith('ext_ada');
   });
 
+  it('keeps the choice made at opening until the Consumer changes it', async () => {
+    const opened = await service.open('ada', true);
+    const again = await service.open('ada', false);
+    const changed = await service.setAutoConvert('ada', false);
+
+    expect(opened.account?.autoConvert).toBe(true);
+    expect(again.account?.autoConvert).toBe(true);
+    expect(changed.account?.autoConvert).toBe(false);
+    expect((await accountRow()).autoConvert).toBe(false);
+  });
+
+  it('takes the latest choice while the account is still opening', async () => {
+    paj.openVirtualAccount.mockRejectedValue(new PajRequestError(409, 'busy'));
+
+    await service.open('ada', true);
+    const again = await service.open('ada', false);
+
+    expect(again.account).toMatchObject({
+      status: 'opening',
+      autoConvert: false,
+    });
+  });
+
+  it('has no choice to change without an account', async () => {
+    await expect(service.setAutoConvert('ada', true)).rejects.toMatchObject({
+      status: 404,
+      response: { code: 'NAMED_ACCOUNT_NOT_FOUND' },
+    });
+  });
+
+  it('shows the latest payments of that account only, newest first', async () => {
+    verified = { ada: 'ext_ada', obi: 'ext_obi' };
+    await service.open('ada', true);
+    const ada = await accountRow();
+    transactions = history(25);
+    await service.catchUp(ada);
+    await service.open('obi', true);
+
+    const { entries: shown } = await service.view('ada');
+
+    expect(shown).toHaveLength(20);
+    expect(shown[0]).toEqual({
+      id: expect.any(String) as string,
+      direction: 'credit',
+      status: 'successful',
+      amountMinor: '500000',
+      feeMinor: '5000',
+      counterpartyName: 'JOHN DOE',
+      counterpartyBank: 'GTBank',
+      logoKey: 'gtbank',
+      usdcMinor: null,
+      occurredAt: transactions[0].time,
+    });
+    expect(shown.map((entry) => entry.occurredAt)).toEqual(
+      transactions.slice(0, 20).map((tx) => tx.time),
+    );
+    expect((await service.view('obi')).entries).toEqual([]);
+  });
+
   it('leaves an account PAJ is still opening and finishes it on the next look', async () => {
     paj.openVirtualAccount.mockRejectedValueOnce(
       new PajRequestError(409, 'still opening'),
     );
 
-    const opening = await service.open('ada');
+    const opening = await service.open('ada', true);
     expect(opening.account).toMatchObject({
       status: 'opening',
       accountNumber: null,
@@ -228,7 +298,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   it('reports a failed open and lets the hourly pass finish it', async () => {
     paj.openVirtualAccount.mockRejectedValueOnce(new Error('timeout'));
 
-    await expect(service.open('ada')).rejects.toMatchObject({
+    await expect(service.open('ada', true)).rejects.toMatchObject({
       status: 503,
       response: { code: 'NAMED_ACCOUNT_OPEN_FAILED' },
     });
@@ -243,7 +313,7 @@ describePg('NamedAccountsService (Postgres)', () => {
       new PajRequestError(400, 'This customer cannot hold an account'),
     );
 
-    await expect(service.open('ada')).rejects.toMatchObject({
+    await expect(service.open('ada', true)).rejects.toMatchObject({
       status: 422,
       response: { code: 'NAMED_ACCOUNT_OPEN_REFUSED' },
     });
@@ -261,7 +331,7 @@ describePg('NamedAccountsService (Postgres)', () => {
       new PajRequestError(403, 'Customer is not verified'),
     );
 
-    await expect(service.open('ada')).rejects.toMatchObject({
+    await expect(service.open('ada', true)).rejects.toMatchObject({
       status: 403,
       response: { code: 'VERIFICATION_REQUIRED' },
     });
@@ -270,7 +340,9 @@ describePg('NamedAccountsService (Postgres)', () => {
 
   it('drops an account the hourly pass was finishing once PAJ refuses it', async () => {
     paj.openVirtualAccount.mockRejectedValueOnce(new Error('timeout'));
-    await expect(service.open('ada')).rejects.toMatchObject({ status: 503 });
+    await expect(service.open('ada', true)).rejects.toMatchObject({
+      status: 503,
+    });
     paj.openVirtualAccount.mockRejectedValue(
       new PajRequestError(400, 'This customer cannot hold an account'),
     );
@@ -283,7 +355,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('records a payment once, whether a webhook or the hourly pass sees it', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = [credit('tx_1', minutesAgo(5))];
     const hook = {
       event: 'virtual_account.credited',
@@ -306,7 +378,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('ignores a delivery that names no account of ours', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
 
     await expect(
       service.applyHook({
@@ -321,7 +393,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('moves a held payment on when PAJ changes its status', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = [credit('tx_1', minutesAgo(5), 'PENDING')];
     await service.scheduledCatchUp();
 
@@ -332,7 +404,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('keeps re-reading a payment still pending after more than a week', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     const time = minutesAgo(8 * 24 * 60);
     transactions = [credit('tx_old', time, 'PENDING')];
     await service.scheduledCatchUp();
@@ -344,7 +416,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('finds a reversal on an older page even when the newest page is unchanged', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = history(90);
     await service.scheduledCatchUp();
 
@@ -358,7 +430,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('finishes a history too long for one pass on the next hour', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = history(650);
 
     await service.scheduledCatchUp();
@@ -382,7 +454,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   }, 30_000);
 
   it('finds a payment a webhook names however far down the list it is', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = history(700);
     await service.scheduledCatchUp();
     await service.scheduledCatchUp();
@@ -401,7 +473,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   }, 30_000);
 
   it('looks where the webhook says for a payment not held yet', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = history(700);
 
     await service.applyHook({
@@ -416,7 +488,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('reads newest first for a payment it has no time for', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = history(60);
 
     await service.applyHook({
@@ -430,7 +502,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   });
 
   it('reads one page for a webhook that names no payment', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     transactions = history(60);
 
     await service.applyHook({
@@ -463,7 +535,7 @@ describePg('NamedAccountsService (Postgres)', () => {
   }, 30_000);
 
   it('marks an account closed when PAJ no longer has it', async () => {
-    await service.open('ada');
+    await service.open('ada', true);
     const row = await accountRow();
     paj.getVirtualAccount.mockResolvedValueOnce(null);
 
