@@ -65,6 +65,7 @@ import {
 } from "@/utils/displayRates";
 import {
   SEED_DEMO,
+  seedNotices,
   seedReceiveCredit,
   seedSwapQuote,
   seedSwapTokens,
@@ -2234,6 +2235,26 @@ class BackendClient {
       );
     }
     return ServerFeaturesSchema.parse(await response.json());
+  }
+
+  /**
+   * GET /notices: what the server wants every Consumer to see on Home.
+   * Unauthenticated and, like `/features`, kept away from `request()` so an
+   * unreachable backend shows no error. The caller validates the answer.
+   */
+  async getNotices(): Promise<unknown> {
+    if (SEED_DEMO) return seedNotices();
+    const response = await fetch(`${this.baseUrl}/notices`, {
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new ApiError(
+        "BackendClient: /notices failed",
+        response.status,
+        undefined
+      );
+    }
+    return response.json();
   }
 
   /** Dollar rates for showing a balance in local currency. Unauthenticated. */

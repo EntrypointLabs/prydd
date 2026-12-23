@@ -1,4 +1,4 @@
-# 0051: A time lock holds large sends, and Prydd enforces it
+# 0053: A time lock holds large sends, and Prydd enforces it
 
 **Status:** Accepted
 **Date:** 2026-12-22
