@@ -8,11 +8,18 @@ import {
 } from "@tanstack/react-query";
 
 import { useAuth } from "@/contexts/AuthContext";
+import { useUserId } from "@/hooks/useUserId";
 import { apiClient } from "@/utils/apiClient";
 
-const NAMED_ACCOUNT_KEY = ["fiat", "named-account"];
-const OPEN_KEY = ["open-named-account"];
-const AUTO_CONVERT_KEY = ["set-auto-convert"];
+type UserId = ReturnType<typeof useUserId>;
+
+// Kept per person, so a save that finishes after its owner signs out can't
+// reach whoever signs in next.
+const namedAccountKey = (userId: UserId) => ["fiat", "named-account", userId];
+const openKey = (userId: UserId) => ["open-named-account", userId];
+const autoConvertKey = (userId: UserId) => ["set-auto-convert", userId];
+const convertKey = (userId: UserId) => ["convert-named-account", userId];
+
 const OPENING_POLL_MS = 4_000;
 const WATCHING_POLL_MS = 15_000;
 
@@ -21,8 +28,9 @@ export function useNamedAccount({
   watching = false,
 }: { watching?: boolean } = {}) {
   const { isAuthenticated } = useAuth();
+  const userId = useUserId();
   return useQuery({
-    queryKey: NAMED_ACCOUNT_KEY,
+    queryKey: namedAccountKey(userId),
     queryFn: () => apiClient.namedAccount(),
     enabled: isAuthenticated === true,
     staleTime: WATCHING_POLL_MS,
@@ -36,14 +44,15 @@ export function useNamedAccount({
 
 export function useOpenNamedAccount() {
   const queryClient = useQueryClient();
+  const userId = useUserId();
+  const queryKey = namedAccountKey(userId);
   return useMutation({
-    mutationKey: OPEN_KEY,
+    mutationKey: openKey(userId),
     mutationFn: (autoConvert: boolean) =>
       apiClient.openNamedAccount(autoConvert),
-    onSuccess: (view) => queryClient.setQueryData(NAMED_ACCOUNT_KEY, view),
+    onSuccess: (view) => queryClient.setQueryData(queryKey, view),
     // A failed open can still leave the account opening on the server.
-    onError: () =>
-      queryClient.invalidateQueries({ queryKey: NAMED_ACCOUNT_KEY }),
+    onError: () => queryClient.invalidateQueries({ queryKey }),
   });
 }
 
@@ -52,8 +61,9 @@ export function useNamedAccountOpening(): {
   pending: boolean;
   error: Error | null;
 } {
+  const userId = useUserId();
   const attempts = useMutationState({
-    filters: { mutationKey: OPEN_KEY },
+    filters: { mutationKey: openKey(userId) },
     select: (mutation) => mutation.state,
   });
   const latest = attempts.at(-1);
@@ -64,25 +74,29 @@ export function useNamedAccountOpening(): {
 }
 
 /** Queued, so choices reach the server in the order they were made. */
-export function autoConvertMutation(queryClient: QueryClient) {
+function autoConvertMutation(queryClient: QueryClient, userId: UserId) {
+  const queryKey = namedAccountKey(userId);
   return mutationOptions({
-    mutationKey: AUTO_CONVERT_KEY,
-    scope: { id: AUTO_CONVERT_KEY[0] },
+    mutationKey: autoConvertKey(userId),
+    scope: { id: `set-auto-convert:${userId}` },
     mutationFn: (autoConvert: boolean) =>
       apiClient.setNamedAccountAutoConvert(autoConvert),
     onSuccess: async (view) => {
       // A read that began before the save would put the old choice back.
-      await queryClient.cancelQueries({ queryKey: NAMED_ACCOUNT_KEY });
-      queryClient.setQueryData(NAMED_ACCOUNT_KEY, view);
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, view);
     },
   });
 }
 
 /** `on` is the latest choice still being saved, and otherwise the saved one. */
 export function useAutoConvert(saved: boolean) {
-  const { mutate, error } = useMutation(autoConvertMutation(useQueryClient()));
+  const userId = useUserId();
+  const { mutate, error } = useMutation(
+    autoConvertMutation(useQueryClient(), userId)
+  );
   const saving = useMutationState({
-    filters: { mutationKey: AUTO_CONVERT_KEY, status: "pending" },
+    filters: { mutationKey: autoConvertKey(userId), status: "pending" },
     select: (mutation) => mutation.state.variables as boolean,
   });
   return { on: saving.at(-1) ?? saved, choose: mutate, error };
@@ -90,10 +104,12 @@ export function useAutoConvert(saved: boolean) {
 
 export function useConvertNamedAccount() {
   const queryClient = useQueryClient();
+  const userId = useUserId();
   return useMutation({
+    mutationKey: convertKey(userId),
     mutationFn: () => apiClient.convertNamedAccount(),
     onSuccess: (view) => {
-      queryClient.setQueryData(NAMED_ACCOUNT_KEY, view);
+      queryClient.setQueryData(namedAccountKey(userId), view);
       void queryClient.invalidateQueries({ queryKey: ["balances"] });
     },
   });

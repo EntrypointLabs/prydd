@@ -10,13 +10,14 @@ import { useAutoConvert } from "@/hooks/useNamedAccount";
 import { apiClient } from "@/utils/apiClient";
 
 jest.mock("@/contexts/AuthContext", () => ({ useAuth: jest.fn() }));
+jest.mock("@/hooks/useUserId", () => ({ useUserId: () => "ada" }));
 jest.mock("@/utils/apiClient", () => ({
   apiClient: { setNamedAccountAutoConvert: jest.fn() },
 }));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-const KEY = ["fiat", "named-account"];
+const KEY = ["fiat", "named-account", "ada"];
 const view = (autoConvert: boolean) => ({ account: { autoConvert } });
 
 /** Each save waits here until the test lets it through. */
