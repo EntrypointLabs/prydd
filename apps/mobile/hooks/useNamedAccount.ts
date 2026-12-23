@@ -1,16 +1,18 @@
 import {
+  mutationOptions,
   useMutation,
   useMutationState,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 
 import { useAuth } from "@/contexts/AuthContext";
 import { apiClient } from "@/utils/apiClient";
-import type { NamedAccountView } from "@/utils/named-account";
 
 const NAMED_ACCOUNT_KEY = ["fiat", "named-account"];
 const OPEN_KEY = ["open-named-account"];
+const AUTO_CONVERT_KEY = ["set-auto-convert"];
 const OPENING_POLL_MS = 4_000;
 const WATCHING_POLL_MS = 15_000;
 
@@ -61,26 +63,29 @@ export function useNamedAccountOpening(): {
   };
 }
 
-export function useSetAutoConvert() {
-  const queryClient = useQueryClient();
-  return useMutation({
+/** Queued, so choices reach the server in the order they were made. */
+export function autoConvertMutation(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationKey: AUTO_CONVERT_KEY,
+    scope: { id: AUTO_CONVERT_KEY[0] },
     mutationFn: (autoConvert: boolean) =>
       apiClient.setNamedAccountAutoConvert(autoConvert),
-    onMutate: async (autoConvert) => {
+    onSuccess: async (view) => {
+      // A read that began before the save would put the old choice back.
       await queryClient.cancelQueries({ queryKey: NAMED_ACCOUNT_KEY });
-      const before =
-        queryClient.getQueryData<NamedAccountView>(NAMED_ACCOUNT_KEY);
-      if (before?.account)
-        queryClient.setQueryData<NamedAccountView>(NAMED_ACCOUNT_KEY, {
-          ...before,
-          account: { ...before.account, autoConvert },
-        });
-      return { before };
+      queryClient.setQueryData(NAMED_ACCOUNT_KEY, view);
     },
-    onSuccess: (view) => queryClient.setQueryData(NAMED_ACCOUNT_KEY, view),
-    onError: (_error, _autoConvert, context) =>
-      queryClient.setQueryData(NAMED_ACCOUNT_KEY, context?.before),
   });
+}
+
+/** `on` is the latest choice still being saved, and otherwise the saved one. */
+export function useAutoConvert(saved: boolean) {
+  const { mutate, error } = useMutation(autoConvertMutation(useQueryClient()));
+  const saving = useMutationState({
+    filters: { mutationKey: AUTO_CONVERT_KEY, status: "pending" },
+    select: (mutation) => mutation.state.variables as boolean,
+  });
+  return { on: saving.at(-1) ?? saved, choose: mutate, error };
 }
 
 export function useConvertNamedAccount() {

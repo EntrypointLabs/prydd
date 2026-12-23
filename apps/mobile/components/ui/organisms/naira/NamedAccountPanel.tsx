@@ -21,11 +21,11 @@ import {
 } from "@/components/ui/organisms/naira/parts";
 import { useDisplayRates } from "@/hooks/useDisplayRates";
 import {
+  useAutoConvert,
   useConvertNamedAccount,
   useNamedAccount,
   useNamedAccountOpening,
   useOpenNamedAccount,
-  useSetAutoConvert,
 } from "@/hooks/useNamedAccount";
 import { usePalette } from "@/hooks/usePalette";
 import { analytics } from "@/utils/analytics";
@@ -273,7 +273,7 @@ function Opening() {
 }
 
 function AccountDetails({ account }: { account: NamedAccount }) {
-  const setAutoConvert = useSetAutoConvert();
+  const autoConvert = useAutoConvert(account.autoConvert);
   const { accountNumber, accountName, bankName } = account;
 
   const share = () => {
@@ -305,8 +305,8 @@ function AccountDetails({ account }: { account: NamedAccount }) {
         <Card
           strip={
             <AutoConvertRow
-              value={account.autoConvert}
-              onChange={(next) => setAutoConvert.mutate(next)}
+              value={autoConvert.on}
+              onChange={autoConvert.choose}
             />
           }
         >
@@ -339,9 +339,9 @@ function AccountDetails({ account }: { account: NamedAccount }) {
             ) : null}
           </View>
         </Card>
-        {setAutoConvert.isError ? (
+        {autoConvert.error ? (
           <Footnote tone="error" className="mt-3 text-center">
-            {errorMessage(setAutoConvert.error)}
+            {errorMessage(autoConvert.error)}
           </Footnote>
         ) : null}
       </Rise>
