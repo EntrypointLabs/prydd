@@ -1,5 +1,5 @@
 import React from "react";
-import { View, useWindowDimensions } from "react-native";
+import { View } from "react-native";
 import { BottomSheetScrollView } from "@gorhom/bottom-sheet";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -10,16 +10,13 @@ import { IconSymbol } from "@/components/ui/atoms/IconSymbol";
 import { RaisedSurface } from "@/components/ui/atoms/RaisedSurface";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";
+import { useSheetScale } from "@/hooks/useSheetScale";
 import { analytics } from "@/utils/analytics";
 import { copyToClipboard } from "@/utils/clipboard";
 import { cn } from "@/utils/cn";
 
-const CARD_RADIUS = 32;
-
-/** Narrow phones trade margin for room, so a full card still clears its button. */
-export function useNarrowSheet(): boolean {
-  return useWindowDimensions().width < 380;
-}
+/** The gap from the screen to the card, and from the card to what it holds. */
+const MARGIN = 32;
 
 /** Scrolling content with its action pinned below, clear of a short phone's fold. */
 export function SheetPanel({
@@ -30,13 +27,18 @@ export function SheetPanel({
   children: React.ReactNode;
 }) {
   const { bottom } = useSafeAreaInsets();
-  const margin = useNarrowSheet() ? "px-[24px]" : "px-[32px]";
+  const { pt } = useSheetScale();
+  const paddingHorizontal = pt(MARGIN);
   return (
     <>
       <View className="flex-1">
         <BottomSheetScrollView
           className="flex-1"
-          contentContainerClassName={cn("pb-[48px] pt-[16px]", margin)}
+          contentContainerStyle={{
+            paddingHorizontal,
+            paddingTop: pt(16),
+            paddingBottom: pt(48),
+          }}
           showsVerticalScrollIndicator={false}
         >
           {children}
@@ -44,7 +46,9 @@ export function SheetPanel({
         <EdgeFade edge="top" />
         <EdgeFade edge="bottom" />
       </View>
-      <View className={margin} style={{ paddingBottom: Math.max(bottom, 24) }}>
+      <View
+        style={{ paddingHorizontal, paddingBottom: Math.max(bottom, pt(24)) }}
+      >
         {footer}
       </View>
     </>
@@ -54,14 +58,13 @@ export function SheetPanel({
 /** Content and card shadows melt into the sheet where the list is cut off. */
 function EdgeFade({ edge }: { edge: "top" | "bottom" }) {
   const { background } = usePalette();
+  const { pt } = useSheetScale();
   const top = edge === "top";
   return (
     <View
       pointerEvents="none"
-      className={cn(
-        "absolute inset-x-0",
-        top ? "top-0 h-[16px]" : "bottom-0 h-[24px]"
-      )}
+      className={cn("absolute inset-x-0", top ? "top-0" : "bottom-0")}
+      style={{ height: pt(top ? 16 : 24) }}
     >
       <Svg width="100%" height="100%">
         <Defs>
@@ -77,8 +80,8 @@ function EdgeFade({ edge }: { edge: "top" | "bottom" }) {
 }
 
 /**
- * The bank-details card every naira surface shares. `strip` is its tinted foot,
- * sized so a 26pt switch sits 19pt from both edges and follows the 32pt corner.
+ * The bank-details card. `strip` is its tinted foot, sized so a 26pt switch sits
+ * 19pt from both edges and follows the 32pt corner.
  */
 export function Card({
   children,
@@ -87,23 +90,22 @@ export function Card({
   children: React.ReactNode;
   strip?: React.ReactNode;
 }) {
-  const narrow = useNarrowSheet();
+  const { pt } = useSheetScale();
   return (
-    <RaisedSurface radius={CARD_RADIUS}>
+    <RaisedSurface radius={pt(32)}>
       <View
-        className={cn(
-          narrow ? "p-[24px]" : "p-[32px]",
-          strip && !narrow && "pb-[30px]"
-        )}
+        style={{ padding: pt(MARGIN), paddingBottom: pt(strip ? 30 : MARGIN) }}
       >
         {children}
       </View>
       {strip ? (
         <View
-          className={cn(
-            "h-[64px] flex-row items-center bg-foreground/[0.025] pr-[19px]",
-            narrow ? "pl-[24px]" : "pl-[32px]"
-          )}
+          className="flex-row items-center bg-foreground/[0.025]"
+          style={{
+            height: pt(64),
+            paddingLeft: pt(MARGIN),
+            paddingRight: pt(19),
+          }}
         >
           {strip}
         </View>
@@ -119,17 +121,16 @@ export function CardTitle({
   title: string;
   subtitle: string;
 }) {
+  const { pt, text } = useSheetScale();
   return (
-    <View>
-      <Typography
-        weight="600"
-        className="text-[17px] leading-[20px] tracking-[-0.5px] text-foreground"
-      >
+    <View style={{ gap: pt(3) }}>
+      <Typography weight="600" style={text("title")}>
         {title}
       </Typography>
       <Typography
         weight="500"
-        className="mt-[3px] text-[14px] leading-[17px] tracking-[-0.4px] text-foreground/30"
+        className="text-foreground/30"
+        style={text("body")}
       >
         {subtitle}
       </Typography>
@@ -137,14 +138,19 @@ export function CardTitle({
   );
 }
 
-export function CardRule({ className }: { className?: string }) {
+export function CardRule({ gap = 20 }: { gap?: number }) {
   const palette = usePalette();
+  const { pt } = useSheetScale();
   return (
-    <Divider
-      type="dashed"
-      color={palette.fg(0.13)}
-      className={cn("my-[20px]", className)}
-    />
+    <View style={{ paddingVertical: pt(gap) }}>
+      <Divider
+        type="dashed"
+        color={palette.fg(0.13)}
+        dashLength={pt(8)}
+        dashGap={pt(8)}
+        className="my-0"
+      />
+    </View>
   );
 }
 
@@ -162,6 +168,7 @@ export function CopyRow({
   receiveKind?: "address" | "account_number";
 }) {
   const palette = usePalette();
+  const { pt, text } = useSheetScale();
   return (
     <HapticPressable
       feedback="none"
@@ -178,21 +185,22 @@ export function CopyRow({
     >
       <Typography
         weight="500"
-        className="text-[14px] leading-[17px] tracking-[-0.4px] text-foreground/30"
+        className="text-foreground/30"
+        style={text("body")}
       >
         {label}
       </Typography>
-      <View className="mt-[4px] flex-row items-center justify-between">
-        <Typography
-          weight="500"
-          className="flex-1 pr-[16px] text-[14px] leading-[17px] tracking-[-0.4px] text-foreground"
-        >
+      <View
+        className="flex-row items-center justify-between"
+        style={{ marginTop: pt(4), gap: pt(16) }}
+      >
+        <Typography weight="500" className="flex-1" style={text("body")}>
           {value}
         </Typography>
-        <View className="mr-[1px] -scale-x-100">
+        <View className="mr-px -scale-x-100">
           <IconSymbol
             name="rectangle.portrait.on.rectangle.portrait"
-            size={13}
+            size={pt(13)}
             weight="semibold"
             color={palette.fg(0.3)}
           />

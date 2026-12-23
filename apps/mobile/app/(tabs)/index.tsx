@@ -34,7 +34,7 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useWalletName } from "@/hooks/useWalletName";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton, LIQUID_GLASS } from "@/components/ui/atoms/Glass";
-import { FlagWheel } from "@/components/ui/molecules/FlagWheel";
+import { MarkWheel } from "@/components/ui/molecules/MarkWheel";
 import {
   StatusCarousel,
   type StatusItem,
@@ -69,6 +69,7 @@ import {
 import { useColorfulTheme } from "@/contexts/AppearanceContext";
 import { useDisplayRates } from "@/hooks/useDisplayRates";
 import { useCountryCard } from "@/hooks/useCountryCard";
+import { ACCOUNT_MARKS } from "@/constants/accountMarks";
 import type { CountryCard } from "@/utils/countryCards";
 import type { DisplayRates } from "@/utils/displayRates";
 import { formatLocalAmount, formatRateLabel } from "@/utils/displayRates";
@@ -76,10 +77,6 @@ import { analytics } from "@/utils/analytics";
 import { apiClient } from "@/utils/apiClient";
 import { MY_NAME_KEY } from "@/utils/names";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
-
-// The currencies someone can hold a bank account in, one flag each in the
-// header's account pill.
-const ACCOUNT_CURRENCIES = ["NGN"] as const;
 
 // The tab bar and the send button float over the content, anchored at
 // `insets.bottom + 8` from the screen edge and 50pt tall. ScreenLayout's
@@ -366,7 +363,7 @@ function HomeScreenContent() {
               </View>
               {/* The fractional sizes are measured: a 72 by 46.7pt reference
                   pill on a 440pt-wide screen, taken to the same share of a
-                  402pt one. The inner layer clips the flag wheel to the
+                  402pt one. The inner layer clips the wheel to the
                   pill's outline; clipping the button would cut its shadow. */}
               <GlassButton
                 radius={999}
@@ -385,10 +382,7 @@ function HomeScreenContent() {
                     weight="medium"
                     color={S.colors.ink}
                   />
-                  <FlagWheel
-                    codes={ACCOUNT_CURRENCIES}
-                    className="size-[17.5px]"
-                  />
+                  <MarkWheel marks={ACCOUNT_MARKS} className="size-[17.5px]" />
                 </View>
               </GlassButton>
             </View>

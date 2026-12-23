@@ -10,13 +10,17 @@ import * as Haptics from "expo-haptics";
 
 import { usePalette } from "@/hooks/usePalette";
 
-const TRAVEL = 18;
+const TRACK = { width: 44, height: 26, inset: 2 };
+const KNOB = TRACK.height - TRACK.inset * 2;
+const TRAVEL = TRACK.width - TRACK.height;
 
 interface ToggleProps {
   value: boolean;
   onValueChange: (value: boolean) => void;
   disabled?: boolean;
   accessibilityLabel?: string;
+  /** For a layout scaled to the screen; 1 is the standard 44 by 26 switch. */
+  scale?: number;
 }
 
 export function Toggle({
@@ -24,6 +28,7 @@ export function Toggle({
   onValueChange,
   disabled = false,
   accessibilityLabel,
+  scale = 1,
 }: ToggleProps) {
   const palette = usePalette();
   const on = useDerivedValue(() => withTiming(value ? 1 : 0), [value]);
@@ -37,7 +42,7 @@ export function Toggle({
   }));
   const knob = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(on.value, [0, 1], ["#FFFFFF", knobOn]),
-    transform: [{ translateX: on.value * TRAVEL }],
+    transform: [{ translateX: on.value * TRAVEL * scale }],
   }));
 
   const handlePress = () => {
@@ -55,12 +60,19 @@ export function Toggle({
       accessibilityState={{ checked: value, disabled }}
     >
       <Animated.View
-        style={track}
-        className="h-[26px] w-[44px] justify-center rounded-full px-[2px]"
+        style={[
+          track,
+          {
+            width: TRACK.width * scale,
+            height: TRACK.height * scale,
+            paddingHorizontal: TRACK.inset * scale,
+          },
+        ]}
+        className="justify-center rounded-full"
       >
         <Animated.View
-          style={knob}
-          className="size-[22px] rounded-full shadow-sm"
+          style={[knob, { width: KNOB * scale, height: KNOB * scale }]}
+          className="rounded-full shadow-sm"
         />
       </Animated.View>
     </Pressable>

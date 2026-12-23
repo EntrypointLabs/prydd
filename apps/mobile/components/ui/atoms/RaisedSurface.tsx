@@ -4,10 +4,11 @@ import { StyleSheet, View } from "react-native";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
 
+const PIXEL = StyleSheet.hairlineWidth;
 const LIGHT = {
   edge: 0.2,
-  sides:
-    "inset 0.4px 0 0 rgba(0,0,0,0.22), inset -0.4px 0 0 rgba(0,0,0,0.22), inset 0 2px 2px #FFFFFF, inset 0 -2px 2px #FFFFFF",
+  sides: `inset ${PIXEL}px 0 0 rgba(0,0,0,0.4), inset -${PIXEL}px 0 0 rgba(0,0,0,0.4)`,
+  rim: "inset 0 2px 2px #FFFFFF, inset 0 -2px 2px #FFFFFF",
   card: {
     shade: "inset 0 4px 16px rgba(0,0,0,0.055)",
     drop: "0 9px 40px rgba(0,0,0,0.12)",
@@ -19,7 +20,8 @@ const LIGHT = {
 };
 const DARK = {
   edge: 0.14,
-  sides: "inset 0 1px 1px rgba(255,255,255,0.06)",
+  sides: undefined,
+  rim: "inset 0 1px 1px rgba(255,255,255,0.06)",
   card: {
     shade: "inset 0 4px 16px rgba(255,255,255,0.02)",
     drop: "0 9px 40px rgba(0,0,0,0.4)",
@@ -70,10 +72,15 @@ export function RaisedSurface({
           className="absolute inset-0"
           style={{
             borderRadius: radius * 0.955,
-            boxShadow: `${look.sides}, ${shade}`,
+            boxShadow: `${look.rim}, ${shade}`,
           }}
         />
         {children}
+        <View
+          pointerEvents="none"
+          className="absolute inset-0"
+          style={{ borderRadius: radius * 0.955, boxShadow: look.sides }}
+        />
       </View>
     </View>
   );

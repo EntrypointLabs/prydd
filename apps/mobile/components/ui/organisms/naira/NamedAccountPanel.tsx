@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { ActivityIndicator, Share, View } from "react-native";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 
-import { GlowTile } from "@/components/ui/atoms/GlowTile";
 import { RingedMark } from "@/components/ui/atoms/RingedMark";
 import { Toggle } from "@/components/ui/atoms/Toggle";
 import { Typography } from "@/components/ui/atoms/Typography";
@@ -17,7 +17,6 @@ import {
   CardTitle,
   CopyRow,
   SheetPanel,
-  useNarrowSheet,
 } from "@/components/ui/organisms/naira/parts";
 import { useDisplayRates } from "@/hooks/useDisplayRates";
 import {
@@ -28,6 +27,7 @@ import {
   useOpenNamedAccount,
 } from "@/hooks/useNamedAccount";
 import { usePalette } from "@/hooks/usePalette";
+import { useSheetScale } from "@/hooks/useSheetScale";
 import { analytics } from "@/utils/analytics";
 import { currencyFlagUrl } from "@/utils/currencies";
 import { displayMoney } from "@/utils/display-money";
@@ -42,6 +42,10 @@ import { userMessage } from "@/utils/userError";
 
 const TITLE = "Naira bank account";
 const SUBTITLE = "Accept transfers from any Nigerian bank";
+
+const CONVERTS = require("@/assets/icons/naira-to-dollars.png");
+const ANY_BANK = require("@/assets/icons/any-bank.png");
+const OWN_NAME = require("@/assets/icons/own-name.png");
 
 function errorMessage(error: unknown): string {
   return fiatErrorMessage(error) ?? userMessage(error);
@@ -136,6 +140,7 @@ function Notice({
   body: string;
   action?: { title: string; onPress: () => void; loading?: boolean };
 }) {
+  const { pt, text } = useSheetScale();
   return (
     <SheetPanel>
       <Rise>
@@ -146,8 +151,9 @@ function Notice({
               title={action.title}
               tone="quiet"
               size="sm"
-              className="mt-[20px] h-[36px] bg-[#F6F6F6] dark:bg-muted"
-              textClassName="text-[14px] tracking-[-0.4px]"
+              className="bg-[#F6F6F6] dark:bg-muted"
+              style={{ marginTop: pt(20), height: pt(36) }}
+              textStyle={text("body")}
               loading={action.loading}
               onPress={action.onPress}
             />
@@ -169,7 +175,7 @@ function CreateAccount({
   const open = useOpenNamedAccount();
   const { error } = useNamedAccountOpening();
   const [autoConvert, setAutoConvert] = useState(true);
-  const narrow = useNarrowSheet();
+  const { pt, text } = useSheetScale();
 
   const create = () => {
     if (verified) {
@@ -194,8 +200,8 @@ function CreateAccount({
           ) : null}
           <PillButton
             title="Create account"
-            className="h-[48px]"
-            textClassName="text-[16px] tracking-[-0.4px]"
+            style={{ height: pt(48) }}
+            textStyle={text("action")}
             onPress={create}
           />
         </View>
@@ -209,12 +215,10 @@ function CreateAccount({
         >
           <NairaFlag />
           <CardTitle title={TITLE} subtitle={SUBTITLE} />
-          <CardRule className={narrow ? "my-[20px]" : "my-[24px]"} />
-          <View className="gap-[24px]">
+          <CardRule gap={24} />
+          <View style={{ gap: pt(24) }}>
             <Benefit
-              tone="green"
-              symbol="rectangle.2.swap"
-              symbolSize={13.5}
+              icon={CONVERTS}
               text={
                 autoConvert
                   ? "Get paid in naira and automatically receive dollars"
@@ -222,15 +226,11 @@ function CreateAccount({
               }
             />
             <Benefit
-              tone="purple"
-              symbol="arrow.down.circle.dotted"
-              symbolSize={15}
+              icon={ANY_BANK}
               text="Receive payments from anyone with a bank account"
             />
             <Benefit
-              tone="orange"
-              symbol="timelapse"
-              symbolSize={16.5}
+              icon={OWN_NAME}
               text={
                 verified
                   ? "Opens in your own name, for you to keep"
@@ -246,6 +246,7 @@ function CreateAccount({
 
 function Opening() {
   const palette = usePalette();
+  const { text } = useSheetScale();
   return (
     <SheetPanel>
       <Rise>
@@ -261,7 +262,8 @@ function Opening() {
             <ActivityIndicator size="small" color={palette.foreground} />
             <Typography
               weight="500"
-              className="flex-1 text-[14px] leading-[17px] tracking-[-0.4px] text-foreground/60"
+              className="flex-1 text-foreground/60"
+              style={text("body")}
             >
               Opening your account. You can close this, we&apos;ll keep going.
             </Typography>
@@ -274,6 +276,7 @@ function Opening() {
 
 function AccountDetails({ account }: { account: NamedAccount }) {
   const autoConvert = useAutoConvert(account.autoConvert);
+  const { pt, text } = useSheetScale();
   const { accountNumber, accountName, bankName } = account;
 
   const share = () => {
@@ -295,8 +298,9 @@ function AccountDetails({ account }: { account: NamedAccount }) {
         <PillButton
           title="Share account details"
           tone="quiet"
-          className="h-[48px] bg-[#F6F6F6] dark:bg-muted"
-          textClassName="text-[16px] tracking-[-0.4px]"
+          className="bg-[#F6F6F6] dark:bg-muted"
+          style={{ height: pt(48) }}
+          textStyle={text("action")}
           onPress={share}
         />
       }
@@ -313,7 +317,7 @@ function AccountDetails({ account }: { account: NamedAccount }) {
           <CardTitle title={TITLE} subtitle={SUBTITLE} />
           <HeldBalance held={heldNaira(account)} />
           <CardRule />
-          <View className="gap-[14px]">
+          <View style={{ gap: pt(14) }}>
             {accountNumber ? (
               <CopyRow
                 label="Account number"
@@ -353,6 +357,7 @@ function AccountDetails({ account }: { account: NamedAccount }) {
 function HeldBalance({ held }: { held: string | null }) {
   const rates = useDisplayRates();
   const convert = useConvertNamedAccount();
+  const { pt, text } = useSheetScale();
   const [shown, setShown] = useState(held);
   if (held !== null && held !== shown) setShown(held);
 
@@ -364,16 +369,19 @@ function HeldBalance({ held }: { held: string | null }) {
       <View
         accessible
         accessibilityLabel={displayMoney("NGN", shown ?? "0")}
-        className="flex-row items-baseline pt-[20px]"
+        className="flex-row items-baseline"
+        style={{ paddingTop: pt(20) }}
       >
         <RollingText
           weight="700"
-          className="text-[28px] tabular-nums leading-[34px] tracking-[-0.8px] text-foreground"
+          className="tabular-nums"
+          style={text("figure")}
           text={`${whole}.`}
         />
         <RollingText
           weight="700"
-          className="text-[28px] tabular-nums leading-[34px] tracking-[-0.8px] text-foreground/30"
+          className="tabular-nums text-foreground/30"
+          style={text("figure")}
           startAt={whole.length + 1}
           text={cents}
         />
@@ -381,7 +389,8 @@ function HeldBalance({ held }: { held: string | null }) {
       {shown && nairaPerUsd ? (
         <Typography
           weight="500"
-          className="mt-[2px] text-[14px] tabular-nums leading-[17px] tracking-[-0.4px] text-foreground/30"
+          className="tabular-nums text-foreground/30"
+          style={[text("body"), { marginTop: pt(2) }]}
         >
           {`≈ ${nairaAsDollars(shown, nairaPerUsd)}`}
         </Typography>
@@ -389,8 +398,8 @@ function HeldBalance({ held }: { held: string | null }) {
       <PillButton
         title="Move to dollars"
         size="sm"
-        className="mt-[16px] h-[36px]"
-        textClassName="text-[14px] tracking-[-0.4px]"
+        style={{ marginTop: pt(16), height: pt(36) }}
+        textStyle={text("body")}
         loading={convert.isPending}
         onPress={() =>
           convert.mutate(undefined, {
@@ -417,15 +426,14 @@ function AutoConvertRow({
   value: boolean;
   onChange: (value: boolean) => void;
 }) {
+  const { scale, text } = useSheetScale();
   return (
     <>
-      <Typography
-        weight="600"
-        className="flex-1 text-[14px] leading-[17px] tracking-[-0.4px] text-foreground"
-      >
+      <Typography weight="600" className="flex-1" style={text("body")}>
         Auto-convert to dollars
       </Typography>
       <Toggle
+        scale={scale}
         value={value}
         onValueChange={onChange}
         accessibilityLabel="Auto-convert to dollars"
@@ -434,20 +442,23 @@ function AutoConvertRow({
   );
 }
 
-function Benefit({
-  text,
-  ...tile
-}: { text: string } & React.ComponentProps<typeof GlowTile>) {
+function Benefit({ icon, text }: { icon: number; text: string }) {
+  const sheet = useSheetScale();
   return (
     <View
       accessible
       accessibilityLabel={text}
-      className="flex-row items-center gap-[14px]"
+      className="flex-row items-center"
+      style={{ gap: sheet.pt(14) }}
     >
-      <GlowTile {...tile} />
+      <Image
+        source={icon}
+        style={{ width: sheet.pt(24), height: sheet.pt(24) }}
+      />
       <Typography
         weight="500"
-        className="flex-1 text-[14px] leading-[17px] tracking-[-0.4px] text-foreground/30"
+        className="shrink text-foreground/30"
+        style={[sheet.text("body"), { maxWidth: sheet.pt(218) }]}
       >
         {text}
       </Typography>
@@ -456,11 +467,12 @@ function Benefit({
 }
 
 function NairaFlag() {
+  const { pt } = useSheetScale();
   return (
-    <View className="mb-[17px]">
+    <View style={{ marginBottom: pt(17) }}>
       <RingedMark
         source={{ uri: currencyFlagUrl("NGN") ?? undefined }}
-        size={40}
+        size={pt(40)}
       />
     </View>
   );

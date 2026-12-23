@@ -30,9 +30,6 @@ const MAPPING: Record<
   xmark: "close",
   "square.and.arrow.up": "ios-share",
   "building.columns.fill": "account-balance",
-  "rectangle.2.swap": "currency-exchange",
-  "arrow.down.circle.dotted": "arrow-circle-down",
-  timelapse: "timelapse",
   "rectangle.portrait.on.rectangle.portrait": "content-copy",
 };
 

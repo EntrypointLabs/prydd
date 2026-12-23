@@ -21,19 +21,16 @@ import {
   CopyRow,
   SheetPanel,
 } from "@/components/ui/organisms/naira/parts";
+import { CRYPTO_MARK, FIAT_MARKS } from "@/constants/accountMarks";
 import { ScreenThemeProvider } from "@/contexts/ScreenThemeContext";
 import { usePalette } from "@/hooks/usePalette";
+import { useSheetScale } from "@/hooks/useSheetScale";
 import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { analytics } from "@/utils/analytics";
-import { currencyFlagUrl } from "@/utils/currencies";
 
 const WAYS = [
-  {
-    value: "fiat",
-    label: "Fiat",
-    mark: { uri: currencyFlagUrl("NGN") ?? undefined },
-  },
-  { value: "crypto", label: "Crypto", mark: require("@/assets/icons/sol.png") },
+  { value: "fiat", label: "Fiat", mark: FIAT_MARKS[0].source },
+  { value: "crypto", label: "Crypto", mark: CRYPTO_MARK.source },
 ] as const;
 
 type Way = (typeof WAYS)[number]["value"];
@@ -41,6 +38,7 @@ type Way = (typeof WAYS)[number]["value"];
 /** Everything someone needs to pay the Consumer: their naira account, or their wallet address. */
 export const BankDetailsSheet = forwardRef<BottomSheetModal>((_props, ref) => {
   const palette = usePalette();
+  const { pt } = useSheetScale();
   const { top } = useSafeAreaInsets();
   const snapPoints = useMemo(() => ["100%"], []);
   const renderBackdrop = useCallback(
@@ -58,10 +56,11 @@ export const BankDetailsSheet = forwardRef<BottomSheetModal>((_props, ref) => {
       enablePanDownToClose
       // Left on, the whole sheet reads out as one block with nothing to press.
       accessible={false}
+      handleStyle={{ padding: pt(10) }}
       handleIndicatorStyle={{ display: "none" }}
       backgroundStyle={{
         backgroundColor: palette.background,
-        borderRadius: 39,
+        borderRadius: pt(39),
         borderCurve: "continuous",
       }}
       containerStyle={{ zIndex: 1 }}
@@ -78,21 +77,26 @@ BankDetailsSheet.displayName = "BankDetailsSheet";
 /** Mounted only while the sheet is open, so it starts on Fiat every time. */
 function AccountDetails() {
   const { dismiss } = useBottomSheetModal();
+  const { pt, text } = useSheetScale();
   const [way, setWay] = useState<Way>("fiat");
 
   return (
     <BottomSheetView className="h-full flex-1">
-      <View className="mb-[30px] items-center pt-[13px]">
+      <View
+        className="items-center"
+        style={{ paddingTop: pt(13), paddingBottom: pt(30), gap: pt(5) }}
+      >
         <Typography
           accessibilityRole="header"
           weight="600"
-          className="text-[17px] leading-[20px] tracking-[-0.5px] text-foreground"
+          style={text("title")}
         >
           Account details
         </Typography>
         <Typography
           weight="500"
-          className="mt-[5px] text-[13px] leading-[16px] tracking-[-0.4px] text-foreground/30"
+          className="text-foreground/30"
+          style={text("note")}
         >
           Everything someone needs to pay you
         </Typography>
@@ -108,6 +112,7 @@ function AccountDetails() {
 }
 
 function WalletPanel() {
+  const { pt, text } = useSheetScale();
   const address = useWalletAddress();
 
   if (!address) {
@@ -136,8 +141,9 @@ function WalletPanel() {
         <PillButton
           title="Share wallet address"
           tone="quiet"
-          className="h-[48px] bg-[#F6F6F6] dark:bg-muted"
-          textClassName="text-[16px] tracking-[-0.4px]"
+          className="bg-[#F6F6F6] dark:bg-muted"
+          style={{ height: pt(48) }}
+          textStyle={text("action")}
           onPress={share}
         />
       }
