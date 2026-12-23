@@ -2546,6 +2546,8 @@ export const sponsoredSends = pgTable(
       .references(() => users.id),
     opensAccount: boolean('opens_account').notNull(),
     bankDeposit: boolean('bank_deposit').notNull(),
+    /** Nonce accounts opened for it, whose rent the Consumer could keep. */
+    nonces: integer('nonces').default(0).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [

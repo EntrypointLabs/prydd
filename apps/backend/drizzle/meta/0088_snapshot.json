@@ -5698,6 +5698,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "nonces": {
+          "name": "nonces",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",

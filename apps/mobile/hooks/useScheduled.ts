@@ -14,7 +14,7 @@ import { isUserCanceledSign } from "@/utils/signing";
 import { WRAPPED_SOL_MINT } from "@/utils/swap";
 import {
   checkNonceClose,
-  checkScheduledRun,
+  checkScheduledBatch,
   MISMATCH_MESSAGE,
 } from "@/utils/verifyTransaction";
 import { IS_MAINNET } from "@/utils/cluster";
@@ -60,6 +60,8 @@ export interface ReviewedPayment {
   mint: string;
   amountRaw: string;
   feeRaw: string;
+  /** How many payments they were told this approves. */
+  count: number;
 }
 
 const SOMETHING_WRONG = "Something went wrong. Nothing has been scheduled.";
@@ -91,23 +93,21 @@ export function useScheduleSigning() {
           reason: "The fee changed. Check it and try again.",
         };
       }
-      for (const run of prepared.runs) {
-        const mismatch = checkScheduledRun(run.unsignedTxBase64, {
-          vault: account.address,
-          destination: reviewed.toAddress,
-          mint: reviewed.mint === WRAPPED_SOL_MINT ? "SOL" : reviewed.mint,
-          amountRaw: reviewed.amountRaw,
-          feeRaw: reviewed.feeRaw,
-          primarySigner: account.signers.primary,
-          feePayer: IS_MAINNET ? PRYDD_FEE_WALLET : null,
-        });
-        if (mismatch) {
-          Sentry.captureException(
-            new Error(`scheduled run mismatch: ${mismatch}`),
-            { tags: { surface: "scheduled.approve" } }
-          );
-          return { status: "failed", reason: MISMATCH_MESSAGE };
-        }
+      const mismatch = checkScheduledBatch(prepared.runs, reviewed.count, {
+        vault: account.address,
+        destination: reviewed.toAddress,
+        mint: reviewed.mint === WRAPPED_SOL_MINT ? "SOL" : reviewed.mint,
+        amountRaw: reviewed.amountRaw,
+        feeRaw: reviewed.feeRaw,
+        primarySigner: account.signers.primary,
+        feePayer: IS_MAINNET ? PRYDD_FEE_WALLET : null,
+      });
+      if (mismatch) {
+        Sentry.captureException(
+          new Error(`scheduled run mismatch: ${mismatch}`),
+          { tags: { surface: "scheduled.approve" } }
+        );
+        return { status: "failed", reason: MISMATCH_MESSAGE };
       }
 
       try {
