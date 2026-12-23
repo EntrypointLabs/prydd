@@ -49,6 +49,7 @@ import {
 } from "@/components/tour/targets";
 import { useAuth } from "@/contexts/AuthContext";
 import { markGuideSeen, useGuideSeen } from "@/utils/guides";
+import { useNotices } from "@/hooks/useNotices";
 import { useWrapped, useWrappedYearOnOffer } from "@/hooks/useWrapped";
 import { hasWrapped } from "@/utils/wrapped";
 import { usePendingInvite } from "@/hooks/usePendingInvite";
@@ -96,6 +97,7 @@ const SECTION_GAP = 21;
 const CARD_DROP = 12;
 
 const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
+  notice: { art: "error" },
   wrapped: { art: "wrapped" },
   tour: { art: "phone" },
   plus: { art: "plus" },
@@ -105,6 +107,11 @@ const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
   earn: { art: "earn" },
   "bank-payout": { art: "bank" },
 };
+
+const NOTICE_ART = {
+  security: "risk",
+  info: "error",
+} as const;
 
 const CARD_ACTION_ROUTES = {
   atm: "/find-atm",
@@ -264,7 +271,14 @@ function HomeScreenContent() {
   const wrappedYear = useWrappedYearOnOffer(wrappedEnabled);
   const wrapped = useWrapped(wrappedYear);
   const wrappedSeen = useGuideSeen(`wrapped-${wrappedYear ?? 0}`);
+  const notices = useNotices();
+  const urgentKeys = new Set(
+    notices
+      .filter((notice) => notice.kind === "security")
+      .map((notice) => `notice:${notice.id}`)
+  );
   const nudges: StatusItem[] = homeNudges({
+    notices,
     wrappedYear:
       wrapped.data && hasWrapped(wrapped.data) && wrappedSeen !== null
         ? wrappedYear
@@ -294,12 +308,22 @@ function HomeScreenContent() {
     perUsd: countryCard?.currency
       ? rates?.perUsd[countryCard.currency]
       : undefined,
-  }).map((nudge) => ({
+  }).map(({ notice, ...nudge }) => ({
     ...nudge,
-    ...NUDGE_ART[nudge.key],
+    ...(notice
+      ? { key: `notice:${notice.id}`, art: NOTICE_ART[notice.kind] }
+      : NUDGE_ART[nudge.key]),
     onPress: () => {
       analytics.track("nudge_tapped", { nudge: nudge.key });
       switch (nudge.key) {
+        case "notice":
+          if (notice) {
+            router.push({
+              pathname: "/notice/[id]",
+              params: { id: notice.id },
+            } as never);
+          }
+          return;
         case "wrapped":
           if (wrappedYear) void markGuideSeen(`wrapped-${wrappedYear}`);
           router.push("/wrapped" as never);
@@ -317,7 +341,7 @@ function HomeScreenContent() {
           router.push("/invite");
           return;
         case "pay-with-any-token":
-          router.push("/settings/other-assets");
+          router.push("/other-assets");
           return;
         case "earn":
           router.push("/earn");
@@ -581,7 +605,8 @@ function HomeScreenContent() {
                     }
                   : null
               }
-              nudges={nudges}
+              urgent={nudges.filter((nudge) => urgentKeys.has(nudge.key))}
+              nudges={nudges.filter((nudge) => !urgentKeys.has(nudge.key))}
               style={{ marginBottom: size(SECTION_GAP) }}
             />
 

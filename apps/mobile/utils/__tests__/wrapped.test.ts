@@ -3,6 +3,7 @@ import { getUsdcMint } from "../cluster";
 import {
   buildWrapped,
   hasWrapped,
+  withoutOrphan,
   wrappedNaira,
   wrappedPersona,
   wrappedSlides,
@@ -311,5 +312,18 @@ describe("wrappedSlides", () => {
     expect(moved?.kind === "moved" && moved.parts).toEqual([
       expect.objectContaining({ label: "Received", value: "$120" }),
     ]);
+  });
+});
+
+describe("withoutOrphan", () => {
+  it("keeps the last two words of a sentence on one line", () => {
+    expect(withoutOrphan("Money finds its way to you.")).toBe(
+      "Money finds its way to\u00A0you."
+    );
+  });
+
+  it("leaves one and two word labels alone", () => {
+    expect(withoutOrphan("Received")).toBe("Received");
+    expect(withoutOrphan("Money moves")).toBe("Money moves");
   });
 });

@@ -729,3 +729,13 @@ export function wrappedSummary(
   }
   return rows.slice(0, 4);
 }
+
+/**
+ * Ties a sentence's last two words together so a line break never leaves
+ * one word alone under the rest. Two-word labels are left as they are.
+ */
+export function withoutOrphan(text: string): string {
+  const last = text.lastIndexOf(" ");
+  if (last === -1 || text.indexOf(" ") === last) return text;
+  return `${text.slice(0, last)}\u00A0${text.slice(last + 1)}`;
+}

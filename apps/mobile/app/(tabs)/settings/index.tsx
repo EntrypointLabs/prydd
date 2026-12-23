@@ -132,7 +132,7 @@ export default function SettingsScreen() {
               {
                 label: "Pay with other assets",
                 icon: require("@/assets/icons/swap.png"),
-                onPress: () => router.push("/settings/other-assets" as never),
+                onPress: () => router.push("/other-assets"),
               },
             ]
           : []),

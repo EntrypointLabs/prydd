@@ -30,6 +30,8 @@ export type StatusArt =
   | "name"
   | "invite"
   | "convert"
+  | "risk"
+  | "error"
   | "plus"
   | "wrapped";
 
@@ -59,6 +61,8 @@ const WASH: Record<StatusArt, [string, string, string]> = {
   name: ["#F5E7DA", "#EEDAC6", "#E5C9AD"],
   invite: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   convert: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
+  risk: ["#F8ECD2", "#F3DDB0", "#ECCB88"],
+  error: ["#E3E8F7", "#CDD6F0", "#B7C4E8"],
   plus: ["#3A3A3F", "#1F1F23", "#111114"],
   wrapped: ["#17171A", "#0E0E10", "#060607"],
 };
@@ -134,7 +138,11 @@ export function StatusCardFace({
             lights={FESTIVE}
           />
         </View>
-      ) : art === "name" || art === "invite" || art === "convert" ? (
+      ) : art === "name" ||
+        art === "invite" ||
+        art === "convert" ||
+        art === "risk" ||
+        art === "error" ? (
         <Illustration name={art} size={ART_WIDTH} />
       ) : (
         <StatusIllustration scene={art} width={ART_WIDTH} />

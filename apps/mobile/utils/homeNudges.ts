@@ -1,8 +1,10 @@
 import type { OtherAssetsStatus } from "@/utils/apiClient";
 import { formatRateLabel } from "@/utils/displayRates";
+import type { HomeNotice } from "@/utils/notices";
 import { formatUsd, plusRemainingUsd, type PlusStatus } from "@/utils/plus";
 
 export type NudgeKey =
+  | "notice"
   | "wrapped"
   | "tour"
   | "plus"
@@ -16,9 +18,13 @@ interface Nudge {
   key: NudgeKey;
   title: string;
   subtitle: string;
+  /** Set on a notice: the server's words, which a tap opens in full. */
+  notice?: HomeNotice;
 }
 
 export interface NudgeInputs {
+  /** What the server is running, most pressing first. */
+  notices?: HomeNotice[];
   /** The year whose Wrapped is ready for this Consumer, when one is. */
   wrappedYear?: number | null;
   /** They have opened it, so the banner offers a second watch. */
@@ -45,7 +51,14 @@ export interface NudgeInputs {
 /** Account-wide nudges also apply before the Consumer adds cash. */
 export function homeNudges(input: NudgeInputs): Nudge[] {
   const { cashUsd } = input;
-  const nudges: Nudge[] = [];
+  // The server's notices lead: they are how a warning reaches a phone
+  // without a new build, so nothing the app offers goes ahead of them.
+  const nudges: Nudge[] = (input.notices ?? []).map((notice) => ({
+    key: "notice",
+    title: notice.title,
+    subtitle: notice.subtitle,
+    notice,
+  }));
   const wrapped: Nudge | null = input.wrappedYear
     ? {
         key: "wrapped",

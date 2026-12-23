@@ -93,7 +93,14 @@ const PRESS_EASING = Easing.out(Easing.quad);
 const OPEN_ACTIONS =
   Platform.OS === "android" ? [{ name: "activate" as const }] : undefined;
 
+const NO_ITEMS: StatusItem[] = [];
+
 interface StatusCarouselProps {
+  /**
+   * Security notices from the server. They go ahead of every other page,
+   * because people rarely swipe past the first.
+   */
+  urgent?: StatusItem[];
   /** The page for an Account known to hold nothing, or null. */
   empty: StatusItem | null;
   /** Offers for what the Consumer has not tried, shown after anything that needs them. */
@@ -102,8 +109,8 @@ interface StatusCarouselProps {
 }
 
 /**
- * Home's status slot, one page at a time: first whatever needs the Consumer,
- * then the empty state, then nudges. Nothing here can be dismissed; each page
+ * Home's status slot, one page at a time: a security notice if one is running,
+ * then whatever needs the Consumer, then the empty state, then nudges. Nothing here can be dismissed; each page
  * goes when what it describes stops being true.
  *
  * A carousel rather than a single slot because these arrive independently: a
@@ -119,7 +126,12 @@ interface StatusCarouselProps {
 /** Opened once per launch, so Later on that screen sticks until next time. */
 let linkPhoneShown = false;
 
-export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
+export function StatusCarousel({
+  urgent = NO_ITEMS,
+  empty,
+  nudges,
+  style,
+}: StatusCarouselProps) {
   const onPhoto = useOnPhoto();
   const { sessionTier, user } = useAuth();
   const { data: account } = useAccount();
@@ -152,7 +164,7 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
   const reduceMotion = useReducedMotion();
   const remaining = useCountdown(change?.executableAt ?? null);
 
-  const banners: StatusItem[] = [];
+  const banners: StatusItem[] = [...urgent];
 
   // Before everything, including a waiting Payment: nothing else on the
   // screen can be finished until this is. An email code opened this session,
@@ -217,7 +229,7 @@ export function StatusCarousel({ empty, nudges, style }: StatusCarouselProps) {
       onPress: () =>
         waiting.length === 1
           ? requestApproval(waiting[0].reference)
-          : router.push("/settings/finish-payment" as never),
+          : router.push("/finish-payment"),
     });
   }
 
