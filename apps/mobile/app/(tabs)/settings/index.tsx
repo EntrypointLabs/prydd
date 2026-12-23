@@ -32,7 +32,7 @@ import { useEarnPosition } from "@/hooks/useEarn";
 import { useGroups } from "@/hooks/useGroups";
 import { useOtherAssets } from "@/hooks/useOtherAssets";
 import { formatMoney, holdingsBeforeDelete } from "@/utils/balances";
-import { groupsUsd } from "@/utils/groups";
+import { groupsToEmptyUsd } from "@/utils/groups";
 import { useRouter } from "expo-router";
 import { useToast } from "@/contexts/ToastContext";
 import { useNotificationPreference } from "@/hooks/usePushRegistration";
@@ -96,7 +96,7 @@ export default function SettingsScreen() {
   const { balance: earnBalance, jarsBalance } = useEarnPosition();
   // A group keeps this Consumer's key after they leave, so its money has to
   // go first, the same as their own.
-  const groupsHeld = groupsUsd(useGroups().data);
+  const groupsHeld = groupsToEmptyUsd(useGroups().data);
   const held = holdingsBeforeDelete(
     tokens,
     earnBalance === null || jarsBalance === null || groupsHeld === null

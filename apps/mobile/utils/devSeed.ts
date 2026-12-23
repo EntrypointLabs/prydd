@@ -1329,7 +1329,7 @@ const summaryOf = (g: GroupDetail): GroupSummary => ({
 
 export async function seedGroups(): Promise<GroupList> {
   return {
-    groups: DEMO_GROUPS.map(summaryOf),
+    groups: DEMO_GROUPS.map((g) => ({ ...summaryOf(g), mustEmpty: true })),
     movements: [],
     movementsCompleteAfter: null,
     canCreate: true,

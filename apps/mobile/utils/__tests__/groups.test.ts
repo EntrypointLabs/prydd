@@ -8,6 +8,7 @@ import {
   GroupListSchema,
   groupMoves,
   groupMovesFrom,
+  groupsToEmptyUsd,
   groupsUsd,
   leaveKind,
   leaverName,
@@ -53,6 +54,17 @@ describe("group money", () => {
         })
       )
     ).toBe(4120.5);
+    expect(groupsToEmptyUsd(undefined)).toBeNull();
+    expect(
+      groupsToEmptyUsd(
+        GroupListSchema.parse({
+          groups: [
+            summary("1240500000"),
+            { ...summary("2880000000"), mustEmpty: false },
+          ],
+        })
+      )
+    ).toBe(1240.5);
   });
 
   it("turns money moving in the groups into changes to the total", () => {

@@ -226,17 +226,19 @@ export class GroupsService {
         canCreate: await this.canStart(userId),
       };
     const ids = groups.map((g) => g.id);
-    const [balances, others, memberCounts, moved, started] = await Promise.all([
-      this.balances(groups.map((g) => g.vaultAddress)),
-      this.records.waitingCounts(ids, userId),
-      this.records.memberCounts(ids),
-      this.records.movements(
-        groups,
-        this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
-        MOVEMENT_LIMIT,
-      ),
-      this.records.startedCount(userId),
-    ]);
+    const [balances, others, memberCounts, moved, started, toEmpty] =
+      await Promise.all([
+        this.balances(groups.map((g) => g.vaultAddress)),
+        this.records.waitingCounts(ids, userId),
+        this.records.memberCounts(ids),
+        this.records.movements(
+          groups,
+          this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS'),
+          MOVEMENT_LIMIT,
+        ),
+        this.records.startedCount(userId),
+        this.records.vaultsToEmpty(userId),
+      ]);
     // Votes live on chain, so only groups with someone else's payment
     // waiting are asked which of those this member has not voted on yet.
     const waiting = new Map(
@@ -251,13 +253,16 @@ export class GroupsService {
     return {
       groups: groups.map((g) => {
         const leave = leaving.get(g.id);
-        return summary(g, {
-          balance: balances.get(g.vaultAddress) ?? 0n,
-          memberCount: memberCounts.get(g.id) ?? 0,
-          waitingCount:
-            (waiting.get(g.id) ?? 0) + (toConfirm(leave, userId) ? 1 : 0),
-          leavingReadyAt: leave?.readyAt ?? null,
-        });
+        return {
+          ...summary(g, {
+            balance: balances.get(g.vaultAddress) ?? 0n,
+            memberCount: memberCounts.get(g.id) ?? 0,
+            waitingCount:
+              (waiting.get(g.id) ?? 0) + (toConfirm(leave, userId) ? 1 : 0),
+            leavingReadyAt: leave?.readyAt ?? null,
+          }),
+          mustEmpty: toEmpty.includes(g.vaultAddress),
+        };
       }),
       // Every member's total includes all of a group's money, so whoever
       // moves it moves everyone's total. The balance chart replays these.
