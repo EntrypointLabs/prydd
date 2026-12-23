@@ -35,6 +35,13 @@ describePg('SendLimitsService (Postgres)', () => {
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
+    const nonces = readFileSync(
+      join(__dirname, '../../drizzle/0087_scheduled_transfers.sql'),
+      'utf8',
+    )
+      .split('--> statement-breakpoint')
+      .find((statement) => statement.includes('"sponsored_sends"'))!;
+    await pool.query(nonces);
     client = drizzle(pool, { schema });
     service = new SendLimitsService(
       { client } as unknown as DbService,
@@ -170,6 +177,40 @@ describePg('SendLimitsService (Postgres)', () => {
     await service.release('r0');
 
     await expect(send('ada')).resolves.toBeUndefined();
+  });
+
+  it('stops one person opening more nonces than a day allows', async () => {
+    const schedule = (nonces: number, userId = 'ada') =>
+      service.reserve(userId, {
+        intentId: `intent-${++n}`,
+        destination: 'known',
+        opensAccount: false,
+        nonces,
+      });
+    await schedule(SEND_LIMITS.noncesPerDay - 1);
+    await expect(schedule(2)).rejects.toMatchObject(code('SCHEDULE_LIMIT'));
+    await schedule(1);
+    await expect(schedule(1)).rejects.toMatchObject(code('SCHEDULE_LIMIT'));
+    await schedule(30, 'obi');
+    await aMomentLater();
+    await send('ada', false);
+  });
+
+  it('stops everyone together at the daily nonce total', async () => {
+    await pool.query(
+      `INSERT INTO sponsored_sends (intent_id, user_id, opens_account, bank_deposit, nonces)
+       VALUES ('others', 'obi', false, false, $1)`,
+      [SEND_LIMITS.allNoncesPerDay - 1],
+    );
+    const schedule = () =>
+      service.reserve('ada', {
+        intentId: `intent-${++n}`,
+        destination: 'known',
+        opensAccount: false,
+        nonces: 1,
+      });
+    await schedule();
+    await expect(schedule()).rejects.toMatchObject(code('SCHEDULE_LIMIT'));
   });
 
   it('gives a bank deposit address its own allowance', async () => {

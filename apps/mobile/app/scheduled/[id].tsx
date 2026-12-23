@@ -30,9 +30,13 @@ import { useBalances } from "@/hooks/useBalances";
 import { apiClient } from "@/utils/apiClient";
 import type { FiatOrder } from "@/utils/fiat";
 import { sendUntilAnswered } from "@/utils/scheduledRequests";
+import { sendRefusal } from "@/utils/sendRefusal";
 import {
+  countOfPayments,
   nextAction,
+  paymentsToApprove,
   repeatPhrase,
+  RUNS_PER_APPROVAL,
   scheduleStatus,
   whenLabel,
   type Schedule,
@@ -73,6 +77,16 @@ export default function ScheduleScreen() {
   return <ScheduleDetail schedule={schedule.data} onLeave={leave} />;
 }
 
+/** Asks again when what was prepared is not the number on the button. */
+function confirmCount(count: number): Promise<boolean> {
+  return new Promise((resolve) =>
+    Alert.alert(`Approve ${countOfPayments(count)}?`, undefined, [
+      { text: "Not now", style: "cancel", onPress: () => resolve(false) },
+      { text: "Approve", onPress: () => resolve(true) },
+    ])
+  );
+}
+
 function ScheduleDetail({
   schedule,
   onLeave,
@@ -111,22 +125,30 @@ function ScheduleDetail({
     try {
       const problem = await work();
       if (problem) setFailure(problem);
-    } catch {
-      setFailure("Something went wrong. Try again.");
+    } catch (error) {
+      setFailure(sendRefusal(error) ?? "Something went wrong. Try again.");
     } finally {
       setBusy(null);
       void refresh();
     }
   };
 
+  const toApprove = paymentsToApprove(schedule);
+
   const approveMore = () =>
     run("approve", async () => {
       const prepared = await apiClient.extendSchedule(schedule.id);
+      const count = Math.min(
+        prepared.runs.length,
+        RUNS_PER_APPROVAL[schedule.repeat]
+      );
+      if (count !== toApprove && !(await confirmCount(count))) return null;
       const outcome = await approve(prepared, {
         toAddress: schedule.toAddress ?? "",
         mint: schedule.mint ?? "",
         amountRaw: schedule.amountRaw ?? "0",
         feeRaw: schedule.feeRaw ?? "0",
+        count,
       });
       return "reason" in outcome ? outcome.reason : null;
     });
@@ -222,12 +244,12 @@ function ScheduleDetail({
         busy: "bank",
       },
       approve_again: {
-        title: "Approve again",
+        title: `Approve ${countOfPayments(toApprove)} again`,
         onPress: approveMore,
         busy: "approve",
       },
       approve_more: {
-        title: "Approve more payments",
+        title: `Approve ${countOfPayments(toApprove)}`,
         onPress: approveMore,
         busy: "approve",
       },
