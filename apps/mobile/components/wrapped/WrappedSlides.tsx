@@ -937,7 +937,7 @@ function PersonaSlide({
       <Enter step={9} from="fade">
         <View className="mt-4 max-w-[300px]">
           <Caption world={world} align="center">
-            {withoutOrphan(slide.persona.line)}
+            {slide.persona.line}
           </Caption>
         </View>
       </Enter>
