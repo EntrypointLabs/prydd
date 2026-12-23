@@ -44,6 +44,9 @@ const RunStatusSchema = z.enum([
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
+/** A negative one could hide an overcharge on another payment in a total. */
+export const RawAmountSchema = z.string().regex(/^\d+$/);
+
 export const ScheduledRunSchema = z.object({
   id: z.string(),
   sequence: z.number(),
@@ -52,7 +55,7 @@ export const ScheduledRunSchema = z.object({
   failureReason: z.string().nullable(),
   signature: z.string().nullable(),
   transferId: z.string().nullable(),
-  openingFeeRaw: z.string().nullish(),
+  openingFeeRaw: RawAmountSchema.nullish(),
 });
 export type ScheduledRun = z.infer<typeof ScheduledRunSchema>;
 
@@ -91,14 +94,14 @@ export type Schedule = z.infer<typeof ScheduleSchema>;
 
 export const UnsignedRunsSchema = z.object({
   scheduleId: z.string(),
-  feeRaw: z.string(),
+  feeRaw: RawAmountSchema,
   runs: z.array(
     z.object({
       id: z.string(),
       sequence: z.number(),
       dueAt: z.string(),
       unsignedTxBase64: z.string(),
-      openingFeeRaw: z.string().nullish(),
+      openingFeeRaw: RawAmountSchema.nullish(),
     })
   ),
 });
