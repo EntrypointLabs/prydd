@@ -1774,7 +1774,21 @@ describe('GroupsService', () => {
         'payment-3',
         'payment-4',
         'payment-5',
+        'payment-7',
       ]);
+    });
+
+    it('sends nothing prepared before the group closed', async () => {
+      const { service, records, chain } = setup({
+        payments: [{ transactionIndex: 3n }],
+      });
+      const prepared = await service.prepareApprove('bayo', GROUP, PAYMENT);
+      const group = await records.find(GROUP);
+      records.find.mockResolvedValue({ ...group!, status: 'closed' });
+      await expect(
+        service.submit('bayo', GROUP, prepared.transactionBase64),
+      ).rejects.toMatchObject({ code: 'GROUP_NOT_FOUND' });
+      expect(chain.sign).not.toHaveBeenCalled();
     });
 
     it('closes an empty group of two without a signature', async () => {

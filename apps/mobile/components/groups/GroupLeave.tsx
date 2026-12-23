@@ -142,7 +142,12 @@ const TWO_OF_YOU = {
   text: "There are two of you, so leaving closes the group for both.",
 };
 
-function leaveCopy(kind: LeaveKind, balanceRaw: string) {
+const STILL_WAITING = {
+  icon: "time" as const,
+  text: "Requests still waiting aren't cancelled. If money comes in later, the group opens again and they can be approved.",
+};
+
+function leaveCopy(kind: LeaveKind, balanceRaw: string, waiting: boolean) {
   switch (kind) {
     case "leave":
       return {
@@ -156,6 +161,7 @@ function leaveCopy(kind: LeaveKind, balanceRaw: string) {
         rows: [
           TWO_OF_YOU,
           { icon: "cash" as const, text: "It's empty, so no money moves." },
+          ...(waiting ? [STILL_WAITING] : []),
         ],
         action: "Close group",
       };
@@ -180,13 +186,15 @@ export const LeaveGroupSheet = forwardRef<
   {
     kind: LeaveKind;
     balanceRaw: string;
+    /** Someone's request still needs an OK. */
+    waiting: boolean;
     busy: boolean;
     onConfirm: () => void;
     onClose: () => void;
   }
->(({ kind, balanceRaw, busy, onConfirm, onClose }, ref) => {
+>(({ kind, balanceRaw, waiting, busy, onConfirm, onClose }, ref) => {
   const palette = usePalette();
-  const copy = leaveCopy(kind, balanceRaw);
+  const copy = leaveCopy(kind, balanceRaw, waiting);
   return (
     <Sheet ref={ref} title={copy.title} stackBehavior="replace">
       <View className="mt-5 gap-5">

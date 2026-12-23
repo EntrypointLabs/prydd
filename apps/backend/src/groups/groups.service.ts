@@ -662,12 +662,18 @@ export class GroupsService {
         await this.records.waiting(group.id),
         true,
       );
-      const unclear = waiting
-        .filter((w) => w.payment.transactionIndex !== null && !w.proposal)
+      // Closing changes nothing on chain, so one proposed there can still be
+      // approved. It stays waiting, and shows again if the group reopens.
+      const proposed = waiting
+        .filter((w) => w.payment.transactionIndex !== null)
         .map((w) => w.payment.id);
-      const cancelled = await this.records.close(group.id, new Date(), unclear);
+      const cancelled = await this.records.close(
+        group.id,
+        new Date(),
+        proposed,
+      );
       this.logger.log(
-        `group.closed group_id=${group.id} user_id=${userId} cancelled=${cancelled.length} unclear=${unclear.length}`,
+        `group.closed group_id=${group.id} user_id=${userId} cancelled=${cancelled.length} waiting=${proposed.length}`,
       );
       return { closed: true as const };
     }
@@ -827,6 +833,13 @@ export class GroupsService {
     if (!signature) {
       let sent = pin.sent;
       if (!sent) {
+        if (
+          (pin.kind === 'alone' ||
+            pin.kind === 'propose' ||
+            pin.kind === 'approve') &&
+          (await this.records.find(groupId))?.status !== 'active'
+        )
+          throw new GroupError('GROUP_NOT_FOUND', 'No such group.');
         // The primary signer signs from a session without asking, so anything
         // that moves money also needs the device key, as a Send does.
         if (pin.kind === 'alone' || pin.kind === 'propose') {

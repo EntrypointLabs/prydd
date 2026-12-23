@@ -217,9 +217,9 @@ export interface GroupRecords {
   voidLeave(leaveId: string, at: Date): Promise<void>;
   /**
    * Ends the group for everyone in it. The payments it cancelled, which leave
-   * out the ones whose outcome is `unclear`.
+   * out the ones in `keep`, still open or undecided on chain.
    */
-  close(groupId: string, at: Date, unclear?: string[]): Promise<GroupPayment[]>;
+  close(groupId: string, at: Date, keep?: string[]): Promise<GroupPayment[]>;
   /**
    * Every group this Consumer took part in that closed before then. Leaving
    * any out could hide one that holds money.
@@ -635,7 +635,7 @@ export class DrizzleGroupRecords implements GroupRecords {
       );
   }
 
-  close(groupId: string, at: Date, unclear: string[] = []) {
+  close(groupId: string, at: Date, keep: string[] = []) {
     return this.db.withTransaction(async () => {
       await this.db.client
         .update(groups)
@@ -650,7 +650,7 @@ export class DrizzleGroupRecords implements GroupRecords {
             eq(groupLeaves.status, 'waiting'),
           ),
         );
-      return this.cancelWaiting(groupId, at, unclear);
+      return this.cancelWaiting(groupId, at, keep);
     });
   }
 

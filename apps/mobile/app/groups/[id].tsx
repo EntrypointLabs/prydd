@@ -350,6 +350,7 @@ function GroupView({ group }: { group: GroupDetail }) {
         ref={leaveSheet}
         kind={kind}
         balanceRaw={group.balanceRaw}
+        waiting={group.waiting.length > 0}
         busy={signer.busy}
         onConfirm={() => void leave()}
         onClose={() => leaveSheet.current?.dismiss()}
