@@ -297,7 +297,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
         {draft.rail === "wallet" ? (
           <DetailSection title="Payment">
             <DetailLine
-              label="You send"
+              label={once ? "You send" : "You send each time"}
               value={
                 fees
                   ? inToken(
@@ -316,7 +316,7 @@ function NewSchedule({ draft }: { draft: ScheduleDraft }) {
             {fees && fees.openingFeeRaw > 0n ? (
               <DetailLine
                 label={
-                  once ? "New recipient fee" : "New recipient, first payment"
+                  once ? "New recipient fee" : "New recipient, first time only"
                 }
                 value={inToken(fees.openingFeeRaw)}
               />

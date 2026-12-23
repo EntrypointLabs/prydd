@@ -351,7 +351,11 @@ function ScheduleDetail({
         {wallet ? (
           <>
             <StackedLine
-              label="You send exactly"
+              label={
+                schedule.repeat === "once"
+                  ? "You send exactly"
+                  : "You send each time"
+              }
               value={money(
                 BigInt(wallet.amountRaw) +
                   BigInt(wallet.feeRaw) +
@@ -367,7 +371,7 @@ function ScheduleDetail({
                 label={
                   schedule.repeat === "once"
                     ? "New recipient fee"
-                    : "New recipient fee, first payment"
+                    : "New recipient, first time only"
                 }
                 value={money(opening)}
               />
