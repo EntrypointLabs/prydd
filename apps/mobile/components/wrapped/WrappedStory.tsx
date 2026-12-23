@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import { StatusBar } from "expo-status-bar";
@@ -123,6 +129,7 @@ export function WrappedStory({
   const persona = useMemo(() => wrappedPersona(stats), [stats]);
   const [index, setIndex] = useState(0);
   const [sharing, setSharing] = useState(false);
+  const { width } = useWindowDimensions();
   const card = useRef<View>(null);
 
   const [turn, setTurn] = useState({ from: WORLDS.night.bg, back: false });
@@ -182,13 +189,18 @@ export function WrappedStory({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, last, progress]);
 
+  // Kept apart from `held`, which is still on its way to 1 when a pause is
+  // undone at once, as a share that fails before it starts does.
+  const paused = useRef(false);
   const pause = () => {
     if (last) return;
+    paused.current = true;
     cancelAnimation(progress);
     held.set(withTiming(1, { duration: 160 }));
   };
   const resume = () => {
-    if (held.get() === 0) return;
+    if (!paused.current) return;
+    paused.current = false;
     held.set(withTiming(0, { duration: 160 }));
     if (last) return;
     progress.set(
@@ -237,6 +249,7 @@ export function WrappedStory({
 
   const share = async () => {
     setSharing(true);
+    pause();
     try {
       // Loaded on tap: a binary built before these native modules existed
       // must still open the story and fail here instead of at import.
@@ -259,12 +272,33 @@ export function WrappedStory({
       Alert.alert("Could not share your Wrapped", "Please try again.");
     } finally {
       setSharing(false);
+      resume();
     }
   };
 
   return (
     <View className="flex-1 bg-black">
       <StatusBar style={world.dark ? "light" : "dark"} animated />
+      {last ? null : (
+        // The card every page shares, laid out off screen so it can be
+        // pictured before the last page has drawn it.
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          collapsable={false}
+          className="absolute left-[-10000px] top-0 px-6"
+          // DYNAMIC-SIZE: the card is as wide as it is on the last page.
+          style={{ width }}
+        >
+          <WrappedShareCard
+            ref={card}
+            stats={stats}
+            persona={persona}
+            world={personaWorld}
+          />
+        </View>
+      )}
       <GestureDetector gesture={pan}>
         <Animated.View
           style={[
@@ -351,15 +385,35 @@ export function WrappedStory({
                     {`Wrapped ${stats.year}`}
                   </Typography>
                 </View>
-                <HapticPressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Close"
-                  onPress={close}
-                  hitSlop={6}
-                  className="size-11 items-center justify-center"
-                >
-                  <Ionicons name="close" size={26} color={world.ink} />
-                </HapticPressable>
+                <View className="flex-row items-center">
+                  {last ? null : (
+                    <HapticPressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Share your Wrapped"
+                      accessibilityState={{ busy: sharing }}
+                      disabled={sharing}
+                      onPress={share}
+                      hitSlop={6}
+                      className="size-11 items-center justify-center"
+                    >
+                      <IconSymbol
+                        name="square.and.arrow.up"
+                        size={21}
+                        weight="medium"
+                        color={world.ink}
+                      />
+                    </HapticPressable>
+                  )}
+                  <HapticPressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                    onPress={close}
+                    hitSlop={6}
+                    className="size-11 items-center justify-center"
+                  >
+                    <Ionicons name="close" size={26} color={world.ink} />
+                  </HapticPressable>
+                </View>
               </View>
             </Animated.View>
 

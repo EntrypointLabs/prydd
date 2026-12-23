@@ -382,17 +382,20 @@ function MovedSlide({
 }) {
   const room = useRoom();
   const tints = [world.ink, `${world.ink}73`, `${world.ink}2E`];
-  const grow = {
-    transformOrigin: "left",
-    animationName: {
-      from: { transform: [{ scaleX: 0.02 }] },
-      to: { transform: [{ scaleX: 1 }] },
-    },
-    animationDuration: "900ms",
-    animationDelay: "620ms",
-    animationFillMode: "backwards",
-    animationTimingFunction: EASE,
-  };
+  const still = useReducedMotion();
+  const grow = still
+    ? {}
+    : {
+        transformOrigin: "left",
+        animationName: {
+          from: { transform: [{ scaleX: 0.02 }] },
+          to: { transform: [{ scaleX: 1 }] },
+        },
+        animationDuration: "900ms",
+        animationDelay: "620ms",
+        animationFillMode: "backwards",
+        animationTimingFunction: EASE,
+      };
   return (
     <View className="flex-1 justify-center px-7">
       <View className="items-center">
@@ -464,6 +467,7 @@ function RhythmSlide({
 }) {
   const room = useRoom();
   const { height } = useWindowDimensions();
+  const still = useReducedMotion();
   const few = slide.bars.length <= 7;
   const area = Math.min(height * 0.36, 320);
   const peak = Math.max(...slide.bars, 1);
@@ -500,15 +504,19 @@ function RhythmSlide({
               height: Math.max(few ? 14 : 6, (count / peak) * area),
               backgroundColor: top ? world.ink : `${world.ink}1F`,
               borderRadius: few ? 14 : 6,
-              transformOrigin: "bottom",
-              animationName: {
-                from: { transform: [{ scaleY: 0.02 }] },
-                to: { transform: [{ scaleY: 1 }] },
-              },
-              animationDuration: "720ms",
-              animationDelay: `${260 + place * (few ? 60 : 38)}ms`,
-              animationFillMode: "backwards",
-              animationTimingFunction: EASE,
+              ...(still
+                ? {}
+                : {
+                    transformOrigin: "bottom",
+                    animationName: {
+                      from: { transform: [{ scaleY: 0.02 }] },
+                      to: { transform: [{ scaleY: 1 }] },
+                    },
+                    animationDuration: "720ms",
+                    animationDelay: `${260 + place * (few ? 60 : 38)}ms`,
+                    animationFillMode: "backwards",
+                    animationTimingFunction: EASE,
+                  }),
             };
             return (
               <View key={place} className="shrink-0 grow basis-0 justify-end">
