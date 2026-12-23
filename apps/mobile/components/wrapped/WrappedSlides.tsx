@@ -21,6 +21,7 @@ import { FESTIVE, soft, type World } from "@/components/wrapped/worlds";
 import { BANK_LOGOS } from "@/utils/bankLogos";
 import { cn } from "@/utils/cn";
 import {
+  withoutOrphan,
   wrappedSummary,
   wrappedUsd,
   type WrappedFact,
@@ -90,7 +91,7 @@ function Caption({
       )}
       style={{ color: world.ink }}
     >
-      {children}
+      {withoutOrphan(children)}
     </Typography>
   );
 }
@@ -110,7 +111,7 @@ function Note({
       className={cn("text-[15px] leading-[21px]", ALIGN[align])}
       style={{ color: soft(world) }}
     >
-      {children}
+      {withoutOrphan(children)}
     </Typography>
   );
 }
