@@ -297,6 +297,7 @@ export function checkScheduledRun(
   expected: ExpectedScheduledRun
 ): string | null {
   const openingFee = BigInt(expected.openingFeeRaw ?? "0");
+  if (openingFee < 0n) return "its new recipient fee is negative";
   if (expected.mint === getUsdcMint() && openingFee > NEW_RECIPIENT_FEE_RAW) {
     return "it charges too much for a new recipient";
   }
@@ -351,7 +352,7 @@ export function checkScheduledBatch(
   if (runs.length !== count) {
     return `there are ${runs.length} payments, not ${count}`;
   }
-  if (runs.slice(1).some((run) => BigInt(run.openingFeeRaw ?? "0") > 0n)) {
+  if (runs.slice(1).some((run) => BigInt(run.openingFeeRaw ?? "0") !== 0n)) {
     return "it charges for a new recipient more than once";
   }
   const nonces = new Set<string>();

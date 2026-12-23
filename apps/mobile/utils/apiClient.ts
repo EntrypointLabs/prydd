@@ -87,6 +87,7 @@ import { demoPhones } from "@/utils/devSeedPhones";
 import { seedSchedules } from "@/utils/devSeedScheduled";
 import {
   type ScheduleFees,
+  RawAmountSchema,
   ClosesSchema,
   ScheduleSchema,
   UnsignedRunsSchema,
@@ -2496,7 +2497,7 @@ class BackendClient {
     }
     const query = new URLSearchParams({ mint, amountRaw, toAddress });
     const fees = z
-      .object({ feeRaw: z.string(), openingFeeRaw: z.string() })
+      .object({ feeRaw: RawAmountSchema, openingFeeRaw: RawAmountSchema })
       .parse(
         await this.request<unknown>(`/scheduled-transfers/fee?${query}`, {
           auth: true,
