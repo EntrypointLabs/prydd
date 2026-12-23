@@ -159,6 +159,18 @@ describe("buildWrapped", () => {
     expect(stats.bank.count).toBe(1);
   });
 
+  it("leaves out a bank send whose naira never arrived", () => {
+    const send = (orderStatus: string) =>
+      entry({ ramp: ramp({ orderStatus } as never), usdValue: "10.00" });
+    const stats = buildWrapped(
+      [send("completed"), send("returned"), send("failed"), send("expired")],
+      2026
+    );
+    expect(stats.bank.count).toBe(1);
+    expect(stats.transactions).toBe(1);
+    expect(stats.movedUsd).toBe(10);
+  });
+
   it("names the Merchant paid most often, by dollars on a tie", () => {
     const stats = buildWrapped(
       [

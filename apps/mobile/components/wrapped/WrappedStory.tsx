@@ -9,6 +9,7 @@ import Animated, {
   Easing,
   FadeIn,
   interpolate,
+  ReduceMotion,
   type SharedValue,
   SlideInDown,
   SlideInUp,
@@ -163,7 +164,13 @@ export function WrappedStory({
     progress.value = 0;
     progress.value = withTiming(
       1,
-      { duration: PAGE_MS, easing: Easing.linear },
+      // A timer, not decoration: with Reduce Motion on it would otherwise
+      // finish at once and run the story straight through to its last page.
+      {
+        duration: PAGE_MS,
+        easing: Easing.linear,
+        reduceMotion: ReduceMotion.Never,
+      },
       (finished) => {
         if (finished) runOnJS(advance)();
       }
@@ -184,7 +191,11 @@ export function WrappedStory({
     if (last) return;
     progress.value = withTiming(
       1,
-      { duration: PAGE_MS * (1 - progress.value), easing: Easing.linear },
+      {
+        duration: PAGE_MS * (1 - progress.value),
+        easing: Easing.linear,
+        reduceMotion: ReduceMotion.Never,
+      },
       (finished) => {
         if (finished) runOnJS(advance)();
       }
