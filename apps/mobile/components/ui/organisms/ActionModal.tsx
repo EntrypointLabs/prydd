@@ -91,7 +91,7 @@ export function ActionModal({
       onDismiss={onDismissed}
       statusBarTranslucent
     >
-      <GestureHandlerRootView style={{ flex: 1 }}>
+      <GestureHandlerRootView>
         <FrostBlurView className="absolute inset-0 items-center justify-end">
           {/* A sibling behind the card, not its parent: as a parent, any tap
               on the card that no child claimed bubbled up and closed it. */}

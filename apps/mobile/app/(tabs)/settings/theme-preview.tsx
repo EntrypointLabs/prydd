@@ -91,7 +91,7 @@ export default function ThemePreviewScreen() {
           decelerationRate="fast"
           contentOffset={{ x: THEMES.indexOf(theme) * step, y: 0 }}
           // Shrink to the cards so the column can centre them vertically.
-          style={{ flexGrow: 0 }}
+          className="grow-0"
           contentContainerStyle={{ paddingHorizontal: side, gap: GAP }}
           onMomentumScrollEnd={settle}
         >
@@ -150,6 +150,7 @@ function PhoneMock({
         "overflow-hidden rounded-[22px] border p-3",
         colorful ? "border-white/[0.18]" : "border-white/20 bg-white"
       )}
+      // MEASURED-LAYOUT (a share of the screen width)
       style={{ width, height }}
     >
       {colorful && (

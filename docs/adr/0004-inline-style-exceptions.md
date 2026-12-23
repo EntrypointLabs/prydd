@@ -85,3 +85,20 @@ The comment must appear on the line immediately preceding the inline `style` pro
 - `.claude/plans/style-cleanup/research/PITFALLS.md` (full pitfall enumeration: C1 Reanimated, C2 cascade, C3 Android shadow, C4 SafeAreaView, C5 Pressable-in-nav, M2 dynamic colors)
 - `.claude/plans/style-cleanup/phases/06-enforcement-and-verification/PLAN.md` (task 6.2 — lint rule wiring)
 - Related: [ADR-0006](./0006-lint-enforcement-policy.md)
+
+## Update 2026-12-23 (wider meanings, where the comment goes, a sixth marker)
+
+The lint rule that reads these markers now exists (see the note of the same date on [ADR-0006](./0006-lint-enforcement-policy.md)). Turning it on meant giving every inline style in the app a marker, and four points in this record needed clarifying.
+
+**`MEASURED-LAYOUT` and `DYNAMIC-COLOR` are read more widely than the table says.** The code already used them this way (the dashed `Divider`, the spending-limit bars, the Do more tiles), and the product owner confirmed the reading on 2026-12-23.
+
+- `MEASURED-LAYOUT` covers any size or position that JS works out: a safe-area inset, the keyboard height, the window size, an `onLayout` result, a size the caller passes in, a constant that animation maths also reads, and a share worked out from data. A fixed size that nothing else reads is a class (`h-[56px]`), not this marker.
+- `DYNAMIC-COLOR` covers any colour or opacity held in JS and not in a token: a backend value, a per-screen theme, a palette colour picked by a prop, and the fixed sign-in colours in `apps/mobile/constants/Colors.ts`.
+
+One transform is read the same way. A Wrapped illustration takes its tilt from the caller (`transform: [{ rotate: tilt }]`), and that prop carries `MEASURED-LAYOUT` as geometry that JS hands down. A fixed tilt is a class (`-rotate-3`).
+
+**`REANIMATED-EXCEPTION` also covers React Native's own `Animated`.** A `style` that holds an `Animated` value (the hold-to-approve fill, the toast) is marked the same way as one that holds a Reanimated style, because the reason is the same: an animated value drives the prop and a class cannot.
+
+**The comment sits directly above the `style` prop, which is not always above the element.** When other props come before `style`, the comment goes inside the opening tag, on the line before `style`. It can be a line comment or a block comment, it can share its comment block with other lines, it can name two markers (`// MEASURED-LAYOUT + PLATFORM-SHADOW`), and a reason in brackets after the marker is expected: `// MEASURED-LAYOUT (safe-area inset)`. A `{/* MARKER */}` line above an element counts only when the element and its `style` prop start on the same line. No `eslint-disable` comment is involved.
+
+**There is a sixth marker.** `NO-CLASSNAME`, for a fixed style on something a class cannot reach, is decided in [ADR-0052](./0052-a-sixth-inline-style-marker-no-classname.md).

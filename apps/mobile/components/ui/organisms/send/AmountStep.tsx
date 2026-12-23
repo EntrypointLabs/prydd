@@ -494,7 +494,7 @@ function BankAmountStep({
         <View className="mt-5 h-11 w-full flex-row items-center gap-2 rounded-full bg-foreground/[0.04] px-4">
           <Image
             source={require("@/assets/icons/support.png")}
-            style={{ width: 16, height: 16 }}
+            className="size-[16px]"
             tintColor={palette.fg(0.75)}
             contentFit="contain"
             accessibilityElementsHidden
@@ -541,7 +541,11 @@ function BankAmountStep({
           <Keypad onKeyPress={handleKeyPress} />
         </View>
       )}
-      <View className="px-5 pt-1" style={{ paddingBottom: insets.bottom + 8 }}>
+      <View
+        className="px-5 pt-1"
+        // MEASURED-LAYOUT (safe-area inset)
+        style={{ paddingBottom: insets.bottom + 8 }}
+      >
         <PillButton
           title={overLimit ? `Verify to send ${naira}` : "Review"}
           disabled={!ready}
@@ -701,7 +705,7 @@ function BankReview({
           <View className="mt-6 max-w-full flex-row items-center gap-2 rounded-full bg-foreground/[0.04] py-2 pl-3 pr-4">
             <Image
               source={require("@/assets/icons/support.png")}
-              style={{ width: 14, height: 14 }}
+              className="size-[14px]"
               tintColor={palette.fg(0.75)}
               contentFit="contain"
               accessibilityElementsHidden

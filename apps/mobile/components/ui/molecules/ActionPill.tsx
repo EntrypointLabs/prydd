@@ -123,6 +123,7 @@ export function ActionPill({
           glassEffectStyle="regular"
           colorScheme={glass || palette.dark ? "dark" : "light"}
           isInteractive
+          // NO-CLASSNAME (GlassView takes no className)
           style={[StyleSheet.absoluteFill, { borderRadius: 999 }]}
         />
       ) : (
@@ -247,6 +248,7 @@ function FoldingPill({
           glassEffectStyle="regular"
           colorScheme={glass || palette.dark ? "dark" : "light"}
           isInteractive
+          // MEASURED-LAYOUT (half the folded height)
           style={[StyleSheet.absoluteFill, { borderRadius: FOLDED / 2 }]}
         />
       ) : (
@@ -263,6 +265,7 @@ function FoldingPill({
       )}
       <View
         className="absolute inset-0 overflow-hidden"
+        // MEASURED-LAYOUT (half the folded height)
         style={{ borderRadius: FOLDED / 2 }}
         pointerEvents={collapsed ? "none" : "auto"}
         accessibilityElementsHidden={collapsed}
@@ -270,6 +273,7 @@ function FoldingPill({
       >
         <Animated.View
           className="flex-row"
+          // REANIMATED-EXCEPTION + MEASURED-LAYOUT (one slot for each action)
           style={[{ width: openWidth, height: FOLDED }, row]}
         >
           {items.map((item, index) => (
@@ -312,7 +316,10 @@ function FoldingItem({
       : interpolate(progress.get(), [0, 0.55], [1, 0], "clamp"),
   }));
   return (
-    <Animated.View style={[{ width: SLOT, height: FOLDED }, fade]}>
+    <Animated.View
+      // REANIMATED-EXCEPTION + MEASURED-LAYOUT (one slot wide)
+      style={[{ width: SLOT, height: FOLDED }, fade]}
+    >
       <HapticPressable
         accessibilityRole="button"
         accessibilityState={item.isActive ? { selected: true } : {}}

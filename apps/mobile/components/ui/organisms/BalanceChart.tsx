@@ -86,6 +86,7 @@ export function BalanceChart({
     <View className={className} style={style}>
       <View
         className="flex-row items-end justify-between"
+        // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
         style={{ height: size(REFERENCE_PLOT_HEIGHT) }}
       >
         {(bars ?? Array.from({ length: BAR_COUNT }, () => null)).map(
@@ -102,6 +103,7 @@ export function BalanceChart({
                     ? "bg-foreground/[0.06]"
                     : "bg-foreground/10"
               )}
+              // MEASURED-LAYOUT (bar height from the balance history)
               style={{
                 height: height === null ? "100%" : `${height * 100}%`,
                 marginHorizontal: 1,
@@ -113,6 +115,7 @@ export function BalanceChart({
 
       <View
         className="flex-row items-center justify-center gap-2"
+        // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
         style={{ marginTop: size(REFERENCE_RANGE_GAP) }}
       >
         {CHART_RANGES.map((option) => {

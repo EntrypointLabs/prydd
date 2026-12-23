@@ -30,17 +30,20 @@ export function TokenMark({ mint, label, iconUrl, size = 48 }: TokenMarkProps) {
   return (
     <View
       className="items-center justify-center overflow-hidden rounded-full bg-foreground/5"
+      // MEASURED-LAYOUT (size set by the caller)
       style={{ width: size, height: size }}
     >
       {local ? (
         <Image
           source={local}
+          // MEASURED-LAYOUT (size set by the caller)
           style={{ width: size, height: size }}
           contentFit="cover"
         />
       ) : showRemote ? (
         <Image
           source={{ uri: iconUrl }}
+          // MEASURED-LAYOUT (size set by the caller)
           style={{ width: size, height: size }}
           contentFit="cover"
           // A logo that will not load must not leave a blank disc where the
@@ -49,7 +52,11 @@ export function TokenMark({ mint, label, iconUrl, size = 48 }: TokenMarkProps) {
           transition={150}
         />
       ) : (
-        <Typography weight="600" style={{ fontSize: size * 0.3 }}>
+        <Typography
+          weight="600"
+          // MEASURED-LAYOUT (type scales with the mark)
+          style={{ fontSize: size * 0.3 }}
+        >
           {label.slice(0, 2).toUpperCase()}
         </Typography>
       )}

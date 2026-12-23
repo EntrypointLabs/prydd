@@ -56,9 +56,9 @@ export function Divider({
       {width > 0 && (
         <View className="h-full flex-row items-center justify-between">
           {Array.from({ length: numberOfItems }, (_, i) => (
-            // DYNAMIC-COLOR + MEASURED-LAYOUT
             <View
               key={i}
+              // DYNAMIC-COLOR + MEASURED-LAYOUT
               style={
                 type === "dotted"
                   ? {

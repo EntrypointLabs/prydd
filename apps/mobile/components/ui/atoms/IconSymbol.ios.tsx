@@ -20,6 +20,7 @@ export function IconSymbol({
       tintColor={color}
       resizeMode="scaleAspectFit"
       name={name}
+      // MEASURED-LAYOUT (size set by the caller)
       style={[
         {
           width: size,

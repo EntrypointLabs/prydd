@@ -456,6 +456,7 @@ export function StatusCarousel({
               onPressOut={pressOut}
               onPress={press}
               className="overflow-hidden rounded-[24px]"
+              // MEASURED-LAYOUT (card height shared with StatusCard)
               style={{ height: STATUS_CARD_HEIGHT }}
             >
               {banners.map(({ key, art }, index) => (

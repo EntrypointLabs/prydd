@@ -16,7 +16,10 @@ const BADGE = 24;
 /** A token's badge, with a smaller one on its corner for what it is paid in. */
 function PairMark({ token, paidIn }: { token: Mark; paidIn?: Mark }) {
   return (
-    <View style={{ width: MARK, height: MARK }}>
+    <View
+      // MEASURED-LAYOUT (the size of the token mark inside)
+      style={{ width: MARK, height: MARK }}
+    >
       <TokenMark
         mint={token.mint}
         label={token.symbol}

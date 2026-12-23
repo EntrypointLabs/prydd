@@ -219,6 +219,7 @@ export function CustomTabBar({
                     glassEffectStyle="regular"
                     tintColor={fabTint}
                     isInteractive
+                    // NO-CLASSNAME (GlassView takes no className)
                     style={[StyleSheet.absoluteFill, { borderRadius: 28 }]}
                   />
                 )}

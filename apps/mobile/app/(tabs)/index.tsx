@@ -444,6 +444,7 @@ function HomeScreenContent() {
                     <Typography
                       weight="700"
                       className="leading-[120%] tracking-[-1.1px]"
+                      // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
                       style={{ fontSize: size(40) }}
                     >
                       ——
@@ -520,6 +521,7 @@ function HomeScreenContent() {
                           "leading-[120%] tracking-[-1.1px]",
                           S.ink
                         )}
+                        // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
                         style={{ fontSize: size(40) }}
                         amount={totalDisplay}
                       />
@@ -536,6 +538,7 @@ function HomeScreenContent() {
             <BalanceChart
               loading={isBalanceLoading || earnDisplayBalance === null}
               history={hasBalance ? history : []}
+              // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
               style={{
                 marginTop: size(CHART_GAP_ABOVE),
                 marginBottom: size(SECTION_GAP),
@@ -544,6 +547,7 @@ function HomeScreenContent() {
 
             <View
               className="flex-row gap-2"
+              // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
               style={{ marginBottom: size(SECTION_GAP) }}
             >
               <View
@@ -607,11 +611,13 @@ function HomeScreenContent() {
               }
               urgent={nudges.filter((nudge) => urgentKeys.has(nudge.key))}
               nudges={nudges.filter((nudge) => !urgentKeys.has(nudge.key))}
+              // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
               style={{ marginBottom: size(SECTION_GAP) }}
             />
 
             {countryCard ? (
               <View
+                // MEASURED-LAYOUT (scaled to the screen height by useResponsiveLayout)
                 style={{
                   marginTop: size(CARD_DROP),
                   marginBottom: size(SECTION_GAP),

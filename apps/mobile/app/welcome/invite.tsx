@@ -17,7 +17,11 @@ function WelcomeInviteScreen() {
   const done = () => router.dismissTo("/(tabs)");
 
   return (
-    <View className="flex-1" style={{ backgroundColor: AUTH_CANVAS }}>
+    <View
+      className="flex-1"
+      // DYNAMIC-COLOR (sign-in colour from Colors.ts)
+      style={{ backgroundColor: AUTH_CANVAS }}
+    >
       <AuthAtmosphere variant="quiet" />
       <KeyboardAvoidingView
         className="flex-1"
@@ -28,6 +32,7 @@ function WelcomeInviteScreen() {
       >
         <View
           className="flex-1 px-8"
+          // MEASURED-LAYOUT (safe-area insets)
           style={{
             paddingTop: insets.top + 8,
             paddingBottom: Math.max(insets.bottom, 16) + 8,

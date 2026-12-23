@@ -13,10 +13,12 @@ export function RingedMark({
   return (
     <View
       className="overflow-hidden rounded-full border border-foreground/[0.07]"
+      // MEASURED-LAYOUT (size set by the caller)
       style={{ width: size, height: size }}
     >
       <Image
         source={source}
+        // MEASURED-LAYOUT (size set by the caller)
         style={{ width: size - 2, height: size - 2, borderRadius: size / 2 }}
         contentFit="cover"
         transition={150}

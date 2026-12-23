@@ -53,7 +53,11 @@ export function NoBlurTarget({ children }: { children: React.ReactNode }) {
 export function BlurTargetHost({ children }: { children: React.ReactNode }) {
   const ref = useBlurTarget();
   return (
-    <BlurTargetView ref={ref ?? undefined} style={{ flex: 1 }}>
+    <BlurTargetView
+      ref={ref ?? undefined}
+      // NO-CLASSNAME (BlurTargetView takes no className)
+      style={{ flex: 1 }}
+    >
       {children}
     </BlurTargetView>
   );

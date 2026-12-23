@@ -264,6 +264,7 @@ export default function BalanceScreen() {
           {/* Reanimated's style cannot share a view with NativeWind's className,
       so the two animated layers are placed by style alone. */}
           <Animated.View
+            // REANIMATED-EXCEPTION + MEASURED-LAYOUT (the origin sits below the safe-area inset)
             style={[
               StyleSheet.absoluteFill,
               { transformOrigin: [ORIGIN.x, insets.top + ORIGIN.y, 0] },
@@ -437,7 +438,11 @@ export default function BalanceScreen() {
           {/* On no animated layer: it holds still while the others move.
           Liquid glass turns grey when faded, so on the way out its glass
           dissolves and only the icon fades; the solid fallback just fades. */}
-          <View className="absolute left-5" style={{ top: insets.top + 8 }}>
+          <View
+            className="absolute left-5"
+            // MEASURED-LAYOUT (safe-area inset)
+            style={{ top: insets.top + 8 }}
+          >
             <Animated.View style={LIQUID_GLASS ? undefined : closeButtonStyle}>
               <GlassButton
                 radius={999}

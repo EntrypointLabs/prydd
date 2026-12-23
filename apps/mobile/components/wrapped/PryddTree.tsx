@@ -90,6 +90,7 @@ export function PryddTree({
   return (
     <View
       className="items-center"
+      // MEASURED-LAYOUT (size set by the caller)
       style={{ width }}
       accessible
       accessibilityRole="image"
@@ -113,6 +114,7 @@ export function PryddTree({
       )}
       <View
         className="rounded-b-[3px]"
+        // MEASURED-LAYOUT + DYNAMIC-COLOR (follows the tree's width; colour set by the caller)
         style={{
           width: mark * 0.5,
           height: mark * 0.55,

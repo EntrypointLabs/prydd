@@ -60,6 +60,7 @@ export function Toggle({
       accessibilityState={{ checked: value, disabled }}
     >
       <Animated.View
+        // REANIMATED-EXCEPTION + MEASURED-LAYOUT (scale set by the caller)
         style={[
           track,
           {
@@ -71,6 +72,7 @@ export function Toggle({
         className="justify-center rounded-full"
       >
         <Animated.View
+          // REANIMATED-EXCEPTION + MEASURED-LAYOUT (scale set by the caller)
           style={[knob, { width: KNOB * scale, height: KNOB * scale }]}
           className="rounded-full shadow-sm"
         />

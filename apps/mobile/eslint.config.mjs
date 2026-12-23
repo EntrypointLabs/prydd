@@ -2,9 +2,12 @@ import { defineConfig } from "eslint/config";
 import expoConfig from "eslint-config-expo/flat.js";
 import prettierConfig from "eslint-config-prettier";
 
-// Two of the three style rules in docs/adr/0006-lint-enforcement-policy.md.
-// The third, inline `style={{...}}` objects, is not on: about 130 call sites
-// still pass one without an ADR-0004 marker, most of them run-time values.
+import inlineStyleMarker from "./eslint-rules/inline-style-marker.js";
+
+// The three style rules in docs/adr/0006-lint-enforcement-policy.md. The inline
+// `style={{...}}` rule is a local one because no-restricted-syntax cannot read
+// the comment that carries the exception marker.
+const local = { rules: { "inline-style-marker": inlineStyleMarker } };
 const noStyleSheetCreate = {
   selector:
     "CallExpression[callee.object.name='StyleSheet'][callee.property.name='create']",
@@ -21,7 +24,9 @@ export default defineConfig([
   ...expoConfig,
   prettierConfig,
   {
+    plugins: { local },
     rules: {
+      "local/inline-style-marker": "error",
       "no-restricted-imports": [
         "error",
         {

@@ -186,11 +186,13 @@ export function InviteCodeStep({ onDone }: { onDone: () => void }) {
               "h-14 flex-1 items-center justify-center rounded-full",
               blocked && "opacity-40"
             )}
+            // DYNAMIC-COLOR (sign-in colour from Colors.ts)
             style={{ backgroundColor: AUTH_CTA }}
           >
             <Typography
               weight="600"
               className="text-lg"
+              // DYNAMIC-COLOR (sign-in colour from Colors.ts)
               style={{ color: AUTH_CTA_LABEL }}
             >
               {claiming ? "Adding…" : "Continue"}

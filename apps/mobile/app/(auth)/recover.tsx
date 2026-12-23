@@ -43,10 +43,18 @@ function RecoverScreen() {
   };
 
   return (
-    <View className="flex-1" style={{ backgroundColor: AUTH_CANVAS }}>
+    <View
+      className="flex-1"
+      // DYNAMIC-COLOR (sign-in colour from Colors.ts)
+      style={{ backgroundColor: AUTH_CANVAS }}
+    >
       <AuthAtmosphere variant="quiet" />
       <View className="flex-1">
-        <View className="px-5" style={{ paddingTop: insets.top + 8 }}>
+        <View
+          className="px-5"
+          // MEASURED-LAYOUT (safe-area inset)
+          style={{ paddingTop: insets.top + 8 }}
+        >
           <OnPhotoProvider value>
             <GlassButton
               radius={999}
@@ -64,6 +72,7 @@ function RecoverScreen() {
 
         <View
           className="flex-1 justify-end px-8"
+          // MEASURED-LAYOUT (safe-area inset)
           style={{ paddingBottom: Math.max(insets.bottom, 16) + 24 }}
         >
           <Typography weight="600" className="mb-3 text-3xl text-white">
@@ -83,12 +92,14 @@ function RecoverScreen() {
             <HapticPressable
               onPress={onEmail}
               className="h-14 w-full flex-row items-center justify-center gap-4 rounded-full px-4"
+              // DYNAMIC-COLOR + MEASURED-LAYOUT (sign-in colour from Colors.ts; height shared by both pills)
               style={{ backgroundColor: AUTH_CTA, height: AUTH_CTA_HEIGHT }}
             >
               <Ionicons name="mail-outline" size={22} color={AUTH_CTA_LABEL} />
               <Typography
                 weight="600"
                 className="text-lg"
+                // DYNAMIC-COLOR (sign-in colour from Colors.ts)
                 style={{ color: AUTH_CTA_LABEL }}
               >
                 Recover with email
@@ -97,6 +108,7 @@ function RecoverScreen() {
 
             <View
               className="h-14 w-full flex-row items-center justify-center gap-4 rounded-full border border-white/20 bg-white/10 px-4 opacity-50"
+              // MEASURED-LAYOUT (height shared by both pills)
               style={{ height: AUTH_CTA_HEIGHT }}
             >
               <Ionicons name="wallet-outline" size={22} color="#FFFFFF" />

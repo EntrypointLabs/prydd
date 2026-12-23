@@ -27,7 +27,11 @@ function LoginScreen() {
   const onRecover = () => router.push("/(auth)/recover");
 
   return (
-    <View className="flex-1" style={{ backgroundColor: AUTH_CANVAS }}>
+    <View
+      className="flex-1"
+      // DYNAMIC-COLOR (sign-in colour from Colors.ts)
+      style={{ backgroundColor: AUTH_CANVAS }}
+    >
       <AuthAtmosphere variant="hero" />
       <View className="flex-1 justify-between px-8 py-16">
         <View className="h-full flex-1 justify-center">
@@ -59,13 +63,15 @@ function LoginScreen() {
           <View className="gap-2.5">
             <HapticPressable
               onPress={onEmail}
-              className="h-14 w-full flex-row items-center justify-center gap-4 rounded-full px-4"
-              style={{ backgroundColor: AUTH_CTA, height: 56 }}
+              className="h-[56px] w-full flex-row items-center justify-center gap-4 rounded-full px-4"
+              // DYNAMIC-COLOR (sign-in colour from Colors.ts)
+              style={{ backgroundColor: AUTH_CTA }}
             >
               <Ionicons name="mail-outline" size={22} color={AUTH_CTA_LABEL} />
               <Typography
                 weight="600"
                 className="text-lg"
+                // DYNAMIC-COLOR (sign-in colour from Colors.ts)
                 style={{ color: AUTH_CTA_LABEL }}
               >
                 Continue with email
@@ -74,8 +80,7 @@ function LoginScreen() {
 
             <HapticPressable
               onPress={onRecover}
-              className="h-14 w-full flex-row items-center justify-center gap-3 rounded-full border border-white/20 bg-white/20 px-4"
-              style={{ height: 56 }}
+              className="h-[56px] w-full flex-row items-center justify-center gap-3 rounded-full border border-white/20 bg-white/20 px-4"
             >
               <Image
                 source={require("@/assets/icons/redo.png")}

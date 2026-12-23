@@ -47,6 +47,7 @@ export function SheetPanel({
         <EdgeFade edge="bottom" />
       </View>
       <View
+        // MEASURED-LAYOUT (useSheetScale and the safe-area inset)
         style={{ paddingHorizontal, paddingBottom: Math.max(bottom, pt(24)) }}
       >
         {footer}
@@ -64,6 +65,7 @@ function EdgeFade({ edge }: { edge: "top" | "bottom" }) {
     <View
       pointerEvents="none"
       className={cn("absolute inset-x-0", top ? "top-0" : "bottom-0")}
+      // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
       style={{ height: pt(top ? 16 : 24) }}
     >
       <Svg width="100%" height="100%">
@@ -94,6 +96,7 @@ export function Card({
   return (
     <RaisedSurface radius={pt(32)}>
       <View
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ padding: pt(MARGIN), paddingBottom: pt(strip ? 30 : MARGIN) }}
       >
         {children}
@@ -101,6 +104,7 @@ export function Card({
       {strip ? (
         <View
           className="flex-row items-center bg-foreground/[0.025]"
+          // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
           style={{
             height: pt(64),
             paddingLeft: pt(MARGIN),
@@ -123,7 +127,10 @@ export function CardTitle({
 }) {
   const { pt, text } = useSheetScale();
   return (
-    <View style={{ gap: pt(3) }}>
+    <View
+      // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
+      style={{ gap: pt(3) }}
+    >
       <Typography weight="600" style={text("title")}>
         {title}
       </Typography>
@@ -142,7 +149,10 @@ export function CardRule({ gap = 20 }: { gap?: number }) {
   const palette = usePalette();
   const { pt } = useSheetScale();
   return (
-    <View style={{ paddingVertical: pt(gap) }}>
+    <View
+      // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
+      style={{ paddingVertical: pt(gap) }}
+    >
       <Divider
         type="dashed"
         color={palette.fg(0.13)}
@@ -192,6 +202,7 @@ export function CopyRow({
       </Typography>
       <View
         className="flex-row items-center justify-between"
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ marginTop: pt(4), gap: pt(16) }}
       >
         <Typography weight="500" className="flex-1" style={text("body")}>

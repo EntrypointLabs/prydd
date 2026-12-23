@@ -79,6 +79,7 @@ export function BankLogo({
       {source ? (
         <Image
           source={source}
+          // MEASURED-LAYOUT (follows the size prop)
           style={{
             width: lg ? 40 : sm ? 26 : 32,
             height: lg ? 40 : sm ? 26 : 32,

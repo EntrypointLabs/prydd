@@ -90,6 +90,7 @@ function Row({
 
   return (
     <Animated.View
+      // REANIMATED-EXCEPTION + MEASURED-LAYOUT (row height shared with the wheel's maths)
       style={[{ height: ROW_HEIGHT, top: ROW_HEIGHT * 2 }, rowStyle]}
       className="absolute left-0 right-0 flex-row items-center"
     >
@@ -131,6 +132,7 @@ export function WordWheel() {
     const word = WORDS[OPENING_INDEX];
     return (
       <View
+        // MEASURED-LAYOUT (row height shared with the wheel's maths)
         style={{ height: ROW_HEIGHT }}
         className="flex-row items-center gap-4"
         accessible={false}
@@ -147,6 +149,7 @@ export function WordWheel() {
 
   return (
     <View
+      // MEASURED-LAYOUT (five rows tall)
       style={{ height: ROW_HEIGHT * 5 }}
       className="overflow-hidden"
       accessible={false}

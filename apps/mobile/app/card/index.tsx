@@ -52,6 +52,7 @@ export default function PryddCardScreen() {
             and is reached through "Learn more". */}
         <View
           className="px-5"
+          // MEASURED-LAYOUT (fills the measured viewport, inside the safe-area insets)
           style={{
             minHeight: viewport,
             paddingTop: insets.top + 8,
@@ -125,6 +126,7 @@ export default function PryddCardScreen() {
 
         <View
           className="gap-7 px-5 pt-6"
+          // MEASURED-LAYOUT (safe-area inset)
           style={{ paddingBottom: insets.bottom + 32 }}
         >
           {PRYDD_CARD_BENEFITS.map((benefit) => (

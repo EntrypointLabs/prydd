@@ -61,6 +61,7 @@ export function Illustration({
     return (
       <Image
         source={source}
+        // MEASURED-LAYOUT (size set by the caller)
         style={{ width: size, height: size }}
         contentFit="contain"
         accessibilityElementsHidden
@@ -73,6 +74,7 @@ export function Illustration({
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="items-center justify-center rounded-[36px] border border-dashed border-foreground/15 bg-foreground/[0.03]"
+      // MEASURED-LAYOUT (size set by the caller)
       style={{ width: size, height: size }}
     >
       <Ionicons

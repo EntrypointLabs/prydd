@@ -89,6 +89,7 @@ function Caption({
         "text-[26px] leading-[31px] tracking-[-0.6px]",
         ALIGN[align]
       )}
+      // DYNAMIC-COLOR (the page's own ink)
       style={{ color: world.ink }}
     >
       {withoutOrphan(children)}
@@ -109,6 +110,7 @@ function Note({
     <Typography
       weight="500"
       className={cn("text-[15px] leading-[21px]", ALIGN[align])}
+      // DYNAMIC-COLOR (the page's own ink, softened)
       style={{ color: soft(world) }}
     >
       {withoutOrphan(children)}
@@ -145,6 +147,7 @@ function Display({
       adjustsFontSizeToFit
       minimumFontScale={0.6}
       className={cn("uppercase", ALIGN[align])}
+      // DYNAMIC-COLOR + MEASURED-LAYOUT (ink set by the caller; type fitted to the room)
       style={{
         color,
         fontFamily: DISPLAY,
@@ -177,6 +180,7 @@ function Figure({
     <RollingText
       text={text}
       startAt={6}
+      // DYNAMIC-COLOR + MEASURED-LAYOUT (ink set by the caller; type fitted to the room)
       style={{
         color,
         fontFamily: DISPLAY,
@@ -202,6 +206,7 @@ function Facts({
       {facts.map((fact) => (
         <View key={fact.label} className={cn(center && "items-center")}>
           <Typography
+            // DYNAMIC-COLOR (the page's own ink; the display face has no Typography weight)
             style={{
               color: world.ink,
               fontFamily: DISPLAY,
@@ -251,7 +256,10 @@ function Art({
   return (
     <Enter step={step} from="small">
       <Animated.View style={drift as never}>
-        <View style={{ transform: [{ rotate: tilt }] }}>
+        <View
+          // MEASURED-LAYOUT (tilt set by the caller)
+          style={{ transform: [{ rotate: tilt }] }}
+        >
           <Illustration name={name} size={size} />
         </View>
       </Animated.View>
@@ -278,6 +286,7 @@ function IntroSlide({ world, year }: { world: World; year: number }) {
           <Typography
             accessibilityRole="header"
             className="mt-3 text-center uppercase"
+            // DYNAMIC-COLOR (the page's own ink; the display face has no Typography weight)
             style={{
               color: world.ink,
               fontFamily: DISPLAY,
@@ -353,6 +362,7 @@ function MovesSlide({
     <View className="flex-1 px-7 pt-6">
       <View
         className="absolute"
+        // MEASURED-LAYOUT (placed from the art's size, which follows the screen width)
         style={{ right: -art * 0.16, bottom: art * 0.06 }}
       >
         <Art name="convert" size={art} step={2} tilt="8deg" />
@@ -427,6 +437,7 @@ function MovedSlide({
         {slide.parts.map((part, index) => (
           <View
             key={part.label}
+            // MEASURED-LAYOUT + DYNAMIC-COLOR (each part's share; tints of the page's ink)
             style={{ flex: part.share, backgroundColor: tints[index % 3] }}
           />
         ))}
@@ -438,6 +449,7 @@ function MovedSlide({
               <View className="flex-row items-center gap-[10px]">
                 <View
                   className="size-[10px] rounded-full"
+                  // DYNAMIC-COLOR (tints of the page's ink)
                   style={{ backgroundColor: tints[index % 3] }}
                 />
                 <Note world={world}>{part.label}</Note>
@@ -445,6 +457,7 @@ function MovedSlide({
               <Typography
                 weight="700"
                 className="text-[17px] leading-[22px] tracking-[-0.3px]"
+                // DYNAMIC-COLOR (the page's own ink)
                 style={{ color: world.ink }}
               >
                 {part.value}
@@ -494,6 +507,7 @@ function RhythmSlide({
       <View>
         <View
           className="flex-row items-end"
+          // MEASURED-LAYOUT (a share of the screen height; the gap depends on how many bars)
           style={{ height: area, gap }}
           accessible
           accessibilityLabel={`${slide.headline} ${slide.caption}`}
@@ -525,12 +539,17 @@ function RhythmSlide({
             );
           })}
         </View>
-        <View className="mt-3 flex-row" style={{ gap }}>
+        <View
+          className="mt-3 flex-row"
+          // MEASURED-LAYOUT (the gap depends on how many bars)
+          style={{ gap }}
+        >
           {slide.bars.map((_, place) => (
             <View key={place} className="shrink-0 grow basis-0 items-center">
               <Typography
                 weight="700"
                 className="text-[12px] leading-[15px]"
+                // DYNAMIC-COLOR (the page's own ink, at full strength on the busiest bar)
                 style={{
                   color: place === slide.top ? world.ink : soft(world),
                 }}
@@ -590,7 +609,11 @@ function PeopleSlide({
   const art = Math.min(width * 0.9, 380);
   return (
     <View className="flex-1 justify-end px-7 pb-20">
-      <View className="absolute" style={{ left: -art * 0.2, top: art * 0.02 }}>
+      <View
+        className="absolute"
+        // MEASURED-LAYOUT (placed from the art's size, which follows the screen width)
+        style={{ left: -art * 0.2, top: art * 0.02 }}
+      >
         <Art name="group" size={art} tilt="-5deg" />
       </View>
       <View className="items-end">
@@ -661,17 +684,20 @@ function LogoPlate({
   return (
     <View
       className="items-center justify-center overflow-hidden rounded-full border border-black/10 bg-white"
+      // MEASURED-LAYOUT (the plate size the logo and the letters scale from)
       style={{ width: PLATE, height: PLATE }}
     >
       {source && !failed ? (
         <Image
           source={source}
+          // MEASURED-LAYOUT (scaled from the plate size)
           style={{ width: PLATE * 0.62, height: PLATE * 0.62 }}
           contentFit="contain"
           onError={() => setFailed(true)}
         />
       ) : (
         <Typography
+          // MEASURED-LAYOUT (scaled from the plate size; the display face has no Typography weight)
           style={{
             color: PLATE_INK,
             fontFamily: DISPLAY,
@@ -703,10 +729,7 @@ function BankSlide({
     <View className="flex-1 justify-center px-7">
       <View>
         <Enter step={0} from="small">
-          <View
-            className="aspect-[1.62] w-full justify-between rounded-[28px] bg-white p-5"
-            style={{ transform: [{ rotate: "-3deg" }] }}
-          >
+          <View className="aspect-[1.62] w-full -rotate-3 justify-between rounded-[28px] bg-white p-5">
             <LogoPlate source={logo} name={slide.headline} />
             <Display color={PLATE_INK} size={52} room={room - 44} lines={2}>
               {slide.headline}
@@ -753,10 +776,7 @@ function MerchantSlide({
     <View className="flex-1 justify-center px-7">
       <View>
         <Enter step={0} from="small">
-          <View
-            className="w-[72%] items-center rounded-[14px] bg-white px-5 pb-5 pt-6"
-            style={{ transform: [{ rotate: "-3deg" }] }}
-          >
+          <View className="w-[72%] -rotate-3 items-center rounded-[14px] bg-white px-5 pb-5 pt-6">
             <LogoPlate
               source={top?.logoUrl ? { uri: top.logoUrl } : null}
               name={slide.headline}
@@ -832,6 +852,7 @@ function TokenSlide({
     <View className="flex-1 items-center justify-center px-7">
       <View
         className="items-center justify-center"
+        // MEASURED-LAYOUT (scaled from the token size the ripples also use)
         style={{ width: TOKEN_SIZE * 2.2, height: TOKEN_SIZE * 2.2 }}
       >
         {[0, 1].map((ring) => {
@@ -978,6 +999,7 @@ export const WrappedShareCard = React.forwardRef<
       ref={ref}
       collapsable={false}
       className="w-full overflow-hidden rounded-[32px] px-6 pb-6 pt-6"
+      // DYNAMIC-COLOR (the card's own colour)
       style={{ backgroundColor: world.bg }}
     >
       {world.scene ? <Wash scene={world.scene} /> : null}
@@ -989,6 +1011,7 @@ export const WrappedShareCard = React.forwardRef<
           </Label>
         </View>
         <Typography
+          // DYNAMIC-COLOR (the card's own ink; the display face has no Typography weight)
           style={{
             color: world.ink,
             fontFamily: DISPLAY,
@@ -1020,6 +1043,7 @@ export const WrappedShareCard = React.forwardRef<
               "flex-row items-baseline justify-between py-[9px]",
               index > 0 && "border-t"
             )}
+            // DYNAMIC-COLOR (the card's own ink, faint)
             style={{ borderColor: `${world.ink}1F` }}
           >
             <Note world={world}>{row.label}</Note>
@@ -1027,6 +1051,7 @@ export const WrappedShareCard = React.forwardRef<
               weight="700"
               numberOfLines={1}
               className="max-w-[60%] text-[17px] leading-[22px] tracking-[-0.3px]"
+              // DYNAMIC-COLOR (the card's own ink)
               style={{ color: world.ink }}
             >
               {row.value}
@@ -1039,6 +1064,7 @@ export const WrappedShareCard = React.forwardRef<
         <Typography
           weight="500"
           className="text-[12px] leading-[16px]"
+          // DYNAMIC-COLOR (the card's own ink, softened)
           style={{ color: soft(world) }}
         >
           prydd.co
@@ -1059,6 +1085,7 @@ export function WrappedBackdrop({ world }: { world: World }) {
   return (
     <View
       className="absolute inset-0 overflow-hidden"
+      // DYNAMIC-COLOR (the page's own colour)
       style={{ backgroundColor: world.bg }}
     >
       {world.scene ? <Wash scene={world.scene} /> : null}

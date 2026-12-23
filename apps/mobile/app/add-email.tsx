@@ -322,14 +322,22 @@ function AddEmailScreen() {
       : "Sign out";
 
   return (
-    <View className="flex-1" style={{ backgroundColor: AUTH_CANVAS }}>
+    <View
+      className="flex-1"
+      // DYNAMIC-COLOR (sign-in colour from Colors.ts)
+      style={{ backgroundColor: AUTH_CANVAS }}
+    >
       <AuthAtmosphere variant="quiet" />
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         className="flex-1"
       >
         <View className="flex-1">
-          <View className="px-5" style={{ paddingTop: insets.top + 8 }}>
+          <View
+            className="px-5"
+            // MEASURED-LAYOUT (safe-area inset)
+            style={{ paddingTop: insets.top + 8 }}
+          >
             {step === "address" ? (
               <OnPhotoProvider value>
                 <GlassButton
@@ -371,6 +379,7 @@ function AddEmailScreen() {
 
           <View
             className="flex-1 justify-end px-8"
+            // MEASURED-LAYOUT (safe-area inset)
             style={{ paddingBottom: Math.max(insets.bottom, 16) + 24 }}
           >
             <Typography
@@ -452,6 +461,7 @@ function AddEmailScreen() {
                   "mt-6 h-14 items-center justify-center rounded-full px-4",
                   disabled && "opacity-50"
                 )}
+                // DYNAMIC-COLOR + MEASURED-LAYOUT (sign-in colour from Colors.ts; as tall as the email field)
                 style={{
                   backgroundColor: AUTH_CTA,
                   height: AUTH_CTA_HEIGHT,
@@ -463,6 +473,7 @@ function AddEmailScreen() {
                   <Typography
                     weight="600"
                     className="text-lg"
+                    // DYNAMIC-COLOR (sign-in colour from Colors.ts)
                     style={{ color: AUTH_CTA_LABEL }}
                   >
                     Send me a code
@@ -486,6 +497,7 @@ function AddEmailScreen() {
                     "h-14 w-full flex-row items-center justify-center gap-4 rounded-full px-4",
                     creatingPasskey && "opacity-50"
                   )}
+                  // DYNAMIC-COLOR + MEASURED-LAYOUT (sign-in colour from Colors.ts; as tall as the email field)
                   style={{
                     backgroundColor: AUTH_CTA,
                     height: AUTH_CTA_HEIGHT,
@@ -499,6 +511,7 @@ function AddEmailScreen() {
                   <Typography
                     weight="600"
                     className="text-lg"
+                    // DYNAMIC-COLOR (sign-in colour from Colors.ts)
                     style={{ color: AUTH_CTA_LABEL }}
                   >
                     {creatingPasskey ? "Waiting…" : "Use passkey"}
@@ -545,6 +558,7 @@ function AddEmailScreen() {
                   "h-14 w-full flex-row items-center justify-center gap-4 rounded-full px-4",
                   creatingPasskey && "opacity-50"
                 )}
+                // DYNAMIC-COLOR + MEASURED-LAYOUT (sign-in colour from Colors.ts; as tall as the email field)
                 style={{
                   backgroundColor: AUTH_CTA,
                   height: AUTH_CTA_HEIGHT,
@@ -558,6 +572,7 @@ function AddEmailScreen() {
                 <Typography
                   weight="600"
                   className="text-lg"
+                  // DYNAMIC-COLOR (sign-in colour from Colors.ts)
                   style={{ color: AUTH_CTA_LABEL }}
                 >
                   {creatingPasskey

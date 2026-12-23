@@ -204,7 +204,7 @@ export function EarnGuide({
               <Typography
                 accessibilityRole="header"
                 className="text-[34px] uppercase leading-[33px] tracking-[-1px] text-ink"
-                // The wordmark face has no Typography weight.
+                // NO-CLASSNAME (the wordmark face has no Typography weight)
                 style={{ fontFamily: "Montserrat_900Black" }}
               >
                 {page.title}

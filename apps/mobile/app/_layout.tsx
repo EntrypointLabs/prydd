@@ -414,7 +414,7 @@ function RootLayout() {
     <PrivyAppShell>
       <QueryClientProvider client={queryClient}>
         <ReactQueryFocusBridge />
-        <GestureHandlerRootView style={{ flex: 1 }}>
+        <GestureHandlerRootView>
           <ThemedRoot>
             <AppearanceProvider>
               <AuthProvider>

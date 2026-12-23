@@ -35,6 +35,7 @@ export function ScreenLayout({
     return (
       <View
         className="flex-1"
+        // MEASURED-LAYOUT (safe-area insets, under the pane header)
         style={{
           paddingTop: insets.top + PANE_HEADER,
           paddingBottom: insets.bottom,

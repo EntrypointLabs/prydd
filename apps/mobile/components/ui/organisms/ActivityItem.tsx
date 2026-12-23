@@ -466,7 +466,10 @@ export function SwapMarks({
 }) {
   const box = Math.round(size * 1.54);
   return (
-    <View style={{ width: box, height: box }}>
+    <View
+      // MEASURED-LAYOUT (sized from the caller's mark size)
+      style={{ width: box, height: box }}
+    >
       <View className="absolute left-0 top-0">
         <TokenMark
           mint={swap.pay.mint}
@@ -824,6 +827,7 @@ export function AccountEventMark({
   return (
     <Image
       source={source}
+      // MEASURED-LAYOUT (size set by the caller)
       style={{ width: size, height: size }}
       resizeMode="contain"
       accessibilityIgnoresInvertColors
