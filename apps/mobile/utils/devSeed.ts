@@ -672,6 +672,46 @@ export function seedPendingChange(): StagedChange | null {
  * the demo shows the app as it is while the feature is switched off.
  */
 /**
+ * What `GET /notices` answers in demo mode: nothing, or one notice of the
+ * kind `EXPO_PUBLIC_SEED_NOTICE` names (`security` or `info`).
+ */
+export function seedNotices(): unknown {
+  const kind = process.env.EXPO_PUBLIC_SEED_NOTICE;
+  if (kind === "security") {
+    return [
+      {
+        id: "demo-security",
+        kind,
+        title: "Watch out for fake support",
+        subtitle: "Prydd never asks for your keys",
+        body: [
+          "People are posing as Prydd support on Telegram and WhatsApp and asking for recovery keys.",
+          "Nobody at Prydd will ever ask for a key, a code or a screen share. Anyone who does is not us.",
+          "If you shared anything, move your money to a new Account and tell us from Settings.",
+        ],
+        link: { label: "Read more", url: "https://prydd.co" },
+      },
+    ];
+  }
+  if (kind === "info") {
+    return [
+      {
+        id: "demo-info",
+        kind,
+        title: "Bank sends pause tonight",
+        subtitle: "11pm to 1am, for maintenance",
+        body: [
+          "Sends to Nigerian banks pause from 11pm to 1am tonight while our partner does maintenance.",
+          "Everything else works as usual, and your money stays where it is.",
+        ],
+        link: null,
+      },
+    ];
+  }
+  return [];
+}
+
+/**
  * The seeded Consumer's Wrapped. By default it is what a beta user has: a few
  * weeks of December. `EXPO_PUBLIC_SEED_WRAPPED` picks another case: `thin` is
  * someone who has only ever been paid, and `year` is a full twelve months.

@@ -146,6 +146,7 @@ const FULL_SCREEN_ROUTES = [
   "split-bill",
   "convert-price",
   "find-atm",
+  "notice/[id]",
   "add-naira",
   "verify-identity",
   "naira-limits",
