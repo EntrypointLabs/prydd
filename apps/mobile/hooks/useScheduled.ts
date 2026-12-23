@@ -20,11 +20,13 @@ import {
 import { IS_MAINNET } from "@/utils/cluster";
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { sendUntilAnswered } from "@/utils/scheduledRequests";
-import type { UnsignedRuns } from "@/utils/scheduled";
+import { openingFeeOf, type UnsignedRuns } from "@/utils/scheduled";
 
 const SENDING_POLL_MS = 10_000;
 /** The most closes one request takes. */
 const CLOSES_PER_REQUEST = 30;
+
+const FEE_PAYER = IS_MAINNET ? PRYDD_FEE_WALLET : null;
 
 export const SCHEDULES_KEY = ["scheduled-transfers"] as const;
 
@@ -60,6 +62,8 @@ export interface ReviewedPayment {
   mint: string;
   amountRaw: string;
   feeRaw: string;
+  /** What they agreed to pay once to open the recipient's account. */
+  openingFeeRaw: string;
   /** How many payments they were told this approves. */
   count: number;
 }
@@ -87,7 +91,10 @@ export function useScheduleSigning() {
       if (!wallet || !account) {
         return { status: "failed", reason: "Your Account is not ready yet." };
       }
-      if (prepared.feeRaw !== reviewed.feeRaw) {
+      if (
+        prepared.feeRaw !== reviewed.feeRaw ||
+        openingFeeOf(prepared.runs) > BigInt(reviewed.openingFeeRaw)
+      ) {
         return {
           status: "failed",
           reason: "The fee changed. Check it and try again.",
@@ -100,7 +107,7 @@ export function useScheduleSigning() {
         amountRaw: reviewed.amountRaw,
         feeRaw: reviewed.feeRaw,
         primarySigner: account.signers.primary,
-        feePayer: IS_MAINNET ? PRYDD_FEE_WALLET : null,
+        feePayer: FEE_PAYER,
       });
       if (mismatch) {
         Sentry.captureException(
@@ -176,7 +183,10 @@ export function useScheduleSigning() {
             const mismatch = checkNonceClose(
               close.unsignedTxBase64,
               account.address,
-              account.signers.primary
+              {
+                primarySigner: account.signers.primary,
+                feePayer: FEE_PAYER,
+              }
             );
             if (mismatch) throw new Error(`nonce close mismatch: ${mismatch}`);
             const { signedTransaction } = await provider.request({

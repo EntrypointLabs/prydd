@@ -6,7 +6,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
  * install. Neither opens by itself: an interruption nobody asked for is worse
  * than help that has to be found.
  */
-export type GuideId = "earn" | "home-tour";
+export type GuideId = "earn" | "home-tour" | `wrapped-${number}`;
 
 const key = (id: GuideId) => `guide.seen.${id}`;
 const known = new Map<GuideId, boolean>();

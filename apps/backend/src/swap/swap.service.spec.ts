@@ -110,6 +110,7 @@ function setUp({
   heldByJars,
   signsApart = false,
   recordFails = false,
+  priced = () => 1_440_000_000n,
 }: {
   env?: Record<string, unknown>;
   allowed?: PublicKey[];
@@ -127,6 +128,8 @@ function setUp({
   signsApart?: boolean;
   /** Whether saving the swap's label fails. */
   recordFails?: boolean;
+  /** What each amount in buys, for tests where the amount matters. */
+  priced?: (inputMint: string, amountIn: bigint) => bigint;
 } = {}) {
   const values: Record<string, unknown> = {
     SOLANA_CLUSTER: 'mainnet',
@@ -172,7 +175,10 @@ function setUp({
         inputMint: params.inputMint,
         outputMint: params.outputMint,
         amountInRaw: params.amountInRaw,
-        amountOutRaw: '1440000000',
+        amountOutRaw: priced(
+          params.inputMint,
+          BigInt(params.amountInRaw),
+        ).toString(),
         slippageBps: params.slippageBps,
         venue,
         venues: [venue],
@@ -549,6 +555,68 @@ describe('SwapService', () => {
     await expect(
       service.prepare('consumer', quote.quoteId),
     ).rejects.toBeInstanceOf(SwapQuoteExpiredError);
+  });
+
+  describe('asked for what to receive', () => {
+    const SOL_PRICE = 150n;
+    /** 150 USDC to the SOL, 0.3% worse in each direction, worse with size. */
+    const market = (inputMint: string, amountIn: bigint) => {
+      const even =
+        inputMint === USDC.toBase58()
+          ? (amountIn * 1_000n) / SOL_PRICE
+          : (amountIn * SOL_PRICE) / 1_000n;
+      return (even * 9_970n) / 10_000n;
+    };
+    const wanted = 1_000_000_000n;
+    const buyOneSol = {
+      inputMint: USDC.toBase58(),
+      outputMint: WRAPPED_SOL_MINT.toBase58(),
+      receiveRaw: wanted.toString(),
+    };
+
+    it('pays enough that the least it can settle at covers the amount', async () => {
+      const { service } = setUp({ priced: market });
+      const quote = await service.quote('consumer', buyOneSol);
+      expect(BigInt(quote.minAmountOutRaw)).toBeGreaterThanOrEqual(wanted);
+      expect(BigInt(quote.minAmountOutRaw)).toBeLessThan(
+        (wanted * 101n) / 100n,
+      );
+      expect(BigInt(quote.amountInRaw)).toBeGreaterThan(150_000_000n);
+      expect(BigInt(quote.amountInRaw)).toBeLessThan(152_500_000n);
+    });
+
+    it('covers the fee as well when one is charged', async () => {
+      const { service } = setUp({ priced: market });
+      const quote = await service.quote('consumer', {
+        inputMint: WRAPPED_SOL_MINT.toBase58(),
+        outputMint: USDC.toBase58(),
+        receiveRaw: '50000000',
+        fee: true,
+      });
+      expect(quote.feeRaw).toBeDefined();
+      expect(
+        BigInt(quote.minAmountOutRaw) - BigInt(quote.feeRaw!),
+      ).toBeGreaterThanOrEqual(50_000_000n);
+    });
+
+    it('prepares the swap it priced', async () => {
+      const { service } = setUp({ priced: market });
+      const quote = await service.quote('consumer', buyOneSol);
+      const { unsignedTxBase64 } = await service.prepare(
+        'consumer',
+        quote.quoteId,
+      );
+      expect(
+        describeTransaction(unsignedTxBase64, { addresses }),
+      ).toMatchObject({ kind: 'swap', amountIn: BigInt(quote.amountInRaw) });
+    });
+
+    it('quotes nothing when no amount buys it', async () => {
+      const { service } = setUp({ priced: () => 1_000n });
+      await expect(service.quote('consumer', buyOneSol)).rejects.toBeInstanceOf(
+        NoSwapRouteError,
+      );
+    });
   });
 
   describe('the swap fee', () => {

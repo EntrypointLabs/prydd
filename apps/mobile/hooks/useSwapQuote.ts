@@ -4,6 +4,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 
 import { apiClient } from "@/utils/apiClient";
 import { isSwapQuoteExpired, type SwapQuote } from "@/utils/swap";
+import type { SwapSide } from "@/utils/swapPair";
 import { bindSwapQuote } from "@/utils/swapTerms";
 
 /** Long enough that a keypad tap does not fire a request per digit. */
@@ -18,7 +19,10 @@ const REFETCH_MS = 12_000;
 interface Params {
   inputMint: string;
   outputMint: string;
+  /** On the side `fixed` names: what is paid, or what is received. */
   amountRaw: string;
+  /** Which side of the swap the amount is for. */
+  fixed?: SwapSide;
   enabled: boolean;
   /** Price the swap with Prydd's fee, as a swap about to be made is. */
   fee?: boolean;
@@ -36,6 +40,7 @@ export function useSwapQuote({
   inputMint,
   outputMint,
   amountRaw,
+  fixed = "pay",
   enabled,
   fee = false,
 }: Params): SwapQuoteState {
@@ -43,13 +48,15 @@ export function useSwapQuote({
   const active = enabled && debouncedAmount !== "0" && debouncedAmount !== "";
 
   const query = useQuery({
-    queryKey: ["swapQuote", inputMint, outputMint, debouncedAmount, fee],
+    queryKey: ["swapQuote", inputMint, outputMint, debouncedAmount, fixed, fee],
     enabled: active,
     queryFn: async ({ signal }): Promise<SwapQuote> => {
       const request = {
         inputMint,
         outputMint,
-        amountRaw: debouncedAmount,
+        ...(fixed === "receive"
+          ? { receiveRaw: debouncedAmount }
+          : { amountRaw: debouncedAmount }),
         // Asked alongside the fee by every build that can check a member's
         // rate; the server charges it only to members.
         ...(fee ? { fee, plusFee: true } : {}),
@@ -75,7 +82,7 @@ export function useSwapQuote({
   const current =
     query.data &&
     amountRaw === debouncedAmount &&
-    query.data.amountInRaw === amountRaw &&
+    (fixed === "receive" || query.data.amountInRaw === amountRaw) &&
     query.data.inputMint === inputMint &&
     query.data.outputMint === outputMint;
   const quote = current ? query.data : null;

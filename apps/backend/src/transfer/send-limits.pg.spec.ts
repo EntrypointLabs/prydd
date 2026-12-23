@@ -179,6 +179,35 @@ describePg('SendLimitsService (Postgres)', () => {
     await expect(send('ada')).resolves.toBeUndefined();
   });
 
+  const open = (setupIntentId: string) =>
+    service.reserveOpening('ada', {
+      intentId: `opening-${++n}`,
+      destination: 'fresh',
+      setupIntentId,
+    });
+
+  it('counts every account a schedule opens, the setup standing for one', async () => {
+    await send('ada', true, 'fresh', 'setup');
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++)
+      await open('setup');
+    await expect(open('setup')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+    await aMomentLater();
+    await expect(send('ada')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+  });
+
+  it('gives no opening to a setup that did not count one', async () => {
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await aMomentLater();
+    await send('ada', false, 'fresh', 'setup');
+    await expect(open('setup')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+  });
+
   it('stops one person opening more nonces than a day allows', async () => {
     const schedule = (nonces: number, userId = 'ada') =>
       service.reserve(userId, {

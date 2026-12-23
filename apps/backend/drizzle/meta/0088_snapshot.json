@@ -4766,6 +4766,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "opening_fee_raw": {
+          "name": "opening_fee_raw",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "rent_reclaimed_at": {
           "name": "rent_reclaimed_at",
           "type": "timestamp with time zone",

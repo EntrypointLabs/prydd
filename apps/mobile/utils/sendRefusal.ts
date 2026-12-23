@@ -6,6 +6,7 @@ const REFUSALS = new Set([
   "DAILY_SEND_LIMIT",
   "NEW_RECIPIENT_LIMIT",
   "SCHEDULE_LIMIT",
+  "PRICE_UNAVAILABLE",
 ]);
 
 /** The backend's own sentence, when it refused to pay for a transaction. */

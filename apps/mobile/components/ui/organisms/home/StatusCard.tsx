@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/atoms/StatusIllustration";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { PlusCard } from "@/components/plus/PlusCard";
+import { PryddTree } from "@/components/wrapped/PryddTree";
+import { FESTIVE } from "@/components/wrapped/worlds";
 import { cn } from "@/utils/cn";
 
 /** The illustration's own proportions, 240 by 160. */
@@ -23,10 +25,30 @@ const ART_WIDTH = 88;
 export const STATUS_CARD_HEIGHT = 80;
 
 /** Each scene's wash, light to deep, so pages read apart as they swipe past. */
-type StatusArt = StatusScene | "name" | "invite" | "convert" | "plus";
+export type StatusArt =
+  | StatusScene
+  | "name"
+  | "invite"
+  | "convert"
+  | "risk"
+  | "error"
+  | "plus"
+  | "wrapped";
 
 /** Plus is the one dark banner, in the black it wears everywhere else. */
-const DARK: ReadonlySet<StatusArt> = new Set(["plus"]);
+const DARK: ReadonlySet<StatusArt> = new Set(["plus", "wrapped"]);
+
+/** Snow behind the Wrapped banner's tree: place and size, in the card's points. */
+const SNOW: readonly [number, number, number][] = [
+  [8, 14, 2],
+  [30, 58, 1.5],
+  [52, 22, 2.5],
+  [70, 66, 1.5],
+  [84, 10, 2],
+  [18, 40, 1.5],
+  [62, 44, 2],
+  [40, 8, 1.5],
+];
 
 const WASH: Record<StatusArt, [string, string, string]> = {
   "empty-account": ["#E3E9ED", "#D3DDE3", "#C3D1D9"],
@@ -39,7 +61,10 @@ const WASH: Record<StatusArt, [string, string, string]> = {
   name: ["#F5E7DA", "#EEDAC6", "#E5C9AD"],
   invite: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   convert: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
+  risk: ["#F8ECD2", "#F3DDB0", "#ECCB88"],
+  error: ["#E3E8F7", "#CDD6F0", "#B7C4E8"],
   plus: ["#3A3A3F", "#1F1F23", "#111114"],
+  wrapped: ["#17171A", "#0E0E10", "#060607"],
 };
 
 export interface StatusCardProps {
@@ -94,7 +119,30 @@ export function StatusCardFace({
             <PlusCard width={64} />
           </View>
         </View>
-      ) : art === "name" || art === "invite" || art === "convert" ? (
+      ) : art === "wrapped" ? (
+        <View
+          className="items-center justify-center"
+          style={{ width: ART_WIDTH, height: STATUS_CARD_HEIGHT }}
+        >
+          {SNOW.map(([left, top, size], index) => (
+            <View
+              key={index}
+              className="absolute rounded-full bg-white/50"
+              style={{ left, top, width: size, height: size }}
+            />
+          ))}
+          <PryddTree
+            width={46}
+            color="#FFFFFF"
+            star={FESTIVE[1]}
+            lights={FESTIVE}
+          />
+        </View>
+      ) : art === "name" ||
+        art === "invite" ||
+        art === "convert" ||
+        art === "risk" ||
+        art === "error" ? (
         <Illustration name={art} size={ART_WIDTH} />
       ) : (
         <StatusIllustration scene={art} width={ART_WIDTH} />

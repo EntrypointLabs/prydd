@@ -2570,6 +2570,8 @@ export const scheduledTransferRuns = pgTable(
     failureReason: text('failure_reason', {
       enum: ['insufficient_balance', 'refused', 'signer_changed'],
     }),
+    /** Paid by the run that opens the recipient's token account. */
+    openingFeeRaw: text('opening_fee_raw'),
     /** When the nonce's rent came back to the fee payer. */
     rentReclaimedAt: timestamp('rent_reclaimed_at', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),

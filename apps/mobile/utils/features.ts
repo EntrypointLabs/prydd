@@ -9,6 +9,7 @@ export const ServerFeaturesSchema = z
     earnDeposits: z.boolean(),
     hideMyWallet: z.boolean(),
     guideNudges: z.boolean(),
+    wrapped: z.boolean(),
   })
   .partial();
 export type ServerFeatures = z.infer<typeof ServerFeaturesSchema>;

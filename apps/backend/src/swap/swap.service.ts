@@ -19,6 +19,7 @@ import {
   describeTransaction,
   JUPITER_PROGRAM_ID,
   minimumAmountOut,
+  quoteCovering,
   PLUS_SWAP_FEE_BPS,
   ROUTE_TERMS_UNREADABLE,
   SWAP_FEE_BPS,
@@ -101,6 +102,16 @@ const MAX_QUOTE_ATTEMPTS = 5;
  * quote from one of those is a price nobody can take.
  */
 const PRICE_ALREADY_GONE = 'the venue no longer pays the price it quoted';
+
+/**
+ * How many times the amount paid is resized while looking for one that buys
+ * what was asked for. A price moves with size, so the first guess is off by
+ * the spread and the second by almost nothing.
+ */
+const MAX_RESIZES = 3;
+
+/** The furthest past the amount asked for a swap may be sized, in basis points. */
+const OVERSHOOT_BPS = 100n;
 
 /** Refusals that are about the venues on a route, so other venues may pass. */
 const VENUE_REFUSALS = new Set([
@@ -218,11 +229,7 @@ export class SwapService {
       let price: SwapPrice;
       let route: SwapRoute | undefined;
       try {
-        price = await this.provider.quote({
-          inputMint: request.inputMint,
-          outputMint: request.outputMint,
-          amountInRaw: request.amountRaw,
-          slippageBps: SLIPPAGE_BPS,
+        price = await this.priceFor(request, charged ? feeBps : 0n, {
           directOnly,
           excludeVenues: [...avoid],
         });
@@ -234,7 +241,7 @@ export class SwapService {
         continue;
       }
       // An exact-in quote for another amount is another trade.
-      if (price.amountInRaw !== request.amountRaw) break;
+      if (request.amountRaw && price.amountInRaw !== request.amountRaw) break;
       const feeRaw = charged ? feeOn(price, feeBps) : 0n;
       const feePayment =
         feeRaw > 0n ? await this.feePayment(price, feeRaw) : undefined;
@@ -303,6 +310,55 @@ export class SwapService {
       };
     }
     throw new NoSwapRouteError(refusal);
+  }
+
+  /**
+   * A price for the side of the swap that was asked for.
+   *
+   * Asked for what to receive, this still prices an exact amount in, sized so
+   * that the least the swap can settle at covers the amount asked for. Every
+   * venue takes an exact amount in and few take an exact amount out, and the
+   * signing device reads only the former.
+   */
+  private async priceFor(
+    request: SwapQuoteRequest,
+    feeBps: bigint,
+    route: { directOnly: boolean; excludeVenues: string[] },
+  ): Promise<SwapPrice> {
+    const quote = (amountInRaw: string) =>
+      this.provider.quote({
+        inputMint: request.inputMint,
+        outputMint: request.outputMint,
+        amountInRaw,
+        slippageBps: SLIPPAGE_BPS,
+        ...route,
+      });
+    if (request.receiveRaw === undefined) return quote(request.amountRaw);
+
+    const needed = quoteCovering(
+      BigInt(request.receiveRaw),
+      SLIPPAGE_BPS,
+      feeBps,
+    );
+    const most = needed + (needed * OVERSHOOT_BPS) / 10_000n + 1n;
+    // Selling what is wanted says roughly what buying it costs.
+    const reverse = await this.provider.quote({
+      inputMint: request.outputMint,
+      outputMint: request.inputMint,
+      amountInRaw: needed.toString(),
+      slippageBps: SLIPPAGE_BPS,
+    });
+    let amountIn = BigInt(reverse.amountOutRaw);
+    for (let resize = 0; resize <= MAX_RESIZES && amountIn > 0n; resize++) {
+      const price = await quote(amountIn.toString());
+      const out = BigInt(price.amountOutRaw);
+      if (out >= needed && out <= most) return price;
+      if (out <= 0n) break;
+      // Aimed a hair past the target, so rounding and a small price move do
+      // not leave it just short again.
+      amountIn = (amountIn * needed * 10_005n) / (out * 10_000n) + 1n;
+    }
+    throw new NoSwapRouteError('No amount in buys exactly that much');
   }
 
   async prepare(

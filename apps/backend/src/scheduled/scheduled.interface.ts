@@ -98,6 +98,16 @@ export interface ScheduledChain {
   /** Adds the fee payer's signature, unless it is already there. */
   complete(signedTxBase64: string): Promise<CompletedRun>;
 
+  /**
+   * Opens `owner`'s token account at the fee payer's cost, if there is none.
+   * `reserve` is called just before any SOL is spent, and refuses by throwing.
+   */
+  openTokenAccount(
+    mint: string,
+    owner: string,
+    reserve: () => Promise<void>,
+  ): Promise<void>;
+
   /** Simulates, and only then broadcasts. */
   broadcast(completeTxBase64: string): Promise<BroadcastResult>;
 
@@ -110,7 +120,4 @@ export interface ScheduledChain {
 
   /** Broadcasts a close the primary signer signed. True once it confirms. */
   close(signedTxBase64: string): Promise<boolean>;
-
-  /** Opens the fee payer's token account for a mint the fee is paid in. */
-  ensureFeeAccount(mint: string): Promise<void>;
 }
