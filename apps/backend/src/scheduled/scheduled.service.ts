@@ -232,12 +232,12 @@ export class ScheduledTransfersService {
       feeRaw,
     });
     const scheduleId = createId();
-    // A repeat counts as the costly kind: its run of nonces ties up as much
-    // rent as the token accounts that limit is there to bound.
+    const sequences = sequencesFrom(0, req.repeat);
     await this.limits.reserve(userId, {
       intentId: `scheduled:${scheduleId}`,
       destination: req.toAddress,
-      opensAccount: built.opensAccount || req.repeat !== 'once',
+      opensAccount: built.opensAccount,
+      nonces: sequences.length,
     });
     if (req.mint !== WRAPPED_SOL_MINT.toBase58() && BigInt(feeRaw) > 0n) {
       await this.chain.ensureFeeAccount(req.mint);
@@ -263,14 +263,18 @@ export class ScheduledTransfersService {
             timeZone: req.timeZone,
           })
           .returning();
-        const sequences = sequencesFrom(0, req.repeat);
         return {
           schedule,
           claimed: await this.claimForPreparation(tx, schedule, sequences, []),
         };
       },
     );
-    const runs = await this.prepareRuns(schedule, built, claimed);
+    const runs = await this.prepareRuns(
+      schedule,
+      built,
+      claimed,
+      sequences.length,
+    );
     return { scheduleId, feeRaw, runs };
   }
 
@@ -342,10 +346,23 @@ export class ScheduledTransfersService {
       decimals: schedule.decimals!,
       feeRaw,
     });
+    const kept = await this.chain.usableNonces(
+      runs.flatMap((run) =>
+        run.status !== 'cancelled' &&
+        plan.sequences.includes(run.sequence) &&
+        run.nonceAddress &&
+        !run.rentReclaimedAt
+          ? [run.nonceAddress]
+          : [],
+      ),
+      built.primarySigner,
+    );
+    const nonces = plan.sequences.length - kept.length;
     await this.limits.reserve(userId, {
       intentId: `scheduled:${schedule.id}:${createId()}`,
       destination: schedule.toAddress!,
       opensAccount: false,
+      nonces,
     });
     // A run abandoned before it was signed is about to get another nonce, so
     // the rent in its first one has to come back while its address is known.
@@ -370,7 +387,7 @@ export class ScheduledTransfersService {
       }
       return this.claimForPreparation(tx, locked, plan.sequences, now);
     });
-    const prepared = await this.prepareRuns(schedule, built, claimed);
+    const prepared = await this.prepareRuns(schedule, built, claimed, nonces);
     return { scheduleId, feeRaw, runs: prepared };
   }
 
@@ -468,11 +485,15 @@ export class ScheduledTransfersService {
    * A run that already has a usable nonce keeps it. Whatever was signed on it
    * before then shares one nonce with what is signed now, so at most one of
    * the two can ever land.
+   *
+   * Opens no more than `allowed` nonces, the number counted against the send
+   * limits: a nonce the Consumer closes meanwhile is not replaced for free.
    */
   private async prepareRuns(
     schedule: ScheduleRow,
     built: BuiltSpend,
     claimed: RunRow[],
+    allowed: number,
   ): Promise<UnsignedRun[]> {
     const nonces = new Map<string, OpenedNonce>();
     const known = claimed.filter((run) => run.nonceAddress);
@@ -487,6 +508,7 @@ export class ScheduledTransfersService {
       }
     }
     const without = claimed.filter((run) => !nonces.has(run.id));
+    if (without.length > allowed) throw stillPreparing();
     if (without.length > 0) {
       const opened = await this.chain.openNonces(
         without.length,
