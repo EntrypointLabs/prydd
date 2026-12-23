@@ -14,6 +14,7 @@ import {
   formatNaira,
   type RampDetails,
 } from "@/utils/ramp";
+import { isConversion, type NamedAccountEntry } from "@/utils/named-account";
 
 /**
  * Canonical, presentation-ready shape for a single transfer as the Activity
@@ -25,11 +26,11 @@ export interface ActivityEntry {
   direction: "send" | "receive";
   status: "pending" | "confirmed" | "failed";
   // A plain send/receive, a settled merchant Payment, a non-money account
-  // event, or a Payment still waiting on this phone. The first two are
-  // lowercase matching the backend transfer_kind wire literal; "security" and
-  // "awaiting" are client-side only, since CONTEXT.md defines Activity as
-  // covering non-money events too.
-  kind: "transfer" | "payment" | "security" | "awaiting";
+  // event, a Payment still waiting on this phone, or naira moving through the
+  // Consumer's own bank account. The first two are lowercase matching the
+  // backend transfer_kind wire literal; the rest are client-side only, since
+  // CONTEXT.md defines Activity as covering non-money events too.
+  kind: "transfer" | "payment" | "security" | "awaiting" | "naira";
   /**
    * One side of the Consumer's own swap. Still a transfer, with a direction
    * and an amount, but the other party is a trading venue: showing its
@@ -107,6 +108,8 @@ export interface ActivityEntry {
   feeRaw?: string | null;
   /** The naira order behind this transfer, when it was a deposit or bank send. */
   ramp?: RampDetails | null;
+  /** Set only on `naira` entries: the bank payment this row stands for. */
+  naira?: NamedAccountEntry;
   createdAt: string;
   confirmedAt: string | null;
 }
@@ -644,6 +647,15 @@ export function statusLabel(entry: ActivityEntry): string {
   if (entry.kind === "awaiting") {
     return "Needs your approval";
   }
+  if (entry.naira) {
+    if (entry.naira.status === "reversed") return "Returned";
+    if (entry.status === "failed") return "Failed";
+    if (isConversion(entry.naira))
+      return entry.status === "pending" ? "Converting…" : "Moved to dollars";
+    if (entry.direction === "send")
+      return entry.status === "pending" ? "Sending…" : "Sent";
+    return entry.status === "pending" ? "On its way" : "Received";
+  }
   if (entry.kind === "payment") {
     if (entry.status === "pending") return "Paying…";
     if (entry.status === "failed") return "Failed";
@@ -757,6 +769,43 @@ export function awaitingPaymentActivityEntry(
     // computed here would move on every render and drift between the row's
     // sort position and the day it is filed under.
     createdAt: payment.deferredAt,
+    confirmedAt: null,
+  };
+}
+
+const NAIRA_STATUS: Record<
+  NamedAccountEntry["status"],
+  ActivityEntry["status"]
+> = {
+  pending: "pending",
+  successful: "confirmed",
+  failed: "failed",
+  reversed: "failed",
+};
+
+/**
+ * Naira that moved through the Consumer's own bank account. None of it is on
+ * chain, so it never arrives as a transfer.
+ */
+export function nairaActivityEntry(
+  naira: NamedAccountEntry,
+  selfAddress: string
+): ActivityEntry {
+  return {
+    id: `naira:${naira.id}`,
+    direction: naira.direction === "credit" ? "receive" : "send",
+    status: NAIRA_STATUS[naira.status],
+    kind: "naira",
+    naira,
+    merchantName: null,
+    mint: "",
+    amountRaw: "0",
+    decimals: 0,
+    self: selfAddress,
+    counterparty: "",
+    signature: null,
+    memo: null,
+    createdAt: naira.occurredAt,
     confirmedAt: null,
   };
 }
