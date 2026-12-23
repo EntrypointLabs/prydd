@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Image } from "expo-image";
+import { Image, type ImageSource } from "expo-image";
 import { useIsFocused } from "expo-router";
 import Animated, {
   Easing,
@@ -12,6 +12,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import Svg, {
+  Circle,
+  ClipPath,
   Defs,
   FeGaussianBlur,
   Filter,
@@ -19,12 +21,12 @@ import Svg, {
   Image as SvgImage,
 } from "react-native-svg";
 
+import type { AccountMark } from "@/constants/accountMarks";
 import { cn } from "@/utils/cn";
-import { currencyFlagUrl } from "@/utils/currencies";
 
 // Measured frame by frame from Plasma's account pill, scaled to a 402pt screen.
-// The flags ride a circle whose centre sits to the right of the active flag,
-// so the next one rises from the lower right and the last leaves to the upper
+// The marks ride a circle whose centre sits to the right of the active one, so
+// the next one rises from the lower right and the last leaves to the upper
 // right; the pill's outline cuts both off.
 const TURN_EVERY_MS = 2000;
 const TURN_MS = 420;
@@ -37,12 +39,11 @@ const NEIGHBOUR_OPACITY = 0.67;
 const NEIGHBOUR_BLUR = 0.5;
 
 /**
- * The flag blurred inside a box 15% larger on every side, so the blur can
- * spread past the flag's edge. An SVG filter rather than expo-image's
- * blurRadius, which fills in the flag file's transparent corners and turns the
- * flag into a square.
+ * The mark blurred inside a box 15% larger on every side, so the blur can
+ * spread past its edge. An SVG filter rather than expo-image's blurRadius,
+ * which fills in a flag file's transparent corners and turns it into a square.
  */
-function SoftFlag({ uri }: { uri?: string }) {
+function SoftMark({ source }: { source: ImageSource | number }) {
   return (
     <View className="absolute -left-[15%] -top-[15%] h-[130%] w-[130%]">
       <Svg width="100%" height="100%" viewBox="0 0 130 130">
@@ -57,9 +58,19 @@ function SoftFlag({ uri }: { uri?: string }) {
           >
             <FeGaussianBlur stdDeviation={NEIGHBOUR_BLUR} />
           </Filter>
+          <ClipPath id="round">
+            <Circle cx={65} cy={65} r={50} />
+          </ClipPath>
         </Defs>
         <G filter="url(#soft)">
-          <SvgImage href={uri} x={15} y={15} width={100} height={100} />
+          <SvgImage
+            href={typeof source === "number" ? source : source.uri}
+            x={15}
+            y={15}
+            width={100}
+            height={100}
+            clipPath="url(#round)"
+          />
         </G>
       </Svg>
     </View>
@@ -67,16 +78,14 @@ function SoftFlag({ uri }: { uri?: string }) {
 }
 
 function Slot({
-  code,
+  source,
   slot,
   position,
 }: {
-  code: string;
+  source: ImageSource | number;
   slot: number;
   position: SharedValue<number>;
 }) {
-  const uri = currencyFlagUrl(code) ?? undefined;
-
   const placement = useAnimatedStyle(() => {
     const d = slot - position.value;
     const angle = d * SLOT_ANGLE;
@@ -94,7 +103,7 @@ function Slot({
     };
   });
 
-  // A flag sharpens as it reaches the centre. The soft copy underneath comes
+  // A mark sharpens as it reaches the centre. The soft copy underneath comes
   // in almost at once, so the pair never thins out mid-turn.
   const sharp = useAnimatedStyle(() => ({
     opacity: interpolate(
@@ -119,31 +128,31 @@ function Slot({
       style={[StyleSheet.absoluteFill, placement]}
     >
       <Animated.View style={[StyleSheet.absoluteFill, soft]}>
-        <SoftFlag uri={uri} />
+        <SoftMark source={source} />
       </Animated.View>
       <Animated.View style={[StyleSheet.absoluteFill, sharp]}>
-        <Image source={{ uri }} className="size-full rounded-full" />
+        <Image source={source} className="size-full rounded-full" />
       </Animated.View>
     </Animated.View>
   );
 }
 
 /**
- * Round currency flags that take turns at the centre, one every two seconds.
- * The wheel draws past its own box, so whatever holds it has to clip it. One
- * currency, or reduced motion, holds the first flag still.
+ * Round flags and logos that take turns at the centre, one every two seconds.
+ * The wheel draws past its own box, so whatever holds it has to clip it. A
+ * single mark, or reduced motion, holds the first one still.
  */
-export function FlagWheel({
-  codes,
+export function MarkWheel({
+  marks,
   className,
 }: {
-  codes: readonly string[];
-  /** Sets the size of the active flag. */
+  marks: readonly AccountMark[];
+  /** Sets the size of the active mark. */
   className?: string;
 }) {
   const reduceMotion = useReducedMotion();
   const focused = useIsFocused();
-  const turning = codes.length > 1 && !reduceMotion;
+  const turning = marks.length > 1 && !reduceMotion;
   const [turn, setTurn] = useState(0);
   const turnRef = useRef(0);
   const position = useSharedValue(0);
@@ -164,7 +173,7 @@ export function FlagWheel({
   if (!turning) {
     return (
       <Image
-        source={{ uri: currencyFlagUrl(codes[0]) ?? undefined }}
+        source={marks[0].source}
         className={cn("rounded-full bg-foreground/10", className)}
       />
     );
@@ -180,7 +189,9 @@ export function FlagWheel({
         <Slot
           key={slot}
           slot={slot}
-          code={codes[((slot % codes.length) + codes.length) % codes.length]}
+          source={
+            marks[((slot % marks.length) + marks.length) % marks.length].source
+          }
           position={position}
         />
       ))}

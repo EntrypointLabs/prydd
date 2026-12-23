@@ -19,6 +19,12 @@ import {
   rampOutcome,
   type RampOutcome,
 } from "@/utils/ramp";
+import {
+  isConversion,
+  paymentDollars,
+  paymentFee,
+  paymentNaira,
+} from "@/utils/named-account";
 import { formatRawAmount } from "@/utils/swap";
 import { describeToken } from "@/utils/tokens";
 
@@ -106,6 +112,51 @@ export function receiptContent(
     status: TRANSFER_STATUS[entry.status],
     reference: entry.signature ? shorten(entry.signature) : null,
   };
+
+  if (entry.naira) {
+    const { naira } = entry;
+    const party = naira.counterpartyName ?? "a bank account";
+    const dollars = paymentDollars(naira);
+    const shared = {
+      ...base,
+      status:
+        naira.status === "reversed"
+          ? ({ label: "Returned", tone: "done" } as const)
+          : base.status,
+    };
+    const fee = row("Bank fee", paymentFee(naira));
+    if (isConversion(naira)) {
+      return {
+        ...shared,
+        headline: settled ? "Moved to dollars" : "Naira to dollars",
+        amount: dollars ?? paymentNaira(naira),
+        type: "Conversion",
+        details: [
+          ...date,
+          ...row("Account", mine),
+          ...row("You converted", paymentNaira(naira)),
+          ...fee,
+        ],
+      };
+    }
+    const credit = naira.direction === "credit";
+    return {
+      ...shared,
+      headline: settled
+        ? `${credit ? "Received from" : "Sent to"} ${party}`
+        : `Bank transfer ${credit ? "from" : "to"} ${party}`,
+      amount: paymentNaira(naira),
+      type: "Bank transfer",
+      details: [
+        ...date,
+        ...row("From", credit ? naira.counterpartyName : mine),
+        ...row("To", credit ? mine : naira.counterpartyName),
+        ...row("Bank", naira.counterpartyBank),
+        ...row("Converted to", dollars),
+        ...fee,
+      ],
+    };
+  }
 
   if (entry.ramp) {
     const ramp = entry.ramp;

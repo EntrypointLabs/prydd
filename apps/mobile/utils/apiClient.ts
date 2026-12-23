@@ -25,6 +25,7 @@ import {
   BankAccountRecordSchema,
   type BankAccountInput,
 } from "@/utils/bank-accounts";
+import { NamedAccountViewSchema } from "@/utils/named-account";
 import {
   BankAccountNotFoundError,
   BankListSchema,
@@ -1076,6 +1077,42 @@ class BackendClient {
         auth: true,
         method: "POST",
         body: JSON.stringify(input),
+      })
+    );
+  }
+  async namedAccount() {
+    if (SEED_DEMO) return demoFiat.namedAccount();
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account", { auth: true })
+    );
+  }
+  async openNamedAccount(autoConvert: boolean) {
+    if (SEED_DEMO) return demoFiat.openNamedAccount(autoConvert);
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify({ autoConvert }),
+      })
+    );
+  }
+  async setNamedAccountAutoConvert(autoConvert: boolean) {
+    if (SEED_DEMO) return demoFiat.setNamedAccountAutoConvert(autoConvert);
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account", {
+        auth: true,
+        method: "PATCH",
+        body: JSON.stringify({ autoConvert }),
+      })
+    );
+  }
+  /** Turns all the naira in the account into dollars. */
+  async convertNamedAccount() {
+    if (SEED_DEMO) return demoFiat.convertNamedAccount();
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account/convert", {
+        auth: true,
+        method: "POST",
       })
     );
   }
