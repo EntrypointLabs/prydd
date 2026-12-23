@@ -30,6 +30,7 @@ const MAPPING: Record<
   xmark: "close",
   "square.and.arrow.up": "ios-share",
   "building.columns.fill": "account-balance",
+  "rectangle.portrait.on.rectangle.portrait": "content-copy",
 };
 
 export type IconSymbolName = string;

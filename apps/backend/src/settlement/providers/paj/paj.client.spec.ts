@@ -131,6 +131,102 @@ describe('PajClient', () => {
     );
   });
 
+  describe('virtual accounts', () => {
+    const account = {
+      externalUserId: 'ext_ada',
+      accountNumber: '9876543210',
+      accountName: 'JIT/ADA OBI',
+      bankName: 'Nombank MFB',
+      currency: 'NGN',
+      status: 'ENABLED',
+      balance: 4950,
+      availableBalance: 4950,
+      withdrawalFee: 25,
+      createdAt: '2026-12-15T09:12:44.000Z',
+    };
+
+    it('opens the account under the customer path', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(account),
+      });
+
+      await expect(makeClient().openVirtualAccount('ext/ada')).resolves.toEqual(
+        account,
+      );
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe(
+        'https://api.paj.test/pub/v2/customers/ext%2Fada/virtual-account',
+      );
+      expect(init.method).toBe('POST');
+    });
+
+    it('keeps a 409 as an error the caller can tell apart', async () => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve({ message: 'still opening' }),
+      });
+
+      await expect(
+        makeClient().openVirtualAccount('ext_ada'),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('reads a missing or closed account as null', async () => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 404,
+        json: () => Promise.resolve({}),
+      });
+
+      await expect(
+        makeClient().getVirtualAccount('ext_ada'),
+      ).resolves.toBeNull();
+    });
+
+    it('lists transactions by page and size', async () => {
+      const page = {
+        data: [
+          {
+            id: 'tx_1',
+            type: 'CREDIT',
+            status: 'SUCCESSFUL',
+            amount: 5000,
+            fee: 50,
+            currency: 'NGN',
+            counterparty: { accountName: 'JOHN DOE', bankName: 'GTBank' },
+            narration: 'rent',
+            time: '2026-12-14T11:02:31.000Z',
+          },
+        ],
+        total: 1,
+        page: 2,
+        size: 30,
+      };
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(page),
+      });
+
+      const list = await makeClient().listVirtualAccountTransactions(
+        'ext_ada',
+        {
+          page: 2,
+          size: 30,
+          from: new Date('2026-12-01T00:00:00.000Z'),
+          to: new Date('2026-12-22T10:00:00.000Z'),
+        },
+      );
+
+      expect(list.data[0]).toMatchObject({ id: 'tx_1', amount: 5000 });
+      const [listUrl] = fetchMock.mock.calls[0] as [string];
+      expect(listUrl).toBe(
+        'https://api.paj.test/pub/v2/customers/ext_ada/virtual-account/transactions?page=2&size=30&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-22T10%3A00%3A00.000Z',
+      );
+    });
+  });
+
   it('never calls PAJ without a key', async () => {
     await expect(makeClient({ PAJ_API_KEY: '' }).getRates()).rejects.toThrow(
       'PAJ_API_KEY is not configured',

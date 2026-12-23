@@ -10,7 +10,10 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { assertFreshTimestamp } from '../db/inbound-webhook-dedupe';
+import { PajClient } from '../settlement/providers/paj/paj.client';
 import { FiatService } from './fiat.service';
+import { NamedAccountsService } from './named-accounts/named-accounts.service';
 import { PaycrestClient } from './providers/paycrest/paycrest.client';
 import { FiatVerificationService } from './verification/verification.service';
 
@@ -43,7 +46,8 @@ function parse(raw: Buffer): Record<string, unknown> {
  * Paycrest proves itself with an HMAC signature. PAJ's deliveries are not
  * verified by signature yet (no usable secret from PAJ), so a deposit update
  * proves itself with the token in its per-order URL, and a KYC update by
- * naming a customer we already hold for that person.
+ * naming a customer we already hold for that person. Payments into a named
+ * account arrive on the API key's payment URL, which PAJ signs.
  */
 @Controller('webhooks/fiat')
 export class FiatWebhookController {
@@ -53,6 +57,8 @@ export class FiatWebhookController {
     private readonly fiat: FiatService,
     private readonly paycrest: PaycrestClient,
     private readonly verification: FiatVerificationService,
+    private readonly paj: PajClient,
+    private readonly namedAccounts: NamedAccountsService,
   ) {}
 
   @Post('paj/orders/:orderId/:token')
@@ -80,6 +86,25 @@ export class FiatWebhookController {
       return { ok: true, skipped: true };
     }
     const applied = await this.verification.applyHook({ externalUserId });
+    return { ok: true, ...(applied ? {} : { skipped: true }) };
+  }
+
+  /**
+   * PAJ's `paymentWebhookURL`. It carries named-account credits and
+   * withdrawal updates, and would also carry settled payments, which have no
+   * `event` and are not ours to act on. An error answers 500, so PAJ retries.
+   */
+  @Post('paj/payments')
+  @HttpCode(200)
+  async pajPayment(
+    @Req() req: RawRequest,
+    @Headers('x-paj-timestamp') timestamp: string | undefined,
+    @Headers('x-paj-signature') signature: string | undefined,
+  ) {
+    if (!req.rawBody) throw unauthorized();
+    this.paj.verifyWebhookSignature(req.rawBody, timestamp, signature);
+    assertFreshTimestamp(timestamp ?? '');
+    const applied = await this.namedAccounts.applyHook(parse(req.rawBody));
     return { ok: true, ...(applied ? {} : { skipped: true }) };
   }
 
