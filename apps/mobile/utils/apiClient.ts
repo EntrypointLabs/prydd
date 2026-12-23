@@ -19,6 +19,7 @@ import {
   BankAccountRecordSchema,
   type BankAccountInput,
 } from "@/utils/bank-accounts";
+import { NamedAccountViewSchema } from "@/utils/named-account";
 import {
   BankAccountNotFoundError,
   BankListSchema,
@@ -1065,6 +1066,42 @@ class BackendClient {
         auth: true,
         method: "POST",
         body: JSON.stringify(input),
+      })
+    );
+  }
+  async namedAccount() {
+    if (SEED_DEMO) return demoFiat.namedAccount();
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account", { auth: true })
+    );
+  }
+  async openNamedAccount(autoConvert: boolean) {
+    if (SEED_DEMO) return demoFiat.openNamedAccount(autoConvert);
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify({ autoConvert }),
+      })
+    );
+  }
+  async setNamedAccountAutoConvert(autoConvert: boolean) {
+    if (SEED_DEMO) return demoFiat.setNamedAccountAutoConvert(autoConvert);
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account", {
+        auth: true,
+        method: "PATCH",
+        body: JSON.stringify({ autoConvert }),
+      })
+    );
+  }
+  /** Turns all the naira in the account into dollars. */
+  async convertNamedAccount() {
+    if (SEED_DEMO) return demoFiat.convertNamedAccount();
+    return NamedAccountViewSchema.parse(
+      await this.request<unknown>("/fiat/named-account/convert", {
+        auth: true,
+        method: "POST",
       })
     );
   }
@@ -2512,13 +2549,15 @@ class BackendClient {
 
   /**
    * POST /swaps/quote: prices swapping one of the Account's assets for
-   * another. Native SOL is named by its wrapped mint.
+   * another. Native SOL is named by its wrapped mint. Asked for `receiveRaw`,
+   * it prices the amount to pay that is sure to buy that much.
    */
   async swapQuote(
     body: {
       inputMint: string;
       outputMint: string;
-      amountRaw: string;
+      amountRaw?: string;
+      receiveRaw?: string;
       /** Priced with room to pay its proceeds out in the same transaction. */
       payout?: boolean;
       /** Priced with Prydd's fee, which this build checks before signing. */

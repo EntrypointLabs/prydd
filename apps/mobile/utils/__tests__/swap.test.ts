@@ -1,4 +1,9 @@
-import { formatRawAmountShort, toAmountInput, toRawAmount } from "@/utils/swap";
+import {
+  formatRawAmountShort,
+  formatRawCost,
+  toAmountInput,
+  toRawAmount,
+} from "@/utils/swap";
 
 describe("toRawAmount", () => {
   it("turns a typed amount into the smallest unit exactly", () => {
@@ -48,5 +53,24 @@ describe("formatRawAmountShort", () => {
 
   it("shows a whole balance without a point", () => {
     expect(formatRawAmountShort("5000000", 6)).toBe("5");
+  });
+});
+
+describe("formatRawCost", () => {
+  it("rounds a cost up instead of understating it", () => {
+    expect(formatRawCost("50503776", 6)).toBe("50.5038");
+    expect(formatRawCost("50000000", 6)).toBe("50");
+    expect(formatRawCost("9999999999", 9)).toBe("10");
+  });
+
+  it("never shows a small cost as nothing", () => {
+    expect(formatRawCost("1234", 8)).toBe("0.00001234");
+    expect(formatRawCost("123456", 9)).toBe("0.0001235");
+    expect(formatRawCost("1", 9)).toBe("0.000000001");
+  });
+
+  it("handles nothing and tokens without decimals", () => {
+    expect(formatRawCost("0", 6)).toBe("0");
+    expect(formatRawCost("12", 0)).toBe("12");
   });
 });

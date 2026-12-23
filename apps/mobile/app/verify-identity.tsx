@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { TextInput, View } from "react-native";
-import { useNavigation, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -10,6 +10,8 @@ import { PillButton, Footnote } from "@/components/ui/kit";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
 import { ScreenVerificationCodeInput } from "@/components/ui/organisms";
+import { useModalFlow } from "@/contexts/ModalFlowContext";
+import { useOpenNamedAccount } from "@/hooks/useNamedAccount";
 import { useNow } from "@/hooks/useNow";
 import { usePalette } from "@/hooks/usePalette";
 import { apiClient } from "@/utils/apiClient";
@@ -39,12 +41,19 @@ type Step = "intro" | "bvn" | "code";
 /**
  * Lifts the naira limit with one BVN check. The BVN goes to our partner and
  * is never stored; the partner sends a code to the phone on the BVN record.
+ *
+ * Opened with `for=naira-account` it is the first step of opening a naira
+ * account, and passing the check opens the account without another tap.
  */
 export default function VerifyIdentityScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const palette = usePalette();
   const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ for?: string; autoConvert?: string }>();
+  const forAccount = params.for === "naira-account";
+  const { showAccountDetails } = useModalFlow();
+  const openAccount = useOpenNamedAccount();
   const status = useQuery({
     queryKey: ["fiat", "verification"],
     queryFn: () => apiClient.verification(),
@@ -99,6 +108,15 @@ export default function VerifyIdentityScreen() {
     });
     setResult(next);
     void queryClient.invalidateQueries({ queryKey: ["fiat"] });
+    if (forAccount && next.status === "verified") startAccount();
+  };
+
+  const startAccount = () => openAccount.mutate(params.autoConvert === "1");
+
+  const seeAccount = () => {
+    if (openAccount.isIdle || openAccount.isError) startAccount();
+    close();
+    showAccountDetails();
   };
 
   const run = async (work: () => Promise<void>) => {
@@ -149,6 +167,16 @@ export default function VerifyIdentityScreen() {
       setCodeSentAt(Date.now());
     });
 
+  if (current?.status === "verified" && forAccount) {
+    return (
+      <Result
+        art="verify"
+        title="You're verified"
+        body="Your naira account is opening now."
+        action={{ title: "See your account", onPress: seeAccount }}
+      />
+    );
+  }
   if (current?.status === "verified") {
     return (
       <Result
@@ -165,7 +193,11 @@ export default function VerifyIdentityScreen() {
         icon="hourglass-outline"
         tone="muted"
         title="We're checking your details"
-        body="This usually takes a few hours. Open this page again to see when it's done."
+        body={
+          forAccount
+            ? "This usually takes a few hours. Come back to Account details after that to open your account."
+            : "This usually takes a few hours. Open this page again to see when it's done."
+        }
         action={{ title: "Close", onPress: close }}
       />
     );
@@ -224,7 +256,9 @@ export default function VerifyIdentityScreen() {
           weight="700"
           className="mt-5 text-[32px] leading-[38px] tracking-[-0.8px] text-ink"
         >
-          Raise your naira limit
+          {forAccount
+            ? "Verify to open your account"
+            : "Raise your naira limit"}
         </Typography>
         <Typography
           weight="500"
@@ -233,32 +267,38 @@ export default function VerifyIdentityScreen() {
           One BVN check, about a minute.
         </Typography>
 
-        <View
-          accessible
-          accessibilityLabel={`From ${capBefore} to ${capAfter} a day`}
-          className="mt-8 rounded-[20px] bg-foreground/[0.04] px-5 py-5"
-        >
-          <Typography weight="500" className="text-[13px] text-foreground/50">
-            Add and send each day
-          </Typography>
-          <View className="mt-2 flex-row items-center gap-3">
-            <Typography
-              className="text-[20px] tabular-nums text-foreground/35"
-              style={DISPLAY}
-            >
-              {capBefore}
+        {forAccount ? null : (
+          <View
+            accessible
+            accessibilityLabel={`From ${capBefore} to ${capAfter} a day`}
+            className="mt-8 rounded-[20px] bg-foreground/[0.04] px-5 py-5"
+          >
+            <Typography weight="500" className="text-[13px] text-foreground/50">
+              Add and send each day
             </Typography>
-            <Ionicons name="arrow-forward" size={18} color={palette.fg(0.35)} />
-            <Typography
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              className="shrink text-[28px] tabular-nums tracking-[-0.6px] text-ink"
-              style={DISPLAY}
-            >
-              {capAfter}
-            </Typography>
+            <View className="mt-2 flex-row items-center gap-3">
+              <Typography
+                className="text-[20px] tabular-nums text-foreground/35"
+                style={DISPLAY}
+              >
+                {capBefore}
+              </Typography>
+              <Ionicons
+                name="arrow-forward"
+                size={18}
+                color={palette.fg(0.35)}
+              />
+              <Typography
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                className="shrink text-[28px] tabular-nums tracking-[-0.6px] text-ink"
+                style={DISPLAY}
+              >
+                {capAfter}
+              </Typography>
+            </View>
           </View>
-        </View>
+        )}
 
         <Typography
           accessibilityRole="header"
@@ -280,8 +320,12 @@ export default function VerifyIdentityScreen() {
           />
           <HowStep
             n={3}
-            title="Your limit goes up"
-            body="Usually straight away, sometimes after a short check."
+            title={forAccount ? "Your account opens" : "Your limit goes up"}
+            body={
+              forAccount
+                ? "In the name on your BVN, usually straight away."
+                : "Usually straight away, sometimes after a short check."
+            }
           />
         </View>
       </FeatureScreen>

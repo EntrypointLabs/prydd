@@ -129,3 +129,33 @@ describe("bindSwapQuote with a Plus member's fee", () => {
     expect(bindSwapQuote(asked, { ...standard, feeRaw: "20" })).toBeNull();
   });
 });
+
+describe("bindSwapQuote asked for an amount to receive", () => {
+  const asked = { inputMint: "sol", outputMint: "usdc", receiveRaw: "6931" };
+  const priced = { ...quoted, feeRaw: "34", feeTo: PRYDD_FEE_WALLET };
+
+  it("takes what is paid from the quote when its floor covers the amount", () => {
+    expect(bindSwapQuote({ ...asked, fee: true }, priced)).toMatchObject({
+      amountInRaw: "1000",
+      minReceiveAmountRaw: "6931",
+    });
+  });
+
+  it("refuses a quote that could settle short of the amount", () => {
+    expect(
+      bindSwapQuote({ ...asked, receiveRaw: "6932", fee: true }, priced)
+    ).toBeNull();
+  });
+
+  it("refuses a quote sized well past the amount", () => {
+    expect(
+      bindSwapQuote({ ...asked, receiveRaw: "6000", fee: true }, priced)
+    ).toBeNull();
+  });
+
+  it("refuses a quote that names nothing to pay", () => {
+    expect(
+      bindSwapQuote({ ...asked, fee: true }, { ...priced, amountInRaw: "0" })
+    ).toBeNull();
+  });
+});

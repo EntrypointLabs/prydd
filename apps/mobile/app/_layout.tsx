@@ -24,7 +24,8 @@ import {
 } from "@/contexts/AppearanceContext";
 import { usePalette } from "@/hooks/usePalette";
 import * as SystemUI from "expo-system-ui";
-import { ModalFlowProvider } from "@/contexts/ModalFlowContext";
+import { ModalFlowProvider, useModalFlow } from "@/contexts/ModalFlowContext";
+import { BankDetailsSheet } from "@/components/ui/organisms/modals/BankDetailsSheet";
 import { ToastProvider } from "@/contexts/ToastContext";
 import {
   BlurTargetProvider,
@@ -176,6 +177,11 @@ const RISE = {
   gestureEnabled: false,
 } as const;
 
+function AccountDetailsHost() {
+  const { accountDetailsRef } = useModalFlow();
+  return <BankDetailsSheet ref={accountDetailsRef} />;
+}
+
 function AuthLayout() {
   const segments = useSegments();
   const {
@@ -246,6 +252,7 @@ function AuthLayout() {
                 />
               </Stack>
             </BlurTargetHost>
+            <AccountDetailsHost />
             <StatusBar
               style={colorScheme === "dark" || onPhoto ? "light" : "dark"}
             />
