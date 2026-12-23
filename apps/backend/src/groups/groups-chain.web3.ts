@@ -226,7 +226,10 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
       const info = infos[i];
       balances.set(
         owner,
-        info ? unpackAccount(accounts[i], info, tokenProgram).amount : 0n,
+        // Anyone can send SOL to the address before the token account opens.
+        info?.owner.equals(tokenProgram)
+          ? unpackAccount(accounts[i], info, tokenProgram).amount
+          : 0n,
       );
     });
     return balances;

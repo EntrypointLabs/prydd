@@ -1,9 +1,15 @@
 import { ConfigService } from '@nestjs/config';
 import { getBase58Decoder } from '@solana/kit';
 import {
+  ACCOUNT_SIZE,
+  AccountLayout,
+  TOKEN_PROGRAM_ID,
+} from '@solana/spl-token';
+import {
   Keypair,
   PublicKey,
   SendTransactionError,
+  SystemProgram,
   TransactionExpiredBlockheightExceededError,
   TransactionMessage,
   VersionedTransaction,
@@ -30,6 +36,7 @@ const signed = Buffer.from(
 function chainWith(rpc: {
   confirmTransaction: jest.Mock;
   getSignatureStatuses?: jest.Mock;
+  getMultipleAccountsInfo?: jest.Mock;
 }) {
   const chain = new Web3GroupsChain(
     {} as ConfigService,
@@ -224,5 +231,50 @@ describe('Web3GroupsChain.closedPayment', () => {
     await expect(
       read([landed('b'), landed('missing')], { b: [close] }),
     ).resolves.toBeNull();
+  });
+});
+
+describe('Web3GroupsChain.tokenBalances', () => {
+  it('reads an address that only holds SOL as empty, and still reads the rest', async () => {
+    const [prefunded, funded, missing] = Array.from(
+      { length: 3 },
+      () => Keypair.generate().publicKey,
+    );
+    const mint = Keypair.generate().publicKey;
+    const data = Buffer.alloc(ACCOUNT_SIZE);
+    AccountLayout.encode(
+      {
+        mint,
+        owner: funded,
+        amount: 7n,
+        delegateOption: 0,
+        delegate: PublicKey.default,
+        state: 1,
+        isNativeOption: 0,
+        isNative: 0n,
+        delegatedAmount: 0n,
+        closeAuthorityOption: 0,
+        closeAuthority: PublicKey.default,
+      },
+      data,
+    );
+    const chain = chainWith({
+      confirmTransaction: jest.fn(),
+      getMultipleAccountsInfo: jest.fn().mockResolvedValue([
+        {
+          owner: SystemProgram.programId,
+          data: Buffer.alloc(0),
+          lamports: 1,
+        },
+        { owner: TOKEN_PROGRAM_ID, data, lamports: 1 },
+        null,
+      ]),
+    });
+    const balances = await chain.tokenBalances(
+      [prefunded, funded, missing].map((k) => k.toBase58()),
+      mint,
+      TOKEN_PROGRAM_ID,
+    );
+    expect([...balances.values()]).toEqual([0n, 7n, 0n]);
   });
 });
