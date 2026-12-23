@@ -37,6 +37,7 @@ export function RampMark({
       >
         <Image
           source={logo}
+          // MEASURED-LAYOUT (size set by the caller)
           style={{ width: size * 0.8, height: size * 0.8 }}
           contentFit="contain"
         />
@@ -50,7 +51,11 @@ export function RampMark({
       style={disc}
     >
       {ramp.bankName ? (
-        <Typography weight="700" style={{ fontSize: size * 0.32 }}>
+        <Typography
+          weight="700"
+          // MEASURED-LAYOUT (type scales with the mark)
+          style={{ fontSize: size * 0.32 }}
+        >
           {initials(ramp.bankName)}
         </Typography>
       ) : (

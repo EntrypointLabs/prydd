@@ -48,11 +48,12 @@ function CurrencyFlag({ code, size }: { code: string; size: number }) {
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         className="overflow-hidden rounded-full border border-foreground/[0.08] bg-foreground/[0.06]"
+        // MEASURED-LAYOUT (size set by the caller)
         style={{ width: size, height: size }}
       >
         <Image
           source={{ uri }}
-          style={{ width: "100%", height: "100%" }}
+          className="size-full"
           cachePolicy="disk"
           transition={120}
           onError={() => setFailed(true)}
@@ -65,6 +66,7 @@ function CurrencyFlag({ code, size }: { code: string; size: number }) {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="items-center justify-center rounded-full bg-foreground/[0.06]"
+      // MEASURED-LAYOUT (size set by the caller)
       style={{ width: size, height: size }}
     >
       <Ionicons name="globe-outline" size={size * 0.6} color={palette.ink} />
@@ -360,6 +362,7 @@ function CurrencyPicker({
         />
         <View
           className="pt-2"
+          // MEASURED-LAYOUT (rests on the keyboard, or on the safe-area inset)
           style={{
             paddingBottom:
               keyboard > 0 ? keyboard + 8 : Math.max(insets.bottom, 12),

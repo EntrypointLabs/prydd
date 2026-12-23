@@ -8,7 +8,7 @@
 2. **Tokens come from Tailwind config**, sourced from CSS variables in [`global.css`](./global.css). Don't write hardcoded hex colors.
 3. **Dark mode is class-driven** ([`darkMode: "class"`](./tailwind.config.js)). Tokens and `dark:` variants follow the mode on their own; see [Dark mode](#dark-mode).
 4. **Conditional classes go through `cn()`** from [`@/utils/cn`](./utils/cn.ts).
-5. **Pre-existing call sites** that use inline `style={{}}` are being migrated, and two files still call `StyleSheet.create` (`ThemedText`, `AuthAtmosphere`); new code must follow the rules above.
+5. **The exceptions are marked.** An inline `style={{}}` object is allowed only under an exception marker (see [Inline `style` exceptions](#inline-style-exceptions)), and two files still call `StyleSheet.create` (`ThemedText`, `AuthAtmosphere`); new code must follow the rules above.
 
 ## Quick reference
 
@@ -31,22 +31,32 @@ const styles = StyleSheet.create({
 
 ## Inline `style` exceptions
 
-Five exception markers let you opt out of the `no-restricted-syntax` lint when an inline `style` is genuinely required. See [`docs/adr/0004`](../../docs/adr/0004-inline-style-exceptions.md).
+An inline `style` object is allowed only where a class cannot do the job, and it has to say why. Put one of six markers in a comment on the line directly above the `style` prop, with the reason in brackets. Lint fails on an object in `style` that has no marker there. See [`docs/adr/0004`](../../docs/adr/0004-inline-style-exceptions.md) and [`docs/adr/0052`](../../docs/adr/0052-a-sixth-inline-style-marker-no-classname.md).
 
-| Marker                 | When to use                                                              |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `REANIMATED-EXCEPTION` | `style={useAnimatedStyle(...)}` — worklets can't read NativeWind classes |
-| `MEASURED-LAYOUT`      | Dimensions from `onLayout` / `measure()`                                 |
-| `DYNAMIC-COLOR`        | Backend-driven colors — Tailwind JIT can't see runtime strings           |
-| `PLATFORM-SHADOW`      | Shadow / elevation where iOS+Android parity diverges from `shadow-*`     |
-| `GESTURE-DRIVEN`       | Transforms written by `react-native-gesture-handler` / `Animated.event`  |
-
-Disable the lint rule per line and append the marker as the disable comment:
+| Marker                 | When to use                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `REANIMATED-EXCEPTION` | The prop carries a `useAnimatedStyle` style or an `Animated` value. Worklets can't read NativeWind classes                                                                           |
+| `MEASURED-LAYOUT`      | A size or position JS works out: a safe-area inset, the keyboard, the window, `onLayout`, a size or tilt the caller passes, a constant animation maths also reads, a share from data |
+| `DYNAMIC-COLOR`        | A colour or opacity held in JS: a backend value, a per-screen theme, a palette colour picked by a prop, the sign-in colours in `constants/Colors.ts`                                 |
+| `PLATFORM-SHADOW`      | Shadow / elevation where iOS+Android parity diverges from `shadow-*`                                                                                                                 |
+| `GESTURE-DRIVEN`       | Transforms written by `react-native-gesture-handler` / `Animated.event`                                                                                                              |
+| `NO-CLASSNAME`         | A fixed style on something a class cannot reach: a component that takes no `className` (`GlassView`, `BlurTargetView`, `Svg`), or a font face outside `Typography`'s weights         |
 
 ```tsx
-// eslint-disable-next-line no-restricted-syntax -- REANIMATED-EXCEPTION
-<Animated.View style={animatedStyle}>...</Animated.View>
+<View
+  className="bg-background flex-1"
+  // MEASURED-LAYOUT (safe-area inset)
+  style={{ paddingTop: insets.top }}
+>
+  ...
+</View>
 ```
+
+- The comment has to end on the line before `style`. When other props come first, it goes inside the opening tag as above. A marker above the element counts only when the element and its `style` prop start on the same line.
+- One comment can name two markers: `// MEASURED-LAYOUT + PLATFORM-SHADOW (sits under the row that opened it)`.
+- A fixed value is a class, not an exception. Write a pixel size as a bracketed value (`h-[56px]`, `size-[16px]`): `rem` is 14 px in this app, so `h-14` is 49 px, not 56.
+- A style passed by reference (`style={animatedStyle}`) needs no marker. Keep only what has to be inline in the object, and leave the rest in `className`.
+- No `eslint-disable` comment is involved, and one is not a substitute for a marker.
 
 ## Adding a new token
 
@@ -104,4 +114,4 @@ const { theme, setTheme, toggleTheme } = useTheme();
 
 ## Lint enforcement
 
-Lint fails on a new `StyleSheet.create` call or a `useThemeColor` import anywhere in the app. `ThemedText` and `AuthAtmosphere` are the two files exempt from the first rule. The rule for raw `style={{}}` is not on yet: about 130 call sites still pass an object literal without a marker. See [ADR-0006](../../docs/adr/0006-lint-enforcement-policy.md).
+Lint fails on a `StyleSheet.create` call, on a `useThemeColor` import, and on an inline `style` object with no exception marker above it, anywhere in the app. `ThemedText` and `AuthAtmosphere` are the two files exempt from the first rule. The third is a local rule, `local/inline-style-marker`, kept with its tests in [`eslint-rules/`](./eslint-rules); a new marker is one entry in its `MARKERS` list and an ADR. See [ADR-0006](../../docs/adr/0006-lint-enforcement-policy.md).

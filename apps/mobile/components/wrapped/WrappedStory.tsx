@@ -106,10 +106,12 @@ function Segment({
     <View className="h-[3px] flex-1 overflow-hidden rounded-full">
       <View
         className="absolute inset-0 opacity-25"
+        // DYNAMIC-COLOR (colour set by the caller)
         style={{ backgroundColor: color }}
       />
       <Animated.View
         className="h-full rounded-full"
+        // REANIMATED-EXCEPTION + DYNAMIC-COLOR (animated width; colour set by the caller)
         style={[{ backgroundColor: color }, fill]}
       />
     </View>
@@ -288,7 +290,7 @@ export function WrappedStory({
           importantForAccessibility="no-hide-descendants"
           collapsable={false}
           className="absolute left-[-10000px] top-0 px-6"
-          // DYNAMIC-SIZE: the card is as wide as it is on the last page.
+          // MEASURED-LAYOUT (the card is as wide as it is on the last page)
           style={{ width }}
         >
           <WrappedShareCard
@@ -301,6 +303,7 @@ export function WrappedStory({
       )}
       <GestureDetector gesture={pan}>
         <Animated.View
+          // REANIMATED-EXCEPTION + DYNAMIC-COLOR (follows the drag to close; the colour is held in state)
           style={[
             // The colour of the page just left, for the next one to wipe over.
             { flex: 1, overflow: "hidden", backgroundColor: turn.from },
@@ -350,6 +353,7 @@ export function WrappedStory({
           <View
             pointerEvents="box-none"
             className="flex-1"
+            // MEASURED-LAYOUT (safe-area insets)
             style={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom }}
           >
             <Animated.View style={chrome} pointerEvents="box-none">
@@ -380,6 +384,7 @@ export function WrappedStory({
                   <Typography
                     weight="600"
                     className="text-[13px] leading-[18px]"
+                    // DYNAMIC-COLOR (the page's own ink)
                     style={{ color: world.ink }}
                   >
                     {`Wrapped ${stats.year}`}
@@ -421,7 +426,7 @@ export function WrappedStory({
               key={slide.id}
               entering={reduceMotion ? FadeIn.duration(200) : undefined}
               pointerEvents="box-none"
-              style={{ flex: 1 }}
+              className="flex-1"
             >
               {slide.kind === "summary" ? (
                 <View

@@ -90,3 +90,15 @@ The reachable glob set is derived from the manual reachability sweep in `apps/mo
 L1 and L3 are on in `apps/mobile/eslint.config.mjs`, at `error` for every file in the app. There is no `warn` tier because no file needs one. `ThemedText` and `AuthAtmosphere` are exempt from L1: they still build their styles in a style sheet.
 
 L2 is not on. About 130 inline `style={{...}}` objects carry no marker, most of them run-time values, and the marker check described above was never written (`no-restricted-syntax` cannot see a comment on the preceding line, so it needs a small local rule). Some of those call sites also fall outside the five markers in [ADR-0004](./0004-inline-style-exceptions.md): components that take no `className` (`GestureHandlerRootView`, `BlurTargetView`) and font families passed through `style`.
+
+## Update 2026-12-23 (L2 is on)
+
+L2 is now on, at `error` for every file in the app. All three rules are enforced, and the note above is out of date on that one point.
+
+It is a local rule, `local/inline-style-marker`, in `apps/mobile/eslint-rules/inline-style-marker.js`, with `RuleTester` unit tests beside it. `apps/mobile/eslint.config.mjs` registers it as a plugin object, so it adds no dependency ([ADR-0008](./0008-style-cleanup-dependency-policy.md)). It is not a `no-restricted-syntax` selector, because a selector cannot read a comment.
+
+What it reports: a JSX `style` attribute whose value holds an object literal, whether on its own, in an array, behind a spread, or as a branch of a conditional or logical expression. It lets the attribute through when the comment block that ends on the line before the attribute names an accepted marker as a whole word. It does not report a reference (`style={animatedStyle}`), an object passed to a call (the call decides what it becomes), or another prop such as `contentContainerStyle`.
+
+The accepted markers are the five in [ADR-0004](./0004-inline-style-exceptions.md), read as its note of this date describes, and `NO-CLASSNAME` from [ADR-0052](./0052-a-sixth-inline-style-marker-no-classname.md). The list is the `MARKERS` array at the top of the rule file.
+
+Of the 196 inline styles that carried no marker, 183 now carry one and keep their style, 11 fixed ones became classes, and 2 were deleted (`flex: 1` on `GestureHandlerRootView`, which is that component's default). No screen changed.

@@ -47,7 +47,11 @@ export function BankSheetTop({
 export function BankSheetFooter({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
-    <View className="px-5 pt-4" style={{ paddingBottom: insets.bottom + 12 }}>
+    <View
+      className="px-5 pt-4"
+      // MEASURED-LAYOUT (safe-area inset)
+      style={{ paddingBottom: insets.bottom + 12 }}
+    >
       {children}
     </View>
   );

@@ -29,6 +29,7 @@ export function ErrorState({
     <View
       accessibilityRole="alert"
       className="flex-1 bg-background px-5"
+      // MEASURED-LAYOUT (safe-area insets)
       style={{ paddingTop: insets.top, paddingBottom: insets.bottom + 12 }}
     >
       <StatusBar style="auto" />

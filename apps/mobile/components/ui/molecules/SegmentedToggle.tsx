@@ -176,6 +176,7 @@ export function SegmentedToggle<T extends string>({
       <View
         accessibilityRole="tablist"
         className="z-10 flex-row self-center rounded-full bg-[#F6F6F6] dark:bg-card"
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ height: pt(34), padding: inset, gap: inset }}
       >
         {measured ? (

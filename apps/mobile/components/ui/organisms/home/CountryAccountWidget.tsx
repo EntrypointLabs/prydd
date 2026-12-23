@@ -141,6 +141,7 @@ export function CountryAccountWidget({
     <View
       onLayout={onLayout}
       className="w-full overflow-hidden bg-neutral-500"
+      // MEASURED-LAYOUT (scaled to the card's measured width)
       style={{
         aspectRatio: REF_WIDTH / REF_HEIGHT,
         borderRadius: CARD_RADIUS * s,
@@ -168,6 +169,7 @@ export function CountryAccountWidget({
             // The photo behind stays put, so shrinking only the text over it
             // would read as a glitch.
             scaleOnPress={false}
+            // MEASURED-LAYOUT (scaled to the card's measured width)
             style={{
               position: "absolute",
               top: 0,
@@ -178,6 +180,7 @@ export function CountryAccountWidget({
           >
             <View
               className="absolute flex-row items-center self-center overflow-hidden rounded-full"
+              // MEASURED-LAYOUT (scaled to the card's measured width)
               style={{
                 top: PILL.top * s,
                 height: PILL.height * s,
@@ -191,6 +194,7 @@ export function CountryAccountWidget({
               {card.flagUrl ? (
                 <Image
                   source={{ uri: card.flagUrl }}
+                  // MEASURED-LAYOUT (scaled to the card's measured width)
                   style={{
                     width: PILL.flag * s,
                     height: PILL.flag * s,
@@ -206,6 +210,7 @@ export function CountryAccountWidget({
               )}
               <Text
                 className="font-inter-semibold"
+                // MEASURED-LAYOUT + DYNAMIC-COLOR (scaled to the card's measured width; paper over the photo)
                 style={{
                   color: PAPER,
                   fontSize: PILL.text * s,
@@ -222,6 +227,7 @@ export function CountryAccountWidget({
               <Text
                 key={`${line}-${i}`}
                 className="absolute text-center"
+                // MEASURED-LAYOUT + DYNAMIC-COLOR (scaled to the card's measured width; paper over the photo)
                 style={{
                   top:
                     (firstCapTop +
@@ -256,6 +262,7 @@ export function CountryAccountWidget({
               // words rather than inside them.
               <View
                 className="absolute flex-row items-baseline justify-center"
+                // MEASURED-LAYOUT (scaled to the card's measured width)
                 style={{
                   left: TITLE.inset * s,
                   right: TITLE.inset * s,
@@ -270,6 +277,7 @@ export function CountryAccountWidget({
                 />
                 <Text
                   className="font-inter-regular"
+                  // MEASURED-LAYOUT (scaled to the card's measured width)
                   style={[balanceText, { fontSize: BALANCE.size * s }]}
                   {...NO_SCALE}
                 >
@@ -279,6 +287,7 @@ export function CountryAccountWidget({
             ) : (
               <Text
                 className="absolute text-center font-inter-regular"
+                // MEASURED-LAYOUT (scaled to the card's measured width)
                 style={[
                   balanceText,
                   {
@@ -300,6 +309,7 @@ export function CountryAccountWidget({
 
           <View
             className="absolute flex-row bg-card"
+            // MEASURED-LAYOUT (scaled to the card's measured width)
             style={{
               left: DOCK.inset * s,
               right: DOCK.inset * s,
@@ -321,6 +331,7 @@ export function CountryAccountWidget({
               >
                 <View
                   className="items-center justify-center rounded-full border border-foreground/10"
+                  // MEASURED-LAYOUT (scaled to the card's measured width)
                   style={{
                     marginTop: ACTION.ringTop * s,
                     width: ACTION.ring * s,
@@ -331,6 +342,7 @@ export function CountryAccountWidget({
                 </View>
                 <Text
                   className="absolute left-0 right-0 text-center font-inter-semibold"
+                  // MEASURED-LAYOUT + DYNAMIC-COLOR (scaled to the card's measured width; ink from the palette)
                   style={{
                     top:
                       (ACTION.labelTop -
@@ -363,6 +375,7 @@ function BottomHaze({ color }: { color: string }) {
       height="100%"
       preserveAspectRatio="none"
       viewBox={`0 0 ${REF_WIDTH} ${REF_HEIGHT}`}
+      // NO-CLASSNAME (Svg takes no className)
       style={{ position: "absolute" }}
     >
       <Defs>

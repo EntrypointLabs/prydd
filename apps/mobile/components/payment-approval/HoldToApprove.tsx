@@ -114,6 +114,7 @@ export function HoldToApprove({
       <Animated.View
         pointerEvents="none"
         className="absolute inset-y-0 left-0 w-full rounded-full bg-primary-foreground/25"
+        // REANIMATED-EXCEPTION (an Animated value slides the fill)
         style={{ transform: [{ translateX: fill }] }}
       />
       <View

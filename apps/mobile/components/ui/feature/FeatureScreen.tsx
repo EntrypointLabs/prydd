@@ -61,6 +61,7 @@ export function FeatureScreen({
   return (
     <View
       className="flex-1 bg-background"
+      // MEASURED-LAYOUT (safe-area inset)
       style={{ paddingTop: insets.top + 8 }}
     >
       <StatusBar style="auto" />
@@ -92,6 +93,7 @@ export function FeatureScreen({
         {footer ? (
           <View
             className="px-5 pt-4"
+            // MEASURED-LAYOUT (safe-area inset)
             style={{ paddingBottom: insets.bottom + 12 }}
           >
             {footer}

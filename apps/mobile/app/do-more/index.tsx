@@ -64,6 +64,7 @@ export default function DoMoreScreen() {
   return (
     <View
       className="flex-1 bg-background"
+      // MEASURED-LAYOUT (safe-area inset)
       style={{ paddingTop: insets.top + 8 }}
     >
       <StatusBar style="auto" />

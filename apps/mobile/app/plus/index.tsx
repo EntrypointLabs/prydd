@@ -95,6 +95,7 @@ export default function PryddPlusScreen() {
             <PlusCardLight width={cardWidth} />
             {plus.isPending ? (
               <View
+                // MEASURED-LAYOUT (follows the screen width)
                 style={{
                   width: cardWidth,
                   height: cardWidth / PLUS_CARD_RATIO,
@@ -139,7 +140,11 @@ export default function PryddPlusScreen() {
         </Reveal>
       </ScrollView>
 
-      <View className="px-6 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
+      <View
+        className="px-6 pt-3"
+        // MEASURED-LAYOUT (safe-area inset)
+        style={{ paddingBottom: insets.bottom + 12 }}
+      >
         <HapticPressable
           accessibilityRole="button"
           onPress={member ? close : spend}

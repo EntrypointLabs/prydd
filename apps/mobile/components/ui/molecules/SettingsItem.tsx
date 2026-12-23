@@ -44,6 +44,7 @@ export function SettingsItem({
         <Typography
           weight="500"
           className={cn("text-lg", onPhoto ? "text-white" : "text-foreground")}
+          // DYNAMIC-COLOR (colour set by the caller)
           // Only when set: an undefined `color` in the style still overrides
           // the class colour and turns the label black on the photo.
           style={color ? { color } : undefined}

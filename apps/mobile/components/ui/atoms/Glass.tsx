@@ -104,6 +104,7 @@ function Pane({
       }
       tintColor={tintColor}
       isInteractive={interactive}
+      // MEASURED-LAYOUT (radius set by the caller)
       style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
     />
   );

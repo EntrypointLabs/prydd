@@ -167,12 +167,16 @@ export function AuthAtmosphere({ variant = "hero" }: { variant?: Variant }) {
   return (
     <View
       pointerEvents="none"
+      // DYNAMIC-COLOR (sign-in colour from Colors.ts)
       style={[StyleSheet.absoluteFill, { backgroundColor: AUTH_CANVAS }]}
       accessible={false}
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
     >
-      <View style={{ height: photoHeight, overflow: "hidden" }}>
+      <View
+        // MEASURED-LAYOUT (a share of the screen height)
+        style={{ height: photoHeight, overflow: "hidden" }}
+      >
         <Animated.Image
           source={LIFE_SCENE}
           style={[styles.photo, lifeStyle]}
@@ -216,6 +220,7 @@ export function AuthAtmosphere({ variant = "hero" }: { variant?: Variant }) {
       </View>
 
       <View
+        // DYNAMIC-COLOR + MEASURED-LAYOUT (sign-in colour over the photo's lower edge)
         style={{
           position: "absolute",
           top: seamCoverTop,
@@ -253,6 +258,7 @@ export function AuthAtmosphere({ variant = "hero" }: { variant?: Variant }) {
       {/* Feathered brand wash near the actions — almost imperceptible. */}
       <Image
         source={require("@/assets/images/onboarding/blue-blur-1.png")}
+        // DYNAMIC-COLOR (the wash is fainter outside the hero)
         style={[
           styles.floorGlow,
           { opacity: variant === "hero" ? 0.04 : 0.025 },

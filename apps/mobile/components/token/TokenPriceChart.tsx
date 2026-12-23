@@ -15,7 +15,11 @@ export function TokenPriceChart({
   const palette = usePalette();
   if (prices.length < 2) {
     return (
-      <View className="w-full justify-center" style={{ height }}>
+      <View
+        className="w-full justify-center"
+        // MEASURED-LAYOUT (height set by the caller)
+        style={{ height }}
+      >
         <View className="h-px w-full bg-foreground/10" />
       </View>
     );

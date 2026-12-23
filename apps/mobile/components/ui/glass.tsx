@@ -221,14 +221,14 @@ export function PhotoBackdrop({
   return (
     <View
       pointerEvents="none"
-      style={[StyleSheet.absoluteFill, { backgroundColor: "#050505" }]}
+      className="absolute inset-0 bg-[#050505]"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
       <Image
         source={SCENES[scene]}
         resizeMode="cover"
-        style={[StyleSheet.absoluteFill, { backgroundColor: "rgb(26,33,39)" }]}
+        className="absolute inset-0 bg-[rgb(26,33,39)]"
       />
       {blurred && (
         <BlurView

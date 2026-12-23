@@ -126,6 +126,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         <Animated.View
           pointerEvents="none"
           className="absolute left-0 right-0 items-center"
+          // REANIMATED-EXCEPTION + MEASURED-LAYOUT (Animated slide and fade, under the safe-area inset)
           style={[
             {
               top: insets.top + 8,

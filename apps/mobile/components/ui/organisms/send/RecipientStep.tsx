@@ -229,7 +229,7 @@ export default memo(function RecipientStep({
             onPress={() => inputRef.current?.focus()}
           >
             <BottomSheetTextInput
-              className="-ml-1 mb-1.5 w-[235px] py-0 text-base font-medium text-foreground/90"
+              className="-ml-1 mb-1.5 w-[235px] py-0 font-inter-medium text-base font-medium text-foreground/90"
               placeholder="Address or name"
               placeholderTextColor={palette.fg(0.3)}
               keyboardAppearance={palette.dark ? "dark" : "light"}
@@ -238,7 +238,6 @@ export default memo(function RecipientStep({
               autoCapitalize="none"
               autoCorrect={false}
               ref={inputRef}
-              style={{ fontFamily: "Inter_500Medium" }}
               returnKeyType="go"
               onSubmitEditing={handleContinue}
               submitBehavior="blurAndSubmit"

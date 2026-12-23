@@ -157,6 +157,7 @@ export function FeatureIntro({
         <Typography
           accessibilityRole="header"
           className="text-[40px] uppercase leading-[38px] tracking-[-1.2px] text-ink"
+          // NO-CLASSNAME (the wordmark face has no Typography weight)
           style={{ fontFamily: "Montserrat_900Black" }}
         >
           {headline}

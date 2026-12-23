@@ -254,6 +254,7 @@ export function PaymentApprovalTakeover({
     >
       <View
         className="flex-1"
+        // MEASURED-LAYOUT (safe-area insets)
         style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
       >
         {phase.kind === "succeeded" ? (

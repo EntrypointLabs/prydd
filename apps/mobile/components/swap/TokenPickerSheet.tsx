@@ -396,6 +396,7 @@ function SearchFooter({
     <BottomSheetFooter {...footer}>
       <View
         className="bg-card px-5 pt-3"
+        // MEASURED-LAYOUT (safe-area inset)
         style={{ paddingBottom: bottomInset }}
       >
         <View className="flex-row items-center gap-4 rounded-3xl bg-foreground/[0.04] px-5 py-4">

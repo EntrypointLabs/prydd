@@ -152,6 +152,7 @@ function Notice({
               tone="quiet"
               size="sm"
               className="bg-[#F6F6F6] dark:bg-muted"
+              // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
               style={{ marginTop: pt(20), height: pt(36) }}
               textStyle={text("body")}
               loading={action.loading}
@@ -203,6 +204,7 @@ function CreateAccount({
           {offered ? (
             <PillButton
               title="Create account"
+              // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
               style={{ height: pt(48) }}
               textStyle={text("action")}
               onPress={create}
@@ -210,6 +212,7 @@ function CreateAccount({
           ) : (
             <ComingSoonButton
               feature="naira_account"
+              // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
               style={{ height: pt(48) }}
               textStyle={text("action")}
             />
@@ -226,7 +229,10 @@ function CreateAccount({
           <NairaFlag />
           <CardTitle title={TITLE} subtitle={SUBTITLE} />
           <CardRule gap={24} />
-          <View style={{ gap: pt(24) }}>
+          <View
+            // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
+            style={{ gap: pt(24) }}
+          >
             <Benefit
               icon={CONVERTS}
               text={
@@ -309,6 +315,7 @@ function AccountDetails({ account }: { account: NamedAccount }) {
           title="Share account details"
           tone="quiet"
           className="bg-[#F6F6F6] dark:bg-muted"
+          // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
           style={{ height: pt(48) }}
           textStyle={text("action")}
           onPress={share}
@@ -327,7 +334,10 @@ function AccountDetails({ account }: { account: NamedAccount }) {
           <CardTitle title={TITLE} subtitle={SUBTITLE} />
           <HeldBalance held={heldNaira(account)} />
           <CardRule />
-          <View style={{ gap: pt(14) }}>
+          <View
+            // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
+            style={{ gap: pt(14) }}
+          >
             {accountNumber ? (
               <CopyRow
                 label="Account number"
@@ -380,6 +390,7 @@ function HeldBalance({ held }: { held: string | null }) {
         accessible
         accessibilityLabel={displayMoney("NGN", shown ?? "0")}
         className="flex-row items-baseline"
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ paddingTop: pt(20) }}
       >
         <RollingText
@@ -400,6 +411,7 @@ function HeldBalance({ held }: { held: string | null }) {
         <Typography
           weight="500"
           className="tabular-nums text-foreground/30"
+          // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
           style={[text("body"), { marginTop: pt(2) }]}
         >
           {`≈ ${nairaAsDollars(shown, nairaPerUsd)}`}
@@ -408,6 +420,7 @@ function HeldBalance({ held }: { held: string | null }) {
       <PillButton
         title="Move to dollars"
         size="sm"
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ marginTop: pt(16), height: pt(36) }}
         textStyle={text("body")}
         loading={convert.isPending}
@@ -459,15 +472,18 @@ function Benefit({ icon, text }: { icon: number; text: string }) {
       accessible
       accessibilityLabel={text}
       className="flex-row items-center"
+      // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
       style={{ gap: sheet.pt(14) }}
     >
       <Image
         source={icon}
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ width: sheet.pt(24), height: sheet.pt(24) }}
       />
       <Typography
         weight="500"
         className="shrink text-foreground/30"
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={[sheet.text("body"), { maxWidth: sheet.pt(218) }]}
       >
         {text}
@@ -479,7 +495,10 @@ function Benefit({ icon, text }: { icon: number; text: string }) {
 function NairaFlag() {
   const { pt } = useSheetScale();
   return (
-    <View style={{ marginBottom: pt(17) }}>
+    <View
+      // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
+      style={{ marginBottom: pt(17) }}
+    >
       <RingedMark
         source={{ uri: currencyFlagUrl("NGN") ?? undefined }}
         size={pt(40)}

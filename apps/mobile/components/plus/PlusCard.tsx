@@ -165,10 +165,12 @@ export function PlusCard({
       accessible={!small}
       accessibilityRole="image"
       accessibilityLabel={label}
+      // REANIMATED-EXCEPTION + MEASURED-LAYOUT (card size set by the caller)
       style={[{ width, height }, cardStyle]}
     >
       <View
         className="overflow-hidden"
+        // MEASURED-LAYOUT (card size set by the caller)
         style={{ width, height, borderRadius: radius }}
       >
         <Svg width={width} height={height}>
@@ -222,6 +224,7 @@ export function PlusCard({
         {small ? (
           <Image
             source={MARK}
+            // MEASURED-LAYOUT (placed in proportion to the card)
             style={{
               position: "absolute",
               left: inset,
@@ -235,6 +238,7 @@ export function PlusCard({
           <Image
             source={LOCKUP}
             accessibilityLabel="Prydd"
+            // MEASURED-LAYOUT (placed in proportion to the card)
             style={{
               position: "absolute",
               left: inset,
@@ -248,6 +252,7 @@ export function PlusCard({
 
         {climbing && (
           <Animated.View
+            // REANIMATED-EXCEPTION + MEASURED-LAYOUT (placed in proportion to the card)
             style={[{ ...FILL, left: inset, top: trackY - 1 }, fillStyle]}
           />
         )}
@@ -258,6 +263,7 @@ export function PlusCard({
 
         <Animated.View
           pointerEvents="none"
+          // REANIMATED-EXCEPTION + MEASURED-LAYOUT (sized in proportion to the card)
           style={[
             {
               position: "absolute",
@@ -354,10 +360,15 @@ function CardStanding({
   const labelSize = Math.max(9, Math.round(width * 0.03));
   const valueSize = Math.round(width * 0.056);
   return (
-    <View className="absolute" style={{ left: inset, bottom: inset * 0.9 }}>
+    <View
+      className="absolute"
+      // MEASURED-LAYOUT (placed in proportion to the card)
+      style={{ left: inset, bottom: inset * 0.9 }}
+    >
       <Typography
         weight="600"
         className="uppercase tracking-[1px] text-[#17171A]/60"
+        // MEASURED-LAYOUT (type scales with the card)
         style={{ fontSize: labelSize, lineHeight: Math.round(labelSize * 1.2) }}
       >
         {status.member ? "Member since" : "Spent"}
@@ -365,6 +376,7 @@ function CardStanding({
       <Typography
         weight="600"
         className="mt-0.5 tabular-nums tracking-[-0.2px] text-[#17171A]"
+        // MEASURED-LAYOUT (type scales with the card)
         style={{ fontSize: valueSize, lineHeight: Math.round(valueSize * 1.2) }}
       >
         {status.member ? (
@@ -398,6 +410,7 @@ export function PlusCardLight({ width }: { width: number }) {
     <View
       pointerEvents="none"
       className="absolute"
+      // MEASURED-LAYOUT (centred on the card)
       style={{
         width: w,
         height: h,

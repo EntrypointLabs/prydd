@@ -278,10 +278,12 @@ export function TokenDetail({
             <>
               <View
                 className="bg-foreground"
+                // MEASURED-LAYOUT (share of the holding still available)
                 style={{ flex: available / total }}
               />
               <View
                 className="bg-foreground/30"
+                // MEASURED-LAYOUT (share of the holding lent out)
                 style={{ flex: lent / total }}
               />
             </>

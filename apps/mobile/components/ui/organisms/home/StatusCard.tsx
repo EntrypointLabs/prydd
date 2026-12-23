@@ -113,6 +113,7 @@ export function StatusCardFace({
       {art === "plus" ? (
         <View
           className="items-center justify-center"
+          // MEASURED-LAYOUT (card height shared with the carousel)
           style={{ width: ART_WIDTH, height: STATUS_CARD_HEIGHT }}
         >
           <View className="-rotate-12">
@@ -122,12 +123,14 @@ export function StatusCardFace({
       ) : art === "wrapped" ? (
         <View
           className="items-center justify-center"
+          // MEASURED-LAYOUT (card height shared with the carousel)
           style={{ width: ART_WIDTH, height: STATUS_CARD_HEIGHT }}
         >
           {SNOW.map(([left, top, size], index) => (
             <View
               key={index}
               className="absolute rounded-full bg-white/50"
+              // MEASURED-LAYOUT (each fleck placed from the SNOW table)
               style={{ left, top, width: size, height: size }}
             />
           ))}

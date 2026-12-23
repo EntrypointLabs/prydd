@@ -56,10 +56,12 @@ export function RaisedSurface({
     <View>
       <View
         className="absolute inset-0"
+        // PLATFORM-SHADOW + MEASURED-LAYOUT (radius set by the caller)
         style={{ borderRadius: radius * 1.1, boxShadow: drop }}
       />
       <View
         className={cn("overflow-hidden bg-card", className)}
+        // DYNAMIC-COLOR + MEASURED-LAYOUT (edge from the palette; radius set by the caller)
         style={{
           borderRadius: radius,
           borderCurve: "continuous",
@@ -70,6 +72,7 @@ export function RaisedSurface({
         <View
           pointerEvents="none"
           className="absolute inset-0"
+          // PLATFORM-SHADOW + MEASURED-LAYOUT (radius set by the caller)
           style={{
             borderRadius: radius * 0.955,
             boxShadow: `${look.rim}, ${shade}`,
@@ -79,6 +82,7 @@ export function RaisedSurface({
         <View
           pointerEvents="none"
           className="absolute inset-0"
+          // PLATFORM-SHADOW + MEASURED-LAYOUT (radius set by the caller)
           style={{ borderRadius: radius * 0.955, boxShadow: look.sides }}
         />
       </View>

@@ -61,6 +61,7 @@ export function Typography({
         "leading-[140%]",
         className
       )}
+      // NO-CLASSNAME (the weight prop picks the face)
       style={[{ fontFamily }, style]}
       {...props}
     >

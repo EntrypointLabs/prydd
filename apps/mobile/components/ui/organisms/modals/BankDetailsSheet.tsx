@@ -84,6 +84,7 @@ function AccountDetails() {
     <BottomSheetView className="h-full flex-1">
       <View
         className="items-center"
+        // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
         style={{ paddingTop: pt(13), paddingBottom: pt(30), gap: pt(5) }}
       >
         <Typography
@@ -142,6 +143,7 @@ function WalletPanel() {
           title="Share wallet address"
           tone="quiet"
           className="bg-[#F6F6F6] dark:bg-muted"
+          // MEASURED-LAYOUT (scaled to the screen width by useSheetScale)
           style={{ height: pt(48) }}
           textStyle={text("action")}
           onPress={share}

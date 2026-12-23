@@ -40,6 +40,7 @@ export default function PlusWelcomeScreen() {
 
       <View
         className="flex-1 items-center justify-center px-6"
+        // MEASURED-LAYOUT (safe-area inset)
         style={{ paddingTop: insets.top }}
       >
         <View>
@@ -69,7 +70,11 @@ export default function PlusWelcomeScreen() {
         </Reveal>
       </View>
 
-      <View className="px-6 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
+      <View
+        className="px-6 pt-3"
+        // MEASURED-LAYOUT (safe-area inset)
+        style={{ paddingBottom: insets.bottom + 12 }}
+      >
         <Reveal delay={BUTTON_MS}>
           <HapticPressable
             accessibilityRole="button"

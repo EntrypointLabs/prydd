@@ -85,6 +85,7 @@ export function ScreenVerificationCodeInput({
               <Typography
                 weight="600"
                 className="text-2xl"
+                // DYNAMIC-COLOR (theme-derived via ScreenThemeContext)
                 style={{ color: digitColor }}
               >
                 {digit}
