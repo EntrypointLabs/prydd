@@ -577,6 +577,10 @@ const USDC_MINT_BY_CLUSTER = {
           .truthy('1')
           .falsy('0', '')
           .default(false),
+        WRAPPED_KILLSWITCH: Joi.boolean()
+          .truthy('1')
+          .falsy('0', '')
+          .default(false),
 
         // Observability. GET /metrics requires this as a bearer token when
         // set; unset, the route is open outside production and absent in it.
