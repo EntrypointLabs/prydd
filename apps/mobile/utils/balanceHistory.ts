@@ -9,11 +9,11 @@ export interface HistoryInputs {
   decimalsByMint: Record<string, number>;
   now: number;
   /**
-   * Accounts whose money is already inside `currentTotal`, the Consumer's
-   * groups. A transfer to or from one moves money within the total, not in
-   * or out of it.
+   * The Consumer's groups, whose `mint` is already inside `currentTotal`. A
+   * transfer of it to or from one moves money within the total, not in or out
+   * of it. Any other asset sent to a group does leave the total.
    */
-  internal?: ReadonlySet<string>;
+  internal?: { accounts: ReadonlySet<string>; mint: string };
   /**
    * Changes to `currentTotal` that no transfer row records, signed and dated
    * in ms: what moved the money in the Consumer's groups.
@@ -61,7 +61,8 @@ export function selectBalanceHistory(
     .filter((row) => row.status === "CONFIRMED")
     .filter(
       (row) =>
-        !internal?.has(
+        row.mint !== internal?.mint ||
+        !internal.accounts.has(
           row.direction === "SEND" ? row.toAddress : row.fromAddress
         )
     )

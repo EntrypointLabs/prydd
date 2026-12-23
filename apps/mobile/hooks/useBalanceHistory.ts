@@ -8,6 +8,7 @@ import { useTransfersInfinite } from "@/hooks/useTransfers";
 import { selectBalanceDelta } from "@/utils/balanceDelta";
 import { selectBalanceHistory } from "@/utils/balanceHistory";
 import type { BalanceDelta } from "@/utils/balanceDelta";
+import { getUsdcMint } from "@/utils/cluster";
 import { groupMoves, groupMovesFrom } from "@/utils/groups";
 
 export interface BalanceHistory {
@@ -45,7 +46,10 @@ export function useBalanceHistory(currentTotal: number | null): BalanceHistory {
       pricesByMint,
       decimalsByMint,
       now,
-      internal: new Set(groups?.groups.map((g) => g.vaultAddress)),
+      internal: {
+        accounts: new Set(groups?.groups.map((g) => g.vaultAddress)),
+        mint: getUsdcMint(),
+      },
       moves: groupMoves(groups, { self: account?.address }),
       from,
     });
