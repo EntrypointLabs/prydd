@@ -399,8 +399,8 @@ function MovedSlide({
   return (
     <View className="flex-1 justify-center px-7">
       <View className="items-center">
-        <Art name="limit" size={170} />
-        <View className="mt-6">
+        <Art name="limit" size={124} />
+        <View className="mt-5">
           <Enter step={2} from="fade">
             <Label world={world}>You moved</Label>
           </Enter>
@@ -409,7 +409,7 @@ function MovedSlide({
           <Figure
             text={slide.figure}
             color={world.ink}
-            size={116}
+            size={150}
             room={room}
           />
         </View>
@@ -658,20 +658,22 @@ const PLATE = 60;
 function LogoPlate({
   source,
   name,
+  size = PLATE,
 }: {
   source: number | { uri: string } | null;
   name: string;
+  size?: number;
 }) {
   const [failed, setFailed] = useState(false);
   return (
     <View
       className="items-center justify-center overflow-hidden rounded-full border border-black/10 bg-white"
-      style={{ width: PLATE, height: PLATE }}
+      style={{ width: size, height: size }}
     >
       {source && !failed ? (
         <Image
           source={source}
-          style={{ width: PLATE * 0.62, height: PLATE * 0.62 }}
+          style={{ width: size * 0.62, height: size * 0.62 }}
           contentFit="contain"
           onError={() => setFailed(true)}
         />
@@ -680,7 +682,7 @@ function LogoPlate({
           style={{
             color: PLATE_INK,
             fontFamily: DISPLAY,
-            fontSize: PLATE * 0.34,
+            fontSize: size * 0.34,
           }}
         >
           {name.slice(0, 2).toUpperCase()}
@@ -712,7 +714,7 @@ function BankSlide({
             className="aspect-[1.62] w-full justify-between rounded-[28px] bg-white p-5"
             style={{ transform: [{ rotate: "-3deg" }] }}
           >
-            <LogoPlate source={logo} name={slide.headline} />
+            <LogoPlate source={logo} name={slide.headline} size={76} />
             <Display color={PLATE_INK} size={52} room={room - 44} lines={2}>
               {slide.headline}
             </Display>
@@ -1007,8 +1009,8 @@ export const WrappedShareCard = React.forwardRef<
         </Typography>
       </View>
 
-      <View className="items-center">
-        <Illustration name={PERSONA_ART[persona.key]} size={104} />
+      <View className="-mb-3 -mr-2 -mt-2 items-end">
+        <Illustration name={PERSONA_ART[persona.key]} size={148} />
       </View>
       <View>
         <Display color={soft(world)} size={22} room={room}>
@@ -1019,30 +1021,38 @@ export const WrappedShareCard = React.forwardRef<
         </Display>
       </View>
 
-      <View className="mt-3">
-        {rows.map((row, index) => (
-          <View
-            key={row.label}
-            className={cn(
-              "flex-row items-baseline justify-between py-[9px]",
-              index > 0 && "border-t"
-            )}
-            style={{ borderColor: `${world.ink}1F` }}
-          >
-            <Note world={world}>{row.label}</Note>
-            <Typography
-              weight="700"
-              numberOfLines={1}
-              className="max-w-[60%] text-[17px] leading-[22px] tracking-[-0.3px]"
-              style={{ color: world.ink }}
+      <View
+        className="mt-5 flex-row flex-wrap border-t pt-1"
+        style={{ borderColor: `${world.ink}1F` }}
+      >
+        {rows.map((row) => {
+          // A checkout's name needs the card's full width to stay legible.
+          const wide = row.value.length > 10;
+          return (
+            <View
+              key={row.label}
+              className={cn("pt-4", wide ? "w-full" : "w-1/2 pr-5")}
             >
-              {row.value}
-            </Typography>
-          </View>
-        ))}
+              {/* One height for every figure, so a word set smaller to fit
+                  still keeps its label level with its neighbour's. */}
+              <View className="h-[32px] justify-end">
+                <Display
+                  color={world.ink}
+                  size={30}
+                  room={wide ? room : room / 2 - 28}
+                >
+                  {row.value}
+                </Display>
+              </View>
+              <View className="mt-[2px]">
+                <Note world={world}>{row.label}</Note>
+              </View>
+            </View>
+          );
+        })}
       </View>
 
-      <View className="mt-3 flex-row items-end justify-between">
+      <View className="mt-5 flex-row items-end justify-between">
         <Typography
           weight="500"
           className="text-[12px] leading-[16px]"
