@@ -67,6 +67,8 @@ type NamedEvents = {
   plus_unlocked_shown: Record<string, never>;
   plus_spend_tapped: { spent_bucket: AmountBucket };
   nudge_tapped: { nudge: string };
+  wrapped_closed: { page: string; finished: boolean };
+  wrapped_shared: { persona: string };
   nudge_dismissed: { nudge: string };
   receive_details_copied: { kind: "address" | "account_number" | "link" };
   receive_details_shared: { kind: "address" | "account_number" | "link" };

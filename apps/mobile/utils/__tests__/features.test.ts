@@ -12,6 +12,7 @@ const ALL_ON: Record<FeatureName, boolean> = {
   earnDeposits: true,
   hideMyWallet: true,
   guideNudges: true,
+  wrapped: true,
 };
 
 function memoryStore(initial?: string): FeatureStore & {

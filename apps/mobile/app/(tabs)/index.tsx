@@ -48,7 +48,9 @@ import {
   useTourTarget,
 } from "@/components/tour/targets";
 import { useAuth } from "@/contexts/AuthContext";
-import { useGuideSeen } from "@/utils/guides";
+import { markGuideSeen, useGuideSeen } from "@/utils/guides";
+import { useWrapped } from "@/hooks/useWrapped";
+import { hasWrapped, wrappedYearOnOffer } from "@/utils/wrapped";
 import { usePendingInvite } from "@/hooks/usePendingInvite";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { SendFlowModal } from "@/components/ui/organisms/send/SendFlowModal";
@@ -94,6 +96,7 @@ const SECTION_GAP = 21;
 const CARD_DROP = 12;
 
 const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
+  wrapped: { art: "wrapped" },
   tour: { art: "phone" },
   plus: { art: "plus" },
   "prydd-name": { art: "name" },
@@ -257,7 +260,16 @@ function HomeScreenContent() {
   const earnHeadlineApy = useEarnHeadlineApy();
   const plus = usePlus();
   usePlusWelcome(!isSendModalVisible && !isReceiveModalVisible);
+  const wrappedEnabled = useFeature("wrapped");
+  const wrappedYear = wrappedEnabled ? wrappedYearOnOffer(new Date()) : null;
+  const wrapped = useWrapped(wrappedYear);
+  const wrappedSeen = useGuideSeen(`wrapped-${wrappedYear ?? 0}`);
   const nudges: StatusItem[] = homeNudges({
+    wrappedYear:
+      wrapped.data && hasWrapped(wrapped.data) && wrappedSeen !== null
+        ? wrappedYear
+        : null,
+    wrappedSeen: wrappedSeen === true,
     tourPending:
       guideNudgesEnabled && tourSeen === false && sessionTier === "full",
     plus: hasFullAccount && plus.isSuccess ? plus.data : null,
@@ -288,6 +300,10 @@ function HomeScreenContent() {
     onPress: () => {
       analytics.track("nudge_tapped", { nudge: nudge.key });
       switch (nudge.key) {
+        case "wrapped":
+          if (wrappedYear) void markGuideSeen(`wrapped-${wrappedYear}`);
+          router.push("/wrapped" as never);
+          return;
         case "tour":
           requestHomeTour();
           return;

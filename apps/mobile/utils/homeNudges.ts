@@ -3,6 +3,7 @@ import { formatRateLabel } from "@/utils/displayRates";
 import { formatUsd, plusRemainingUsd, type PlusStatus } from "@/utils/plus";
 
 export type NudgeKey =
+  | "wrapped"
   | "tour"
   | "plus"
   | "prydd-name"
@@ -18,6 +19,10 @@ export interface Nudge {
 }
 
 export interface NudgeInputs {
+  /** The year whose Wrapped is ready for this Consumer, when one is. */
+  wrappedYear?: number | null;
+  /** They have opened it, so the banner offers a second watch. */
+  wrappedSeen?: boolean;
   /** The Home tour is on offer and has not been taken on this install. */
   tourPending: boolean;
   /** Plus standing, once known. Members are not offered it. */
@@ -41,6 +46,16 @@ export interface NudgeInputs {
 export function homeNudges(input: NudgeInputs): Nudge[] {
   const { cashUsd } = input;
   const nudges: Nudge[] = [];
+  const wrapped: Nudge | null = input.wrappedYear
+    ? {
+        key: "wrapped",
+        title: `Your ${input.wrappedYear} Wrapped`,
+        subtitle: input.wrappedSeen
+          ? "Watch your year again"
+          : "Your year with Prydd is ready",
+      }
+    : null;
+  if (wrapped) nudges.push(wrapped);
   if (input.tourPending) {
     nudges.push({
       key: "tour",
