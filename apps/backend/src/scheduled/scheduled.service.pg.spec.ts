@@ -160,7 +160,8 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let primary: Keypair;
   let approval: Keypair;
   let pushes: { title: string }[];
-  let reserved: { opensAccount: boolean }[];
+  let reserved: { opensAccount: boolean; nonces?: number }[];
+  let onReserve: () => void;
   let refuseReserve: boolean;
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
@@ -171,6 +172,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       options: `-c search_path=${name} -c timezone=UTC`,
     });
     await pool.query(`CREATE SCHEMA ${name}`);
+    await pool.query(`CREATE TABLE sponsored_sends (intent_id text)`);
     await pool.query(`CREATE TABLE users (id text PRIMARY KEY)`);
     await pool.query(
       `CREATE TABLE smart_accounts (id text PRIMARY KEY, user_id text)`,
@@ -213,6 +215,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     approval = Keypair.generate();
     pushes = [];
     reserved = [];
+    onReserve = () => undefined;
     refuseReserve = false;
     chain = new FakeChain();
 
@@ -270,9 +273,13 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         ),
     } as TokenPriceProvider;
     const limits = {
-      reserve: (_: string, send: { opensAccount: boolean }) => {
+      reserve: (
+        _: string,
+        send: { opensAccount: boolean; nonces?: number },
+      ) => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
         reserved.push(send);
+        onReserve();
         return Promise.resolve();
       },
     } as unknown as SendLimitsService;
@@ -681,7 +688,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       const created = await create('weekly');
       await approveAll(created);
       expect(reserved).toEqual([
-        expect.objectContaining({ opensAccount: true }),
+        expect.objectContaining({ opensAccount: false, nonces: 12 }),
       ]);
 
       await pool.query(
@@ -696,12 +703,40 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       const more = await service.extend('ada', created.scheduleId);
       expect(more.runs[0].sequence).toBe(12);
       expect(reserved).toHaveLength(2);
+      expect(reserved[1]).toMatchObject({ nonces: 12 });
+    });
+
+    it('counts only the nonces that have to be opened when approving again', async () => {
+      const created = await create('weekly');
+      await approveAll(created);
+      await pool.query(
+        `UPDATE scheduled_transfer_runs SET status = 'needs_reapproval'`,
+      );
+      chain.nonces.delete('nonce-1');
+      chain.nonces.delete('nonce-2');
+      await service.extend('ada', created.scheduleId);
+      expect(reserved[1]).toMatchObject({ nonces: 2 });
+      expect(chain.opened).toBe(14);
+    });
+
+    it('opens nothing for a nonce closed after the count was taken', async () => {
+      const created = await create('weekly');
+      await approveAll(created);
+      await pool.query(
+        `UPDATE scheduled_transfer_runs SET status = 'needs_reapproval'`,
+      );
+      onReserve = () => chain.nonces.clear();
+      await expect(
+        service.extend('ada', created.scheduleId),
+      ).rejects.toMatchObject({ response: { code: 'STILL_PREPARING' } });
+      expect(reserved[1]).toMatchObject({ nonces: 0 });
+      expect(chain.opened).toBe(12);
     });
 
     it('counts a one-off as the send it is', async () => {
       await create('once');
       expect(reserved).toEqual([
-        expect.objectContaining({ opensAccount: false }),
+        expect.objectContaining({ opensAccount: false, nonces: 1 }),
       ]);
     });
   });

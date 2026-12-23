@@ -18,6 +18,7 @@ import {
 import {
   checkNonceClose,
   checkPayment,
+  checkScheduledBatch,
   checkScheduledRun,
   checkSpend,
 } from "@/utils/verifyTransaction";
@@ -63,11 +64,12 @@ function spend(amount: bigint, fee: bigint) {
 function scheduledRun(
   amount = 100_000_000n,
   fee = 500_000n,
-  authority = primary
+  authority = primary,
+  on = nonce
 ): string {
   return compile(
     wrapWithNonce({
-      nonce,
+      nonce: on,
       authority,
       reclaimer: feePayer,
       inner: [spend(amount, fee)],
@@ -215,5 +217,33 @@ describe("checkNonceClose", () => {
     expect(
       checkNonceClose(close(feePayer, stranger), vault, primary.toBase58())
     ).toBe("it is signed for someone else");
+  });
+});
+
+describe("checkScheduledBatch", () => {
+  const run = (id: string, on = Keypair.generate().publicKey) => ({
+    id,
+    unsignedTxBase64: scheduledRun(100_000_000n, 500_000n, primary, on),
+  });
+
+  it("accepts exactly the number of payments reviewed", () => {
+    const batch = [run("a"), run("b"), run("c")];
+    expect(checkScheduledBatch(batch, 3, expected)).toBeNull();
+    expect(checkScheduledBatch(batch, 2, expected)).toMatch(/3 payments/);
+    expect(checkScheduledBatch(batch, 4, expected)).toMatch(/3 payments/);
+  });
+
+  it("refuses the same payment twice", () => {
+    expect(checkScheduledBatch([run("a"), run("a")], 2, expected)).toMatch(
+      /twice/
+    );
+    expect(
+      checkScheduledBatch([run("a", nonce), run("b", nonce)], 2, expected)
+    ).toMatch(/twice/);
+  });
+
+  it("refuses a batch with one wrong payment in it", () => {
+    const wrong = { id: "b", unsignedTxBase64: scheduledRun(200_000_000n) };
+    expect(checkScheduledBatch([run("a"), wrong], 2, expected)).not.toBeNull();
   });
 });
