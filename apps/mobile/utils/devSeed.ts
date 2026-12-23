@@ -13,7 +13,12 @@ import type {
   WalletResponse,
 } from "@/utils/apiClient";
 import type { PlusStatus } from "@/utils/plus";
-import { PLUS_SWAP_FEE_BPS, SWAP_FEE_BPS, swapFee } from "@prydd/smart-account";
+import {
+  PLUS_SWAP_FEE_BPS,
+  quoteCovering,
+  SWAP_FEE_BPS,
+  swapFee,
+} from "@prydd/smart-account";
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
@@ -910,24 +915,40 @@ function seedToken(mint: string): SeedToken | undefined {
 export function seedSwapQuote(body: {
   inputMint: string;
   outputMint: string;
-  amountRaw: string;
+  amountRaw?: string;
+  receiveRaw?: string;
   fee?: boolean;
   plusFee?: boolean;
 }) {
   const pay = seedToken(body.inputMint);
   const receive = seedToken(body.outputMint);
   if (!pay || !receive) throw new Error("No seeded price for this pair");
-  const usd = (Number(body.amountRaw) / 10 ** pay.decimals) * pay.usdPrice;
-  const out = BigInt(
-    Math.floor((usd / receive.usdPrice) * 10 ** receive.decimals)
-  );
   const slippageBps = 50;
-  const floor = (out * BigInt(10_000 - slippageBps)) / 10_000n;
   const charged = body.fee === true && receive.symbol !== "SOL";
   const bps =
     body.plusFee === true && seedPlus().member
       ? PLUS_SWAP_FEE_BPS
       : SWAP_FEE_BPS;
+  const wanted =
+    body.receiveRaw === undefined
+      ? null
+      : quoteCovering(BigInt(body.receiveRaw), slippageBps, charged ? bps : 0n);
+  const amountInRaw =
+    wanted === null
+      ? (body.amountRaw ?? "0")
+      : String(
+          Math.ceil(
+            ((Number(wanted) / 10 ** receive.decimals) *
+              receive.usdPrice *
+              10 ** pay.decimals) /
+              pay.usdPrice
+          )
+        );
+  const usd = (Number(amountInRaw) / 10 ** pay.decimals) * pay.usdPrice;
+  const out =
+    wanted ??
+    BigInt(Math.floor((usd / receive.usdPrice) * 10 ** receive.decimals));
+  const floor = (out * BigInt(10_000 - slippageBps)) / 10_000n;
   return {
     ...(charged
       ? { feeRaw: swapFee(floor, bps).toString(), feeTo: PRYDD_FEE_WALLET }
@@ -935,7 +956,7 @@ export function seedSwapQuote(body: {
     quoteId: `demo-quote-${Date.now()}`,
     inputMint: body.inputMint,
     outputMint: body.outputMint,
-    amountInRaw: body.amountRaw,
+    amountInRaw,
     amountOutRaw: out.toString(),
     minAmountOutRaw: (
       (out * BigInt(10_000 - slippageBps)) /

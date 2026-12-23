@@ -105,6 +105,23 @@ export function formatRawAmountShort(
   return kept ? `${whole}.${kept}` : whole;
 }
 
+/**
+ * What something costs, shortened for a label. Rounded up, never cut: a cost
+ * shown lower than what leaves the Account would be wrong the way that
+ * matters. Small amounts keep four significant digits instead of reading as 0.
+ */
+export function formatRawCost(raw: string, decimals: number): string {
+  const fraction = raw.padStart(decimals + 1, "0").slice(-decimals);
+  const small = raw.length <= decimals;
+  const places = small ? fraction.search(/[1-9]/) + 4 : 4;
+  if (decimals <= places) return formatRawAmount(raw, decimals);
+  const step = 10n ** BigInt(decimals - places);
+  return formatRawAmount(
+    String(((BigInt(raw) + step - 1n) / step) * step),
+    decimals
+  );
+}
+
 /** A raw amount as it would be typed on the keypad: no grouping commas. */
 export function toAmountInput(raw: string, decimals: number): string {
   return formatRawAmount(raw, decimals).replace(/,/g, "");

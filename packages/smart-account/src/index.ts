@@ -97,6 +97,7 @@ export {
   buildSwapOnAllowance,
   JUPITER_ROUTE_ACCOUNTS,
   minimumAmountOut,
+  quoteCovering,
   PLUS_SWAP_FEE_BPS,
   SWAP_FEE_BPS,
   swapFee,

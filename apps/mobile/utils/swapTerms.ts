@@ -22,10 +22,21 @@ export function feeRateLabel(bps: bigint): string {
  */
 export const MAX_SLIPPAGE_BPS = 100;
 
+/**
+ * How far past the amount asked for a quote sized to receive it may reach.
+ * What it pays is the server's figure, so one sized well over what was asked
+ * is refused instead of shown.
+ */
+export const MAX_OVERSHOOT_BPS = 200n;
+
+/** Exactly one of `amountRaw` and `receiveRaw` is set. */
 export interface SwapRequest {
   inputMint: string;
   outputMint: string;
-  amountRaw: string;
+  /** What to pay, to the smallest unit. */
+  amountRaw?: string;
+  /** What to receive at the very least, after the fee. */
+  receiveRaw?: string;
   /** The fee was asked for, so a quote that charges one is expected. */
   fee?: boolean;
   /** A Plus member's rate was asked for too, so either rate is expected. */
@@ -46,6 +57,10 @@ export interface SwapRequest {
  * transaction is checked against the quoted amount and the shortfall, so the
  * floor shown has to be the one those two produce, not a figure sent
  * alongside them.
+ *
+ * Asked for an amount to receive, what is paid is the answer. It is shown
+ * before anything is confirmed, and the quote is refused unless its floor
+ * covers the amount asked for and does not run far past it.
  */
 export function bindSwapQuote(
   request: SwapRequest,
@@ -54,7 +69,9 @@ export function bindSwapQuote(
   if (
     quoted.inputMint !== request.inputMint ||
     quoted.outputMint !== request.outputMint ||
-    quoted.amountInRaw !== request.amountRaw ||
+    (request.receiveRaw === undefined &&
+      quoted.amountInRaw !== request.amountRaw) ||
+    !/^[1-9]\d*$/.test(quoted.amountInRaw) ||
     quoted.slippageBps > MAX_SLIPPAGE_BPS ||
     !/^[1-9]\d*$/.test(quoted.amountOutRaw)
   ) {
@@ -86,11 +103,21 @@ export function bindSwapQuote(
   ) {
     return null;
   }
+  if (request.receiveRaw !== undefined) {
+    const asked = BigInt(request.receiveRaw);
+    const sure = floor - fee;
+    if (
+      sure < asked ||
+      sure > asked + (asked * MAX_OVERSHOOT_BPS) / 10_000n + 2n
+    ) {
+      return null;
+    }
+  }
   return {
     quoteId: quoted.quoteId,
     inputMint: request.inputMint,
     outputMint: request.outputMint,
-    amountInRaw: request.amountRaw,
+    amountInRaw: quoted.amountInRaw,
     outAmountRaw: quoted.amountOutRaw,
     minOutAmountRaw: floor.toString(),
     feeRaw: fee.toString(),
