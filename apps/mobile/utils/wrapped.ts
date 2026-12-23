@@ -651,9 +651,9 @@ export function wrappedSlides(stats: WrappedStats): WrappedSlide[] {
       kind: "mark",
       id: "merchant",
       headline: stats.payments.top.name,
-      caption: "was your most-paid checkout",
+      caption: "was your most\u2011paid checkout",
       facts: [
-        { value: wrappedUsd(stats.payments.usd), label: "paid with Prydd" },
+        { value: wrappedUsd(stats.payments.usd), label: "paid in all" },
         {
           value: stats.payments.merchants.toLocaleString("en-US"),
           label: stats.payments.merchants === 1 ? "place" : "places",

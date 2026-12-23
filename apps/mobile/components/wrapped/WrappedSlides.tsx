@@ -381,7 +381,7 @@ function MovedSlide({
   slide: Extract<WrappedSlide, { kind: "moved" }>;
 }) {
   const room = useRoom();
-  const tints = [world.ink, `${world.ink}73`, `${world.ink}2E`];
+  const tints = [world.ink, `${world.ink}73`, `${world.ink}40`];
   const still = useReducedMotion();
   const grow = still
     ? {}
@@ -427,7 +427,12 @@ function MovedSlide({
         {slide.parts.map((part, index) => (
           <View
             key={part.label}
-            style={{ flex: part.share, backgroundColor: tints[index % 3] }}
+            // DYNAMIC-SIZE: a floor, so the smallest part still reads as a
+            // segment of the bar and not as a seam between the other two.
+            style={{
+              flex: Math.max(part.share, 0.06),
+              backgroundColor: tints[index % 3],
+            }}
           />
         ))}
       </Animated.View>
@@ -916,16 +921,18 @@ function PersonaSlide({
   const [article, ...rest] = slide.persona.title.split(" ");
   return (
     <View className="flex-1 items-center px-7 pb-16 pt-6">
-      <Enter step={0} from="fade">
-        <Label world={world}>{`In ${year} you were`}</Label>
-      </Enter>
       <View className="flex-1 items-center justify-center">
         <Art
           name={PERSONA_ART[slide.persona.key]}
           size={Math.min(width * 0.78, 330)}
-          step={2}
+          step={0}
         />
       </View>
+      <Enter step={4} from="fade">
+        <View className="mb-3">
+          <Label world={world}>{`In ${year} you were`}</Label>
+        </View>
+      </Enter>
       <Enter step={5}>
         <Display color={soft(world)} size={34} room={room} align="center">
           {article}
