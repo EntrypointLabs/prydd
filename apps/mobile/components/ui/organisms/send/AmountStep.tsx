@@ -53,13 +53,11 @@ import { useSendExecutor, type SendStart } from "@/hooks/useSendExecutor";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 import { useContacts } from "@/hooks/useContacts";
 import {
-  checkedHistory,
   pressAmountKey,
-  sendCheck,
   withContacts,
   type RecipientHistory,
 } from "@/utils/sendCheck";
-import { SendReview, type SendReviewDetails } from "./SendReview";
+import { LookalikeWarning } from "./LookalikeWarning";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
 import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
@@ -162,11 +160,14 @@ function CryptoAmountStep({
   });
   // Charged once the free new recipients are used, and only in dollars.
   const feeRaw = about.data?.feeRaw ?? 0n;
-  const [review, setReview] = useState<SendReviewDetails | null>(null);
-  const reviewing = review !== null;
+  const [warning, setWarning] = useState<{
+    amount: string;
+    resembles: string;
+  } | null>(null);
+  const warned = warning !== null;
   const padStyle = useAnimatedStyle(
-    () => ({ opacity: withTiming(reviewing ? 0 : 1, { duration: 200 }) }),
-    [reviewing]
+    () => ({ opacity: withTiming(warned ? 0 : 1, { duration: 200 }) }),
+    [warned]
   );
   const worthOf =
     price === null
@@ -174,11 +175,36 @@ function CryptoAmountStep({
       : (amount: string) =>
           amount ? formatUsdFromString(String(Number(amount) * price)) : "$0";
 
-  const send = (amount: string, agreedFeeRaw: bigint) =>
-    sendCrypto(
+  const termsOf = (data: NonNullable<typeof about.data>): SendTerms => ({
+    feeRaw: data.feeRaw,
+    history: withContacts(
+      recipient,
+      data,
+      contacts.map((contact) => contact.address)
+    ),
+  });
+  const shown = about.data ? termsOf(about.data) : null;
+
+  /** What this send comes with, said where the amount is typed. */
+  const noteOn = (amount: string, terms: SendTerms | null): string | null => {
+    if (!terms) return null;
+    if (terms.feeRaw === 0n)
+      return terms.history.paidBefore === false
+        ? "This is your first send to this address."
+        : null;
+    const fee = dollars(terms.feeRaw, token.decimals);
+    const typed = BigInt(toRawAmount(amount, token.decimals));
+    if (typed === 0n) return `${fee} new recipient fee.`;
+    return typed > terms.feeRaw
+      ? `${fee} new recipient fee. They get ${dollars(typed - terms.feeRaw, token.decimals)}.`
+      : `Send more than the ${fee} new recipient fee.`;
+  };
+
+  const send = async (amount: string, terms: SendTerms): Promise<SendStart> => {
+    const start = await sendCrypto(
       recipient,
       amount,
-      { mint: token.mint, decimals: token.decimals, feeRaw: agreedFeeRaw },
+      { mint: token.mint, decimals: token.decimals, feeRaw: terms.feeRaw },
       {
         flow: trackFlow("send", {
           rail: "wallet",
@@ -188,77 +214,29 @@ function CryptoAmountStep({
         }),
       }
     );
-
-  const lookUp = async (): Promise<SendTerms> => {
-    const latest = about.data && !about.isError ? about : await about.refetch();
-    return {
-      feeRaw: latest.data?.feeRaw ?? 0n,
-      history: withContacts(
-        recipient,
-        checkedHistory(latest),
-        contacts.map((contact) => contact.address)
-      ),
-    };
-  };
-
-  const reviewOf = (amount: string, terms: SendTerms): SendReviewDetails => {
-    const usd = price === null ? null : Number(amount) * price;
-    return {
-      amount,
-      token,
-      worth: isDollars ? undefined : worthOf?.(amount),
-      recipient,
-      name,
-      history: terms.history,
-      retype: sendCheck(terms.history, usd) === "retype",
-      fee: feeOn(amount, terms.feeRaw),
-      send: () => sendReviewed(amount, terms),
-    };
-  };
-
-  const feeOn = (amount: string, charged: bigint) =>
-    charged > 0n
-      ? {
-          charged: dollars(charged, token.decimals),
-          theyGet: dollars(
-            BigInt(toRawAmount(amount, token.decimals)) - charged,
-            token.decimals
-          ),
-        }
-      : undefined;
-
-  const sendReviewed = async (
-    amount: string,
-    terms: SendTerms
-  ): Promise<SendStart> => {
-    const start = await send(amount, terms.feeRaw);
-    if (start.status !== "failed") return start;
-    const latest = await about.refetch();
-    if (!latest.isSuccess || latest.data.feeRaw === terms.feeRaw) return start;
-    const { feeRaw: newFeeRaw } = latest.data;
-    // The pad says what the smallest send is now.
-    if (BigInt(toRawAmount(amount, token.decimals)) <= newFeeRaw) {
-      setReview(null);
-      return start;
-    }
-    setReview(reviewOf(amount, { ...terms, feeRaw: newFeeRaw }));
-    const fee = feeOn(amount, newFeeRaw);
-    return {
-      status: "failed",
-      reason: fee
-        ? `The new recipient fee is now ${fee.charged}. They get ${fee.theyGet}.`
-        : "There is no fee on this send any more. They get the full amount.",
-    };
+    // A refusal can mean the fee moved since it was read.
+    if (start.status === "failed") await about.refetch();
+    return start;
   };
 
   const checkThenSend = async (typed: string): Promise<SendStart> => {
     const amount = typed.replace(/\.$/, "");
-    const terms = await lookUp();
-    const usd = price === null ? null : Number(amount) * price;
-    if (sendCheck(terms.history, usd) === "none")
-      return send(amount, terms.feeRaw);
-    setReview(reviewOf(amount, terms));
-    return { status: "cancelled" };
+    const latest = about.isSuccess ? about : await about.refetch();
+    if (!latest.isSuccess)
+      return {
+        status: "failed",
+        reason:
+          "We could not check this address. Check your connection and try again.",
+      };
+    const terms = termsOf(latest.data);
+    if (terms.history.resembles) {
+      setWarning({ amount, resembles: terms.history.resembles });
+      return { status: "cancelled" };
+    }
+    // Continue was pressed before the page could say this, so it says it first.
+    if (noteOn(amount, terms) !== noteOn(amount, shown))
+      return { status: "cancelled" };
+    return send(amount, terms);
   };
 
   return (
@@ -266,9 +244,9 @@ function CryptoAmountStep({
       <Animated.View
         className="flex-1"
         style={padStyle}
-        pointerEvents={review ? "none" : "auto"}
-        accessibilityElementsHidden={review !== null}
-        importantForAccessibility={review ? "no-hide-descendants" : "auto"}
+        pointerEvents={warned ? "none" : "auto"}
+        accessibilityElementsHidden={warned}
+        importantForAccessibility={warned ? "no-hide-descendants" : "auto"}
       >
         <AmountPad
           // A new token or recipient starts from an empty amount: digits typed
@@ -312,26 +290,21 @@ function CryptoAmountStep({
             if (raw > heldRaw) return "error";
             return raw > feeRaw ? "ready" : "idle";
           }}
-          noteFor={(amount) => {
-            if (feeRaw === 0n) return null;
-            const fee = dollars(feeRaw, token.decimals);
-            const typed = BigInt(toRawAmount(amount, token.decimals));
-            if (typed === 0n) return `${fee} new recipient fee.`;
-            return typed > feeRaw
-              ? `${fee} new recipient fee. They get ${dollars(typed - feeRaw, token.decimals)}.`
-              : `Send more than the ${fee} new recipient fee.`;
-          }}
+          noteFor={(amount) => noteOn(amount, shown)}
           onBack={onBack}
           onContinue={checkThenSend}
           onSending={onClose}
         />
       </Animated.View>
-      {review ? (
-        <SendReview
-          {...review}
-          onBack={() => setReview(null)}
+      {warning && shown ? (
+        <LookalikeWarning
+          recipient={recipient}
+          resembles={warning.resembles}
+          footnote={shown.feeRaw > 0n ? noteOn(warning.amount, shown) : null}
+          onSend={() => send(warning.amount, shown)}
+          onBack={() => setWarning(null)}
           onChangeRecipient={() => {
-            setReview(null);
+            setWarning(null);
             onBack();
           }}
           onSending={onClose}
