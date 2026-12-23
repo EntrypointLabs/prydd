@@ -381,8 +381,21 @@ describePg('Group records, on PostgreSQL', () => {
     expect((await records.closedBefore(ada, later)).map((g) => g.id)).toEqual([
       id,
     ]);
+    const others = await Promise.all(
+      Array.from({ length: 31 }, async () => {
+        const other = await group([ada, bayo]);
+        await records.activate(other.id, new Date());
+        await records.close(other.id, new Date());
+        return other.id;
+      }),
+    );
+    expect(
+      new Set((await records.closedBefore(ada, later)).map((g) => g.id)),
+    ).toEqual(new Set([id, ...others]));
     await records.reopen(id);
-    expect(await records.closedBefore(ada, later)).toEqual([]);
+    expect(
+      (await records.closedBefore(ada, later)).map((g) => g.id),
+    ).not.toContain(id);
     for (const member of [ada, bayo])
       expect((await records.forUser(member)).map((g) => g.id)).toEqual([id]);
   });

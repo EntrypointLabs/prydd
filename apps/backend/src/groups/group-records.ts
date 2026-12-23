@@ -220,7 +220,10 @@ export interface GroupRecords {
    * out the ones whose outcome is `unclear`.
    */
   close(groupId: string, at: Date, unclear?: string[]): Promise<GroupPayment[]>;
-  /** The latest groups this Consumer took part in that closed before then. */
+  /**
+   * Every group this Consumer took part in that closed before then. Leaving
+   * any out could hide one that holds money.
+   */
   closedBefore(
     userId: string,
     before: Date,
@@ -241,7 +244,6 @@ export interface GroupRecords {
 }
 
 const MAX_NEW_GROUPS_SHOWN = 30;
-const MAX_CLOSED_GROUPS_READ = 30;
 
 /**
  * Whether a member has made a group theirs: started it, put money in, asked
@@ -665,9 +667,7 @@ export class DrizzleGroupRecords implements GroupRecords {
           lt(groups.closedAt, before),
           tookPart,
         ),
-      )
-      .orderBy(desc(groups.closedAt))
-      .limit(MAX_CLOSED_GROUPS_READ);
+      );
   }
 
   async reopen(groupId: string) {
