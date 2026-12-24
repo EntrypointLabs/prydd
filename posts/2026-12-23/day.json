@@ -1,0 +1,52 @@
+{
+  "variant": "bright",
+  "tweet": "New on Prydd:\n\nPrydd Wrapped, your year in review as a tap-through story\nShare your Wrapped card from any page, with no amounts on it\nType the amount you want to receive in a swap\nImportant notices at the top of Home, without waiting for an app update",
+  "cards": [
+    {
+      "slot": "a",
+      "title": [
+        "Swap by what",
+        "you receive"
+      ],
+      "body": "Type the amount you want and Prydd works out what to pay.",
+      "art": "../../../apps/mobile/assets/illustrations/convert.webp"
+    },
+    {
+      "slot": "b",
+      "title": [
+        "Share from",
+        "any page"
+      ],
+      "body": "The Wrapped card carries no amounts.",
+      "pill": "Share your Wrapped"
+    },
+    {
+      "slot": "hero",
+      "title": [
+        "Prydd",
+        "Wrapped"
+      ],
+      "body": "Your year in money, told as a story you can tap through.",
+      "art": "../../../apps/mobile/assets/illustrations/calendar.webp"
+    },
+    {
+      "slot": "d",
+      "title": [
+        "Notices on",
+        "Home"
+      ],
+      "body": "Important messages reach you without an app update.",
+      "ghost": "Notice",
+      "chips": [
+        {
+          "label": "Security notice",
+          "addr": "Shown first"
+        },
+        {
+          "label": "Info notice",
+          "addr": "After payments"
+        }
+      ]
+    }
+  ]
+}
