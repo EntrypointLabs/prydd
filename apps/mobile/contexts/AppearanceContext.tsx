@@ -10,6 +10,7 @@ import { colorScheme } from "nativewind";
 import { systemColorScheme } from "react-native-css-interop/dist/runtime/native/appearance-observables";
 
 import { applyAppIcon } from "@/utils/appIcon";
+import type { IconChange } from "@/utils/iconSeason";
 
 /**
  * `monochrome` is the white app. `colorful` puts the tab roots on the
@@ -45,12 +46,24 @@ export interface Appearance {
   theme: AppTheme;
   icon: AppIconChoice;
   mode: AppMode;
+  /**
+   * When somebody last picked the icon in settings. A season reads it to tell
+   * a pick made during the season from an icon nobody has touched.
+   */
+  iconChosenAt: number | null;
+  /**
+   * The season whose icon is on the home screen, when the season put it there
+   * and nobody picked it. That icon comes off when the season ends.
+   */
+  iconSeason: string | null;
 }
 
 const DEFAULT_APPEARANCE: Appearance = {
   theme: "monochrome",
   icon: "black",
   mode: "system",
+  iconChosenAt: null,
+  iconSeason: null,
 };
 
 // Device-wide, not per user: it is how this phone looks, and the app icon
@@ -68,6 +81,10 @@ function parse(raw: string | null): Appearance {
         : "black",
       mode:
         value.mode === "light" || value.mode === "dark" ? value.mode : "system",
+      iconChosenAt:
+        typeof value.iconChosenAt === "number" ? value.iconChosenAt : null,
+      iconSeason:
+        typeof value.iconSeason === "string" ? value.iconSeason : null,
     };
   } catch {
     return DEFAULT_APPEARANCE;
@@ -116,7 +133,10 @@ export function loadAppearance(): Promise<Appearance> {
 
 interface AppearanceContextValue extends Appearance {
   setTheme: (theme: AppTheme) => void;
+  /** The Consumer's own pick, which no season replaces. */
   setIcon: (icon: AppIconChoice) => Promise<void>;
+  /** Puts a season's icon on, or takes it off again. Nobody's pick. */
+  setSeasonalIcon: (change: IconChange) => Promise<void>;
   setMode: (mode: AppMode) => void;
 }
 
@@ -148,7 +168,15 @@ export function AppearanceProvider({
   const setIcon = useCallback(
     async (icon: AppIconChoice) => {
       await applyAppIcon(icon);
-      save({ ...appearance, icon });
+      save({ ...appearance, icon, iconChosenAt: Date.now(), iconSeason: null });
+    },
+    [appearance, save]
+  );
+
+  const setSeasonalIcon = useCallback(
+    async (change: IconChange) => {
+      if (change.icon !== appearance.icon) await applyAppIcon(change.icon);
+      save({ ...appearance, ...change });
     },
     [appearance, save]
   );
@@ -170,9 +198,10 @@ export function AppearanceProvider({
       theme: "monochrome" as AppTheme,
       setTheme,
       setIcon,
+      setSeasonalIcon,
       setMode,
     }),
-    [appearance, setTheme, setIcon, setMode]
+    [appearance, setTheme, setIcon, setSeasonalIcon, setMode]
   );
 
   return (

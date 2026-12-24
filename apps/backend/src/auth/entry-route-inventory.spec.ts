@@ -279,6 +279,8 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'GET /features',
   // The same words for everyone, read before any session exists.
   'GET /notices',
+  // The home-screen icon for the season; the same for every phone.
+  'GET /app-icon',
   'GET /fx/display-rates',
   // The public leaderboard the website renders; it names nobody.
   'GET /referrals/leaderboard',
