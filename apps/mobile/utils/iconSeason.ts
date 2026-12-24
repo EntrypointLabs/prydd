@@ -1,11 +1,11 @@
 import { z } from "zod";
 
-import { APP_ICONS } from "@/constants/AppIcons";
+import { APP_ICONS, isSeasonOnly } from "@/constants/AppIcons";
 import type { AppIconChoice } from "@/contexts/AppearanceContext";
 
 /**
  * A season the server is running: for as long as it lasts, its icon stands in
- * for the usual one on a home screen nobody has picked an icon for.
+ * for whichever icon the home screen had, until the Consumer picks another.
  */
 export interface IconSeason {
   /** Never reused, so a phone can tell the season it is wearing from the next. */
@@ -103,38 +103,88 @@ export interface IconState {
   iconChosenAt: number | null;
   /** The season whose icon is on, when the season put it there; else null. */
   iconSeason: string | null;
+  /** The icon that season took the place of, to put back when it ends. */
+  iconBeforeSeason: AppIconChoice | null;
 }
 
-export type IconChange = Pick<IconState, "icon" | "iconSeason">;
+export type IconChange = Pick<
+  IconState,
+  "icon" | "iconSeason" | "iconBeforeSeason"
+>;
+
+/** The season in an answer, unless its end has passed. */
+function runningSeason(
+  season: IconSeason | null,
+  now: number
+): IconSeason | null {
+  return season !== null && now < Date.parse(season.until) ? season : null;
+}
+
+/** The icon of the season running at `now`, for the picker to offer. */
+export function runningSeasonIcon(
+  answer: IconSeasonAnswer | null,
+  now: number
+): AppIconChoice | null {
+  return runningSeason(answer?.season ?? null, now)?.icon ?? null;
+}
+
+/** An icon to go back to: never one that only a season may put on. */
+function kept(icon: AppIconChoice | null): AppIconChoice {
+  return icon !== null && !isSeasonOnly(icon) ? icon : USUAL_ICON;
+}
 
 /**
  * What a season asks of the home screen at `now`, or null to leave it alone.
  *
- * A running season puts its icon on a phone still on the usual one, unless
- * somebody picked the usual one during the season: that is them turning it
- * down. An icon somebody picked is never replaced. An icon a season put on
- * comes off when the season ends or the server stops running it, and goes
- * straight to the next season's if one has started.
+ * A running season puts its icon on every phone, whatever icon was there, and
+ * remembers that one. Picking an icon in settings after the season has started
+ * is the Consumer's answer to it, and the season does not put its own back.
+ * When the season ends, or the server stops running it, a phone still wearing
+ * its icon gets back the one it had before, or goes straight to the next
+ * season's if one has started.
+ *
+ * A season-only icon is gone once no season is running it, for whoever has it
+ * and however it got there: put on by the season or picked by hand.
  */
 export function iconSeasonChange(
   state: IconState,
   season: IconSeason | null,
   now: number
 ): IconChange | null {
-  const running =
-    season !== null && now < Date.parse(season.until) ? season : null;
+  const running = runningSeason(season, now);
 
   if (state.iconSeason !== null) {
-    if (!running) return { icon: USUAL_ICON, iconSeason: null };
+    if (!running) {
+      return {
+        icon: kept(state.iconBeforeSeason),
+        iconSeason: null,
+        iconBeforeSeason: null,
+      };
+    }
     if (running.id === state.iconSeason && running.icon === state.icon) {
       return null;
     }
-    return { icon: running.icon, iconSeason: running.id };
+    return {
+      icon: running.icon,
+      iconSeason: running.id,
+      iconBeforeSeason: state.iconBeforeSeason,
+    };
   }
 
-  if (!running || state.icon !== USUAL_ICON) return null;
-  const turnedDown =
+  const gone = isSeasonOnly(state.icon) && running?.icon !== state.icon;
+  const own = gone ? USUAL_ICON : state.icon;
+  const answered =
+    !gone &&
+    running !== null &&
     state.iconChosenAt !== null &&
     state.iconChosenAt >= Date.parse(running.from);
-  return turnedDown ? null : { icon: running.icon, iconSeason: running.id };
+
+  if (running && !answered && own !== running.icon) {
+    return {
+      icon: running.icon,
+      iconSeason: running.id,
+      iconBeforeSeason: own,
+    };
+  }
+  return gone ? { icon: own, iconSeason: null, iconBeforeSeason: null } : null;
 }

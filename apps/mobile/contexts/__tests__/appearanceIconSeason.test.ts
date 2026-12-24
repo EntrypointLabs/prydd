@@ -19,7 +19,7 @@ import { applyAppIcon } from "@/utils/appIcon";
 
 // What a build from before seasons left behind.
 const mockSaved: Record<string, string> = {
-  "appearance.v1": JSON.stringify({ theme: "monochrome", icon: "black" }),
+  "appearance.v1": JSON.stringify({ theme: "monochrome", icon: "white" }),
 };
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
@@ -68,16 +68,18 @@ describe("who put the icon on", () => {
   it("is remembered apart for a season and for a pick in settings", async () => {
     const appearance = await mount();
     expect(appearance()).toMatchObject({
-      icon: "black",
+      icon: "white",
       iconChosenAt: null,
       iconSeason: null,
+      iconBeforeSeason: null,
     });
 
-    // A season puts its icon on: no pick is recorded.
+    // A season puts its icon on: no pick is recorded, the old icon is kept.
     await act(() =>
       appearance().setSeasonalIcon({
         icon: "santa",
         iconSeason: "christmas-2026",
+        iconBeforeSeason: "white",
       })
     );
     expect(applied).toHaveBeenLastCalledWith("santa");
@@ -85,15 +87,18 @@ describe("who put the icon on", () => {
       icon: "santa",
       iconChosenAt: null,
       iconSeason: "christmas-2026",
+      iconBeforeSeason: "white",
     });
 
-    // The Consumer picks black in settings: theirs now, and timed.
+    // The Consumer picks black in settings: theirs now, and timed. The season
+    // has nothing left to put back.
     await act(() => appearance().setIcon("black"));
     expect(applied).toHaveBeenLastCalledWith("black");
     expect(saved()).toMatchObject({
       icon: "black",
       iconChosenAt: Date.parse("2026-12-25T09:00:00Z"),
       iconSeason: null,
+      iconBeforeSeason: null,
     });
   });
 
@@ -104,7 +109,11 @@ describe("who put the icon on", () => {
 
     await act(async () => {
       await expect(
-        appearance().setSeasonalIcon({ icon: "snow", iconSeason: "winter" })
+        appearance().setSeasonalIcon({
+          icon: "snow",
+          iconSeason: "winter",
+          iconBeforeSeason: "black",
+        })
       ).rejects.toThrow("refused");
     });
     expect(saved()).toEqual(before);

@@ -9,15 +9,17 @@
 
 The app ships alternate home-screen icons, Christmas ones among them, and a
 Consumer picks one in Settings. Prydd wants the icon itself to mark a season
-without anyone picking: Santa over Christmas 2026 on every phone still on the
-black icon, and black again from 10 January, with no build shipped to take it
-off.
+without anyone picking: Santa on every phone over Christmas 2026, and gone
+again from 10 January, with no build shipped to take it off.
 
 ## Decision Drivers
 
 - The icon and its end date must change without an app release.
-- An icon a Consumer picked is theirs. A season never replaces it.
-- An icon a season put on must come off, even on a phone that stays offline.
+- A season reaches everybody, whatever icon they had. What a Consumer picks
+  after that is theirs.
+- The season's icon must come off when it ends, even on a phone that stays
+  offline, and the phone gets back the icon it had.
+- Santa belongs to the season. Nobody keeps it or can pick it afterwards.
 - The icon changes with nobody tapping, so it must not land in the middle of
   something.
 - An idle backend makes no database query
@@ -49,15 +51,22 @@ takes the icon off.
 
 ### Who gets the icon
 
-- A phone on the black icon gets the season's icon, and remembers that the
-  season put it there.
-- A phone on any other icon is left alone, a Christmas icon picked by hand
-  included. That one stays after the season, as it did before.
-- Picking an icon in Settings during a season is the Consumer's answer to it.
-  Picking black turns the season down until the next one.
-- When the season ends, or its entry is taken out of the list, a phone wearing
-  the season's icon goes back to black. A second season that has already
-  started takes over directly.
+- Every phone gets the season's icon, and remembers the icon it replaced and
+  that the season put this one there.
+- Picking an icon in Settings once the season has started is the Consumer's
+  answer to it. The season does not put its own icon back.
+- When the season ends, or its entry is taken out of the list, a phone still
+  wearing the season's icon gets back the one it had before. A second season
+  that has already started takes over directly.
+
+### Santa is season-only
+
+The app marks Santa as an icon only a season puts on. Settings offers it while
+the server is running a season with it, rather than by the phone's calendar.
+Once no season is running it, the app takes it off every phone, whether the
+season put it there or the Consumer picked it by hand, and it is never the icon
+a phone goes back to. Snow and Frost are unchanged: offered over the holidays
+by the phone's calendar, and kept by whoever chose one.
 
 ### When the icon changes
 
@@ -83,13 +92,18 @@ the change never lands on a sign-up, a send or anything else half done.
   the next time, once per change. How a launcher treats a pinned shortcut when
   the icon changes varies by vendor.
 - A signed-out phone keeps whichever icon it has until somebody signs in.
-- The picker still stops offering Christmas icons after 6 January, on the
+- A Prydd Plus member on a Plus icon gets Santa too, and their own icon back
+  when the season ends.
+- Holding a season back from a platform takes Santa off the phones there that
+  picked it by hand, because to them no season is running it.
+- The picker still stops offering Snow and Frost after 6 January, on the
   phone's own calendar, while this season runs to 10 January.
 
 ## More Information
 
 - Source: `apps/backend/src/app-icon/`, `apps/mobile/utils/iconSeason.ts`,
   `apps/mobile/components/SeasonalIconWatch.tsx`,
-  `apps/mobile/contexts/AppearanceContext.tsx`.
+  `apps/mobile/contexts/AppearanceContext.tsx`,
+  `apps/mobile/constants/AppIcons.ts`.
 - Related: [0050](0050-campaign-pushes-are-a-dated-list-under-the-one-switch.md),
   [0051](0051-home-notices-come-from-the-server.md).

@@ -28,6 +28,7 @@ const mockApp = {
   icon: "black",
   iconChosenAt: null as number | null,
   iconSeason: null as string | null,
+  iconBeforeSeason: null as string | null,
   setSeasonalIcon: jest.fn<Promise<void>, [IconChange]>(),
 };
 
@@ -56,6 +57,7 @@ jest.mock("@/contexts/AppearanceContext", () => ({
     icon: mockApp.icon,
     iconChosenAt: mockApp.iconChosenAt,
     iconSeason: mockApp.iconSeason,
+    iconBeforeSeason: mockApp.iconBeforeSeason,
     setSeasonalIcon: mockApp.setSeasonalIcon,
   }),
 }));
@@ -77,7 +79,11 @@ const christmas: IconSeasonAnswer = {
     until: "2027-01-09T23:00:00.000Z",
   },
 };
-const WORN = { icon: "santa", iconSeason: "christmas-2026" };
+const WORN = {
+  icon: "santa",
+  iconSeason: "christmas-2026",
+  iconBeforeSeason: "black",
+};
 
 function mount() {
   const tree = () => React.createElement(SeasonalIconWatch);
@@ -107,6 +113,7 @@ beforeEach(() => {
     icon: "black",
     iconChosenAt: null,
     iconSeason: null,
+    iconBeforeSeason: null,
   });
   mockApp.setSeasonalIcon.mockReset().mockResolvedValue(undefined);
 });
@@ -205,14 +212,19 @@ describe("on iOS", () => {
     expect(mockApp.setSeasonalIcon).toHaveBeenCalledTimes(2);
   });
 
-  it("takes the icon off once the season is over", () => {
-    Object.assign(mockApp, { icon: "santa", iconSeason: "christmas-2026" });
+  it("puts the old icon back once the season is over", () => {
+    Object.assign(mockApp, {
+      icon: "santa",
+      iconSeason: "christmas-2026",
+      iconBeforeSeason: "white",
+    });
     jest.setSystemTime(new Date("2027-01-10T09:00:00Z"));
     mount();
     wait(1000);
     expect(mockApp.setSeasonalIcon).toHaveBeenCalledWith({
-      icon: "black",
+      icon: "white",
       iconSeason: null,
+      iconBeforeSeason: null,
     });
   });
 });
@@ -269,8 +281,31 @@ describe("on either", () => {
     expect(mockApp.setSeasonalIcon).not.toHaveBeenCalled();
   });
 
-  it("does nothing when the season has nothing to change", () => {
+  it("takes Santa off somebody who picked it by hand, once the season is over", () => {
+    mockApp.icon = "santa";
+    mockApp.answer = { season: null };
+    mount();
+    wait(1000);
+    expect(mockApp.setSeasonalIcon).toHaveBeenCalledWith({
+      icon: "black",
+      iconSeason: null,
+      iconBeforeSeason: null,
+    });
+  });
+
+  it("replaces an icon picked before the season", () => {
+    mockApp.icon = "midnight";
+    mount();
+    wait(1000);
+    expect(mockApp.setSeasonalIcon).toHaveBeenCalledWith({
+      ...WORN,
+      iconBeforeSeason: "midnight",
+    });
+  });
+
+  it("leaves alone an icon picked since the season started", () => {
     mockApp.icon = "white";
+    mockApp.iconChosenAt = Date.parse("2026-12-24T18:00:00Z");
     mount();
     wait(5000);
     expect(mockApp.setSeasonalIcon).not.toHaveBeenCalled();

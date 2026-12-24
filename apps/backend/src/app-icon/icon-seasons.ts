@@ -1,14 +1,16 @@
 /**
- * The icon Prydd puts on a phone's home screen for a season, in place of the
- * usual black one.
+ * The icon Prydd puts on a phone's home screen for a season, in place of
+ * whichever one was there.
  *
- * A season reaches a phone that is still on the default icon. Somebody who
- * picked an icon of their own keeps it, and picking one during a season turns
- * that season down. When a season ends, or its entry is taken out of this
- * list, the app goes back to black on the phones the season changed. The app
- * reads this at launch and when it returns to the foreground, so a change here
- * reaches every build that knows about seasons once this server is deployed.
- * Adding a season is a dated entry, reviewed like any other change.
+ * A season reaches every phone, whatever icon it had. Picking another icon in
+ * Settings after that is the Consumer's answer, and the season leaves it
+ * alone. When a season ends, or its entry is taken out of this list, a phone
+ * still wearing its icon gets back the one it had before. Santa exists only
+ * for a season: the app takes it off every phone once no season is running
+ * it, and offers it in Settings only while one is. The app reads this at
+ * launch and when it returns to the foreground, so a change here reaches every
+ * build that knows about seasons once this server is deployed. Adding a season
+ * is a dated entry, reviewed like any other change.
  *
  * Times are Lagos wall-clock, which is UTC+1 all year.
  */

@@ -17,8 +17,9 @@ import { isSystemPromptOpen } from "@/utils/systemPrompt";
 const SETTLE_MS = 1000;
 
 /**
- * Puts the running season's icon on the home screen, and takes it off when the
- * season is over. Nobody taps anything, so the moment is chosen with care.
+ * Puts the running season's icon on the home screen, and puts back the icon
+ * that was there when the season is over. Nobody taps anything, so the moment
+ * is chosen with care.
  *
  * Either way it waits for a signed-in Consumer who is past the lock and on one
  * of the tabs, so it never lands on a sign-up, a send or anything else half
@@ -35,7 +36,8 @@ const SETTLE_MS = 1000;
  */
 export function SeasonalIconWatch() {
   const answer = useIconSeason();
-  const { icon, iconChosenAt, iconSeason, setSeasonalIcon } = useAppearance();
+  const { icon, iconChosenAt, iconSeason, iconBeforeSeason, setSeasonalIcon } =
+    useAppearance();
   const { isLocked } = useAppLock();
   const signedIn = useAuth().isAuthenticated === true;
   const onTabs = (useSegments() as string[])[0] === "(tabs)";
@@ -53,7 +55,7 @@ export function SeasonalIconWatch() {
     const follow = () => {
       if (switching.current || isSystemPromptOpen()) return;
       const change = iconSeasonChange(
-        { icon, iconChosenAt, iconSeason },
+        { icon, iconChosenAt, iconSeason, iconBeforeSeason },
         answer.season,
         Date.now()
       );
@@ -87,6 +89,7 @@ export function SeasonalIconWatch() {
     icon,
     iconChosenAt,
     iconSeason,
+    iconBeforeSeason,
     setSeasonalIcon,
   ]);
 
