@@ -31,6 +31,29 @@ describe('PajPayoutBanksService.list', () => {
   });
 });
 
+describe('PajPayoutBanksService.codeForName', () => {
+  const codeFor = (name: string, banks: { code: string; name: string }[]) =>
+    new PajPayoutBanksService({
+      getBanks: () => Promise.resolve(banks),
+    } as unknown as PajClient).codeForName(name);
+  const banks = [
+    { code: '000017', name: 'WEMA BANK PLC' },
+    { code: '000013', name: 'Guaranty Trust Bank' },
+  ];
+
+  it('finds a bank PAJ writes differently elsewhere', async () => {
+    await expect(codeFor('Wema Bank', banks)).resolves.toBe('000017');
+  });
+
+  it('answers nothing for a bank it does not know or cannot tell apart', async () => {
+    await expect(codeFor('Kuda', banks)).resolves.toBeNull();
+    await expect(codeFor('Bank Ltd', banks)).resolves.toBeNull();
+    await expect(
+      codeFor('Wema Bank', [...banks, { code: '090', name: 'Wema MFB' }]),
+    ).resolves.toBeNull();
+  });
+});
+
 describe('PajPayoutBanksService.candidates', () => {
   it('offers the banks whose NUBAN check digit fits the number, under their payout codes', async () => {
     const serial = '012345678';

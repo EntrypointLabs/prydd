@@ -14,7 +14,7 @@ import {
   formatNaira,
   type RampDetails,
 } from "@/utils/ramp";
-import { isConversion, type NamedAccountEntry } from "@/utils/named-account";
+import type { NamedAccountEntry } from "@/utils/named-account";
 
 /**
  * Canonical, presentation-ready shape for a single transfer as the Activity
@@ -650,7 +650,7 @@ export function statusLabel(entry: ActivityEntry): string {
   if (entry.naira) {
     if (entry.naira.status === "reversed") return "Returned";
     if (entry.status === "failed") return "Failed";
-    if (isConversion(entry.naira))
+    if (entry.naira.conversion)
       return entry.status === "pending" ? "Converting…" : "Moved to dollars";
     if (entry.direction === "send")
       return entry.status === "pending" ? "Sending…" : "Sent";
@@ -784,8 +784,8 @@ const NAIRA_STATUS: Record<
 };
 
 /**
- * Naira that moved through the Consumer's own bank account. None of it is on
- * chain, so it never arrives as a transfer.
+ * Naira that moved through the Consumer's own bank account. Only the dollars it
+ * became are on chain, so `withoutNairaArrivals` takes their transfer out.
  */
 export function nairaActivityEntry(
   naira: NamedAccountEntry,
@@ -803,11 +803,25 @@ export function nairaActivityEntry(
     decimals: 0,
     self: selfAddress,
     counterparty: "",
-    signature: null,
+    signature: naira.signature,
     memo: null,
     createdAt: naira.occurredAt,
     confirmedAt: null,
   };
+}
+
+/** The transfers left once each naira row has claimed the one that settled it. */
+export function withoutNairaArrivals(
+  transferRows: ActivityEntry[],
+  nairaRows: ActivityEntry[]
+): ActivityEntry[] {
+  const claimed = new Set(nairaRows.map((row) => row.signature));
+  return transferRows.filter(
+    (row) =>
+      row.direction !== "receive" ||
+      row.signature === null ||
+      !claimed.has(row.signature)
+  );
 }
 
 /**

@@ -324,7 +324,9 @@ export class FiatService {
     return result;
   }
   async list(userId: string) {
-    const orders = await this.store.list(userId);
+    const orders = (await this.store.list(userId)).filter(
+      (order) => !order.paidFrom,
+    );
     return {
       orders: await Promise.all(
         orders.map(async (order) => {
@@ -360,6 +362,10 @@ export class FiatService {
         'Only an unpaid bank transfer can be released.',
         409,
       );
+    return this.expireUnpaid(userId, id);
+  }
+  /** Ends an order nobody will pay, unless it has already moved on. */
+  async expireUnpaid(userId: string, id: string) {
     return this.store.event(
       userId,
       id,
@@ -549,7 +555,11 @@ export class FiatService {
     }
     return order;
   }
-  async create(userId: string, input: FiatOrderRequestBody) {
+  async create(
+    userId: string,
+    input: FiatOrderRequestBody,
+    paidFrom?: FiatOrder['paidFrom'],
+  ) {
     const requestHash = hash([
       input.quoteId,
       Object.entries(input.fields).sort(([a], [b]) => a.localeCompare(b)),
@@ -649,6 +659,7 @@ export class FiatService {
         route: quote.route,
         quote,
         simulation,
+        ...(paidFrom ? { paidFrom } : {}),
         status: 'creating',
         instructions: simulation
           ? {

@@ -43,7 +43,6 @@ import { RingedMark } from "@/components/ui/atoms/RingedMark";
 import { getUsdcMint } from "@/utils/cluster";
 import { currencyFlagUrl } from "@/utils/currencies";
 import {
-  isConversion,
   paymentDollars,
   paymentNaira,
   type NamedAccountEntry,
@@ -343,7 +342,7 @@ export function NairaMark({
   naira: NamedAccountEntry;
   size: number;
 }) {
-  if (isConversion(naira)) {
+  if (naira.conversion) {
     return (
       <RingedMark
         source={{ uri: currencyFlagUrl("NGN") ?? undefined }}
@@ -373,7 +372,7 @@ function NairaItem({
   onPress?: () => void;
 }) {
   const tone = useRowTone();
-  const converted = isConversion(naira);
+  const converted = naira.conversion;
   const dollars = paymentDollars(naira);
   const settled = entry.status === "confirmed";
   const isSend = entry.direction === "send";
