@@ -138,6 +138,10 @@ class HardwareKeyModule : Module() {
       signWithBiometrics(aliasFor(account), payloadHex, title, reason, promise)
     }
 
+    AsyncFunction("signMany") { payloadHexes: List<String>, title: String, reason: String, account: String, promise: Promise ->
+      signManyWithBiometrics(aliasFor(account), payloadHexes, title, reason, promise)
+    }
+
     AsyncFunction("reset") { account: String -> deleteKey(enrolmentAlias(account)) }
   }
 
@@ -249,6 +253,90 @@ class HardwareKeyModule : Module() {
       if (pending == null) prompt.authenticate(info)
       else prompt.authenticate(info, BiometricPrompt.CryptoObject(pending))
     }
+  }
+
+  /**
+   * One prompt for a batch, on a time-bound key: the fingerprint covers the key
+   * for a few seconds and every digest is signed inside that window. A per-use
+   * key can only finish the one operation its prompt authorised, so it is
+   * refused with ERR_PER_USE_KEY and the caller asks once per digest instead.
+   */
+  private fun signManyWithBiometrics(
+    alias: String,
+    payloadHexes: List<String>,
+    title: String,
+    reason: String,
+    promise: Promise,
+  ) {
+    val digests = try {
+      payloadHexes.map { it.hexToBytes() }
+    } catch (error: Exception) {
+      return promise.reject(CodedException("ERR_PAYLOAD", "payload is not valid hex", error))
+    }
+    if (digests.isEmpty() || digests.any { it.size != 32 }) {
+      return promise.reject(
+        CodedException("ERR_PAYLOAD", "every payload must be a 32-byte hex digest", null),
+      )
+    }
+
+    val activity = appContext.currentActivity as? FragmentActivity
+      ?: return promise.reject(CodedException("ERR_NO_ACTIVITY", "no activity to prompt on", null))
+
+    val entry = try {
+      keyStore().getEntry(alias, null) as? KeyStore.PrivateKeyEntry
+    } catch (error: Exception) {
+      null
+    } ?: return promise.reject(
+      CodedException("ERR_NO_KEY", "no usable approval key on this device", null),
+    )
+
+    val perUse = try {
+      Signature.getInstance("NONEwithECDSA").apply { initSign(entry.privateKey) }
+      true
+    } catch (_: UserNotAuthenticatedException) {
+      false
+    } catch (error: Exception) {
+      return promise.reject(CodedException("ERR_NO_KEY", "approval key is unusable; re-enrol", error))
+    }
+    if (perUse) {
+      return promise.reject(
+        CodedException("ERR_PER_USE_KEY", "this key needs one prompt per signature", null),
+      )
+    }
+
+    val prompt = BiometricPrompt(
+      activity,
+      ContextCompat.getMainExecutor(activity),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          try {
+            val signatures = digests.map { digest ->
+              Signature.getInstance("NONEwithECDSA").run {
+                initSign(entry.privateKey)
+                update(digest)
+                sign().toHex()
+              }
+            }
+            promise.resolve(signatures)
+          } catch (error: Exception) {
+            promise.reject(CodedException("ERR_SIGN", "signing failed", error))
+          }
+        }
+
+        override fun onAuthenticationError(code: Int, message: CharSequence) {
+          promise.reject(CodedException("ERR_AUTH", message.toString(), null))
+        }
+      },
+    )
+
+    val info = BiometricPrompt.PromptInfo.Builder()
+      .setTitle(title)
+      .setSubtitle(reason)
+      .setNegativeButtonText("Cancel")
+      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+      .build()
+
+    activity.runOnUiThread { prompt.authenticate(info) }
   }
 
   private fun keyStore(): KeyStore =

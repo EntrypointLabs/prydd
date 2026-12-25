@@ -19,6 +19,7 @@ const REFUSAL_STATUS = {
   SEND_RATE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
   DAILY_SEND_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
   NEW_RECIPIENT_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+  SCHEDULE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
 } as const;
 
 /** A transaction Prydd will not pay the network costs for. */
@@ -49,6 +50,13 @@ export const SEND_LIMITS = {
   sendsPerDay: 50,
   /** Across everyone, so more Accounts cannot multiply the loss. */
   allNewRecipientsPerDay: 100,
+  /**
+   * A payment signed ahead of time sits on a nonce account Prydd pays about
+   * 0.0015 SOL to open. The Consumer's own key can close it and keep that, so
+   * these bound what can be lost, not what is expected to be.
+   */
+  noncesPerDay: 60,
+  allNoncesPerDay: 600,
 } as const;
 
 const MINUTE_MS = 60_000;
@@ -79,6 +87,8 @@ interface Send {
   opensAccount: boolean;
   /** The sender covers the rent, so it does not count as ours to lose. */
   feePaid?: boolean;
+  /** Nonce accounts this opens. */
+  nonces?: number;
 }
 
 type Executor = Pick<DbService['client'], 'select'>;
@@ -119,6 +129,50 @@ export class SendLimitsService {
         intentId: send.intentId,
         userId,
         opensAccount: send.opensAccount && !send.feePaid,
+        bankDeposit,
+        nonces: send.nonces ?? 0,
+      });
+    });
+  }
+
+  /**
+   * Counts the rent for one account a scheduled payment is about to open. The
+   * recipient can close it again after every payment, so each opening counts.
+   * Setting the schedule up already counted one, under `setupIntentId`: the
+   * first opening takes that count over, and the rest need room of their own.
+   */
+  async reserveOpening(
+    userId: string,
+    opening: { intentId: string; destination: string; setupIntentId: string },
+  ): Promise<void> {
+    await this.db.client.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+      );
+      await this.assertNotBlocked(tx, userId);
+      const bankDeposit = await this.isBankDeposit(
+        tx,
+        userId,
+        opening.destination,
+      );
+      const [takenOver] = await tx
+        .update(sponsoredSends)
+        .set({ opensAccount: false })
+        .where(
+          and(
+            eq(sponsoredSends.intentId, opening.setupIntentId),
+            eq(sponsoredSends.userId, userId),
+            eq(sponsoredSends.opensAccount, true),
+          ),
+        )
+        .returning({ intentId: sponsoredSends.intentId });
+      if (!takenOver) {
+        await this.assertNewRecipientAllowed(tx, userId, bankDeposit);
+      }
+      await tx.insert(sponsoredSends).values({
+        intentId: opening.intentId,
+        userId,
+        opensAccount: true,
         bankDeposit,
       });
     });
@@ -175,8 +229,25 @@ export class SendLimitsService {
       }
     }
 
+    if (send.nonces && (await this.noncesSpent(db, userId, send.nonces))) {
+      this.refuse(
+        userId,
+        'SCHEDULE_LIMIT',
+        'Too many scheduled payments today. Try again tomorrow.',
+      );
+    }
+
     const bankDeposit = await this.isBankDeposit(db, userId, send.destination);
     if (!send.opensAccount || send.feePaid) return bankDeposit;
+    await this.assertNewRecipientAllowed(db, userId, bankDeposit);
+    return bankDeposit;
+  }
+
+  private async assertNewRecipientAllowed(
+    db: Executor,
+    userId: string,
+    bankDeposit: boolean,
+  ): Promise<void> {
     if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
       this.refuse(
         userId,
@@ -184,7 +255,6 @@ export class SendLimitsService {
         'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
       );
     }
-    return bankDeposit;
   }
 
   // Compared on the database's clock, which also wrote created_at.
@@ -201,6 +271,29 @@ export class SendLimitsService {
       .from(sponsoredSends)
       .where(where);
     return row.n;
+  }
+
+  private async noncesSpent(
+    db: Executor,
+    userId: string,
+    more: number,
+  ): Promise<boolean> {
+    const mine = sql`${sponsoredSends.userId} = ${userId}`;
+    const [opened] = await db
+      .select({
+        everyones: sql`coalesce(sum(${sponsoredSends.nonces}), 0)`.mapWith(
+          Number,
+        ),
+        mine: sql`coalesce(sum(${sponsoredSends.nonces}) filter (where ${mine}), 0)`.mapWith(
+          Number,
+        ),
+      })
+      .from(sponsoredSends)
+      .where(this.within(DAY_MS));
+    return (
+      opened.mine + more > SEND_LIMITS.noncesPerDay ||
+      opened.everyones + more > SEND_LIMITS.allNoncesPerDay
+    );
   }
 
   private async isBankDeposit(

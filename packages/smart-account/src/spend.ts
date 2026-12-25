@@ -166,13 +166,16 @@ export function resolveSpendRoute(
 export const NEW_RECIPIENT_FEE_RAW = 100_000n;
 
 export interface SpendFee {
-  /** The wallet paid, into its associated token account, which must exist. */
+  /**
+   * The wallet paid: into its associated token account, which must exist, or
+   * directly for SOL.
+   */
   destination: PublicKey;
   amount: bigint;
 }
 
 export interface BuildSpendParams {
-  /** A second transfer of the same token. Two-signature token route only. */
+  /** A second transfer of the same token, or of SOL. Two-signature route only. */
   fee?: SpendFee;
   addresses: AccountAddresses;
   request: SpendRequest;
@@ -217,8 +220,12 @@ export function buildSpend({
   allowedPrograms = ABOVE_LIMIT_PROGRAM_ALLOWLIST,
   fee,
 }: BuildSpendParams): TransactionInstruction {
-  if (fee && (route.kind === "spending-limit" || !tokenProgram)) {
-    throw new Error("a fee can only travel with a two-signature token spend");
+  if (
+    fee &&
+    (route.kind === "spending-limit" ||
+      (!tokenProgram && !request.mint.equals(NATIVE_MINT)))
+  ) {
+    throw new Error("a fee can only travel with a two-signature spend");
   }
 
   if (route.kind === "spending-limit") {

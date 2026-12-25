@@ -180,6 +180,31 @@ export class NotificationsService {
   }
 
   /**
+   * A scheduled payment needs the Consumer: it failed, it is due for them to
+   * approve, or its approved runs are running out. Not gated on the
+   * preference, because each of these is a payment that will not go out
+   * unless they act.
+   */
+  async notifyScheduled(
+    userId: string,
+    notice: { title: string; body: string; scheduleId: string },
+  ): Promise<void> {
+    await this.notifyUser(
+      userId,
+      {
+        title: notice.title,
+        body: notice.body,
+        data: {
+          kind: NOTICE_KIND.scheduled,
+          reference: notice.scheduleId,
+          url: `xend://scheduled/${encodeURIComponent(notice.scheduleId)}`,
+        },
+      },
+      NOTICE_KIND.scheduled,
+    );
+  }
+
+  /**
    * Delivery for everything a Consumer must be told regardless of preference.
    *
    * Never throws: a notification is not worth failing the thing that triggered

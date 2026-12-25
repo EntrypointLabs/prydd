@@ -50,10 +50,13 @@ import { bucketAmount, trackFlow } from "@/utils/analytics";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
 import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
+import type { ScheduleDraft } from "@/utils/scheduled";
 
 interface StepProps {
   onBack: () => void;
   onClose: () => void;
+  /** Hands the payment over to be scheduled, in place of sending it now. */
+  onSchedule?: (draft: ScheduleDraft) => void;
 }
 
 type AmountStepProps =
@@ -104,6 +107,7 @@ function CryptoAmountStep({
   onChooseToken,
   onBack,
   onClose,
+  onSchedule,
 }: StepProps & {
   recipient: string;
   recipientLabel?: string;
@@ -131,6 +135,8 @@ function CryptoAmountStep({
       queryKey: ["transfer-fee", recipient, token.mint],
       queryFn: () => apiClient.transferFee(recipient, token.mint),
       staleTime: 0,
+      // A schedule charges its own fee, shown on its review.
+      enabled: !onSchedule,
     }).data ?? 0n;
   const worthOf =
     price === null
@@ -174,11 +180,13 @@ function CryptoAmountStep({
       statusOf={(amount) => {
         const raw = BigInt(toRawAmount(amount, token.decimals));
         if (raw === 0n) return "idle";
+        // A scheduled payment is paid from the balance on its date, not today's.
+        if (onSchedule) return "ready";
         if (raw > heldRaw) return "error";
         return raw > feeRaw ? "ready" : "idle";
       }}
       noteFor={(amount) => {
-        if (feeRaw === 0n) return null;
+        if (onSchedule || feeRaw === 0n) return null;
         const fee = dollars(feeRaw, token.decimals);
         const typed = BigInt(toRawAmount(amount, token.decimals));
         if (typed === 0n) return `${fee} new recipient fee.`;
@@ -187,8 +195,21 @@ function CryptoAmountStep({
           : `Send more than the ${fee} new recipient fee.`;
       }}
       onBack={onBack}
-      onContinue={(amount) =>
-        sendCrypto(
+      onContinue={async (amount) => {
+        if (onSchedule) {
+          onSchedule({
+            rail: "wallet",
+            toAddress: recipient,
+            recipientLabel: recipientLabel ?? truncateAddress(recipient),
+            mint: token.mint,
+            symbol: token.symbol,
+            decimals: token.decimals,
+            iconUrl: token.iconUrl,
+            amountRaw: toRawAmount(amount, token.decimals),
+          });
+          return { status: "sending" };
+        }
+        return sendCrypto(
           recipient,
           amount,
           { mint: token.mint, decimals: token.decimals, feeRaw },
@@ -202,8 +223,8 @@ function CryptoAmountStep({
                   : bucketAmount(Number(amount) * price),
             }),
           }
-        )
-      }
+        );
+      }}
       onSending={onClose}
     />
   );
@@ -234,6 +255,7 @@ function BankAmountStep({
   recipient,
   onBack,
   onClose,
+  onSchedule,
 }: StepProps & { recipient: BankRecipient }) {
   const router = useRouter();
   const palette = usePalette();
@@ -305,7 +327,9 @@ function BankAmountStep({
       : null;
   const short = priced ? BigInt(priced.debit.amountMinor) > usdcMinor : false;
   const ready =
-    routeId !== null && kobo >= MIN_PAYOUT_KOBO && !short && !reached;
+    routeId !== null &&
+    kobo >= MIN_PAYOUT_KOBO &&
+    (!!onSchedule || (!short && !reached));
   const latest = priced ?? reference.data;
   const rate = latest ? koboPerDollar(latest) : null;
   const cashKobo = rate ? usdcMinorToKobo(usdcMinor, rate) : null;
@@ -341,6 +365,20 @@ function BankAmountStep({
     Keyboard.dismiss();
     setWritingNote(false);
     if (busy || !ready || !minor || !routeId) return;
+    if (onSchedule) {
+      onSchedule({
+        rail: "bank",
+        routeId,
+        bankCode: recipient.bankCode,
+        bankName: recipient.bankName,
+        accountNumber: recipient.accountNumber,
+        accountName: recipient.accountName,
+        logoKey: recipient.logoKey ?? null,
+        amountMinor: minor.toString(),
+      });
+      onClose();
+      return;
+    }
     if (overLimit) {
       openVerify();
       return;
@@ -397,19 +435,19 @@ function BankAmountStep({
         }
       : tooSmall
         ? { text: "The smallest bank transfer is ₦1,000.", tone: "error" }
-        : short
+        : short && !onSchedule
           ? {
               text: elsewhere
                 ? `More than your ${cashLabel} in cash. Earn and investments can't go to a bank.`
                 : `More than your ${cashLabel}.`,
               tone: "error",
             }
-          : overLimit && left !== null
+          : overLimit && left !== null && !onSchedule
             ? {
                 text: `Over the ${displayMoney("NGN", left.toString())} you can send today without verifying.`,
                 tone: "error",
               }
-            : reached && left !== null
+            : reached && left !== null && !onSchedule
               ? {
                   text:
                     limits.data?.verified || !limits.data?.verifiedLimitMinor
@@ -588,7 +626,7 @@ function feeLabel(feeMinor: bigint): string {
  * Account (fee included, as the payout partner priced it) and what the fee is.
  * The exact micro-dollar deposit is sent as is; only its display is rounded.
  */
-function BankReview({
+export function BankReview({
   order,
   recipient,
   note,

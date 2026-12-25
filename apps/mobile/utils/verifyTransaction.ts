@@ -6,6 +6,7 @@ import {
   derivePolicyAddress,
   deriveProposalAddress,
   describeTransaction,
+  maxScheduledTransferFee,
   NEW_RECIPIENT_FEE_RAW,
   PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -247,6 +248,17 @@ export function checkSpend(
       ? `it is not a payment (${description.reason})`
       : `it is not a payment (${description.kind})`;
   }
+  // A nonce keeps the signature good forever, which only a schedule asks for.
+  if (description.durableNonce) {
+    return "it could be sent at any later time";
+  }
+  return spendMismatch(description, expected);
+}
+
+function spendMismatch(
+  description: Extract<TransactionDescription, { kind: "spend" }>,
+  expected: ExpectedSpend
+): string | null {
   if (description.vault.toBase58() !== expected.vault) {
     return "it moves money out of another account";
   }
@@ -262,6 +274,129 @@ export function checkSpend(
   }
   if ((description.fee ?? 0n) !== BigInt(expected.feeRaw ?? 0)) {
     return "it charges a different fee";
+  }
+  return null;
+}
+
+export interface ExpectedScheduledRun extends ExpectedSpend {
+  primarySigner: string;
+  /** Prydd's own fee wallet. Null off mainnet, where it differs per setup. */
+  feePayer: string | null;
+  /** What this run also pays to open the recipient's account. */
+  openingFeeRaw?: string;
+}
+
+/**
+ * One payment of a schedule: the Spend the Consumer reviewed, held on a
+ * durable nonce whose authority is the primary signer, so they can void it
+ * alone. Every run of a schedule is checked with this before the one biometric
+ * that approves them all.
+ */
+export function checkScheduledRun(
+  base64: string,
+  expected: ExpectedScheduledRun
+): string | null {
+  const openingFee = BigInt(expected.openingFeeRaw ?? "0");
+  if (openingFee < 0n) return "its new recipient fee is negative";
+  if (expected.mint === getUsdcMint() && openingFee > NEW_RECIPIENT_FEE_RAW) {
+    return "it charges too much for a new recipient";
+  }
+  let description: TransactionDescription;
+  try {
+    description = describe(
+      base64,
+      expected.vault,
+      undefined,
+      maxScheduledTransferFee(BigInt(expected.amountRaw)) + openingFee
+    );
+  } catch (err) {
+    return `it could not be read (${(err as Error).message})`;
+  }
+  if (description.kind !== "spend") {
+    return description.kind === "unknown"
+      ? `it is not a payment (${description.reason})`
+      : `it is not a payment (${description.kind})`;
+  }
+  if (!description.durableNonce) return "it is not a scheduled payment";
+  if (
+    description.durableNonce.authority.toBase58() !== expected.primarySigner
+  ) {
+    return "someone else could cancel it";
+  }
+  // The fee and the nonce's rent both go to whoever pays for the transaction.
+  const payer = readTransaction(Buffer.from(base64, "base64")).message
+    .staticAccountKeys[0];
+  if (expected.feePayer && payer?.toBase58() !== expected.feePayer) {
+    return "it pays the fee to someone else";
+  }
+  return spendMismatch(description, {
+    ...expected,
+    feeRaw: (BigInt(expected.feeRaw ?? "0") + openingFee).toString(),
+  });
+}
+
+/**
+ * Checks a whole batch before either key signs any of it. The number of
+ * payments is part of what was reviewed: every one could be right on its own
+ * and still add up to more than the Consumer agreed to.
+ */
+export function checkScheduledBatch(
+  runs: {
+    id: string;
+    unsignedTxBase64: string;
+    openingFeeRaw?: string | null;
+  }[],
+  count: number,
+  expected: Omit<ExpectedScheduledRun, "openingFeeRaw">
+): string | null {
+  if (runs.length !== count) {
+    return `there are ${runs.length} payments, not ${count}`;
+  }
+  if (runs.slice(1).some((run) => BigInt(run.openingFeeRaw ?? "0") !== 0n)) {
+    return "it charges for a new recipient more than once";
+  }
+  const nonces = new Set<string>();
+  for (const run of runs) {
+    const mismatch = checkScheduledRun(run.unsignedTxBase64, {
+      ...expected,
+      openingFeeRaw: run.openingFeeRaw ?? "0",
+    });
+    if (mismatch) return mismatch;
+    nonces.add(nonceOf(run.unsignedTxBase64));
+  }
+  if (nonces.size !== count || new Set(runs.map((r) => r.id)).size !== count) {
+    return "the same payment is in it twice";
+  }
+  return null;
+}
+
+/** The nonce account a scheduled payment advances, its first instruction. */
+function nonceOf(base64: string): string {
+  const { message } = readTransaction(Buffer.from(base64, "base64"));
+  const account = message.compiledInstructions[0].accountKeyIndexes[0];
+  return message.staticAccountKeys[account].toBase58();
+}
+
+/**
+ * Cancelling a schedule: the primary signer closes one payment's nonce and
+ * returns its rent to Prydd, and does nothing else.
+ */
+export function checkNonceClose(
+  base64: string,
+  vault: string,
+  expected: Pick<ExpectedScheduledRun, "primarySigner" | "feePayer">
+): string | null {
+  const description = describe(base64, vault);
+  if (description.kind !== "close-nonce") {
+    return description.kind === "unknown"
+      ? `it is not a cancellation (${description.reason})`
+      : `it is not a cancellation (${description.kind})`;
+  }
+  if (description.authority.toBase58() !== expected.primarySigner) {
+    return "it is signed for someone else";
+  }
+  if (expected.feePayer && description.to.toBase58() !== expected.feePayer) {
+    return "it returns the rent to someone else";
   }
   return null;
 }
@@ -284,6 +419,9 @@ export function checkPayment(
     return description.kind === "unknown"
       ? `it is not a payment (${description.reason})`
       : `it is not a payment (${description.kind})`;
+  }
+  if (description.durableNonce) {
+    return "it could be sent at any later time";
   }
   if (description.vault.toBase58() !== expected.vault) {
     return "it moves money out of another account";

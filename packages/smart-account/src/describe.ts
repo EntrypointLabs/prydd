@@ -34,6 +34,7 @@ import {
   type CheckoutSwapPolicyTerms,
 } from "./checkout-swap.js";
 import { associatedTokenAddress } from "./spend.js";
+import { decodeNonceInstruction, type NonceInstruction } from "./nonce.js";
 import {
   JUPITER_ROUTE_ACCOUNTS,
   minimumAmountOut,
@@ -69,6 +70,7 @@ export type TransactionDescription =
   | PairedExecuteDescription
   | StopChangesDescription
   | TransferDescription
+  | NonceCloseDescription
   | UnknownDescription;
 
 export type DescribedSpendRoute = "spending-limit" | "above-limit" | "settings";
@@ -94,6 +96,26 @@ export interface SpendDescription {
   opensDestinationTokenAccount: boolean;
   /** A second transfer, accepted only when the context says whom it may pay. */
   fee?: bigint;
+  /**
+   * Present when the Spend waits on a nonce rather than a recent blockhash,
+   * which keeps it valid until the nonce moves: a payment approved now and
+   * broadcast on a later date. The message advances the nonce first and hands
+   * it to its own fee payer last, so the fee payer can take back the rent.
+   */
+  durableNonce?: { account: PublicKey; authority: PublicKey };
+}
+
+/**
+ * Closes a nonce account into the fee payer. This is how a scheduled payment
+ * is cancelled: nothing pinned to a nonce that is gone can land. It moves only
+ * the nonce's own rent, which the fee payer put in.
+ */
+export interface NonceCloseDescription {
+  kind: "close-nonce";
+  nonce: PublicKey;
+  authority: PublicKey;
+  to: PublicKey;
+  lamports: bigint;
 }
 
 /**
@@ -375,7 +397,8 @@ function describe(
   if (!feePayer) return unknown("message has no fee payer");
 
   const decoded: Decoded[] = [];
-  for (const ix of message.compiledInstructions) {
+  const nonces: { position: number; instruction: NonceInstruction }[] = [];
+  for (const [position, ix] of message.compiledInstructions.entries()) {
     const programId = keys.get(ix.programIdIndex);
     if (!programId)
       return unknown("instruction names a program off the message");
@@ -385,12 +408,95 @@ function describe(
       if (!key) return unknown("instruction names an account off the message");
       accounts.push(key);
     }
+    if (programId.equals(SYSTEM_PROGRAM_ID)) {
+      const instruction = decodeNonceInstruction(accounts, ix.data);
+      if (instruction) {
+        nonces.push({ position, instruction });
+        continue;
+      }
+    }
     const result = decodeInstruction(programId, accounts, Buffer.from(ix.data));
     if (result.kind === "unknown") return result;
     decoded.push(result);
   }
 
-  return assemble(decoded, context, feePayer);
+  if (nonces.length === 0) return assemble(decoded, context, feePayer);
+  return assembleWithNonce(
+    nonces,
+    message.compiledInstructions.length,
+    decoded,
+    context,
+    feePayer,
+  );
+}
+
+/**
+ * The two shapes a nonce instruction is read in, and nothing else.
+ *
+ * A scheduled Spend: advance first (the runtime only honours a nonce named by
+ * the first instruction), the Spend, and last the nonce handed to the fee
+ * payer, by the key that advanced it. Handing it anywhere else would give a
+ * stranger the rent.
+ *
+ * A cancellation: the whole message is one withdrawal into the fee payer.
+ */
+function assembleWithNonce(
+  nonces: { position: number; instruction: NonceInstruction }[],
+  total: number,
+  decoded: Decoded[],
+  context: DescribeContext,
+  feePayer: PublicKey,
+): TransactionDescription {
+  if (nonces.length === 1 && total === 1) {
+    const only = nonces[0]!.instruction;
+    if (only.kind !== "withdraw") {
+      return unknown("a nonce instruction on its own that is not a close");
+    }
+    if (!only.to.equals(feePayer)) {
+      return unknown("closes a nonce into someone other than the fee payer");
+    }
+    return {
+      kind: "close-nonce",
+      nonce: only.nonce,
+      authority: only.authority,
+      to: only.to,
+      lamports: only.lamports,
+    };
+  }
+
+  const [first, last] = nonces;
+  if (
+    nonces.length !== 2 ||
+    first!.position !== 0 ||
+    last!.position !== total - 1 ||
+    first!.instruction.kind !== "advance" ||
+    last!.instruction.kind !== "authorize"
+  ) {
+    return unknown("nonce instructions out of the scheduled-spend shape");
+  }
+  const advance = first!.instruction;
+  const handOver = last!.instruction;
+  if (
+    !handOver.nonce.equals(advance.nonce) ||
+    !handOver.authority.equals(advance.authority)
+  ) {
+    return unknown("the nonce handed over is not the one advanced");
+  }
+  if (!handOver.newAuthority.equals(feePayer)) {
+    return unknown("hands the nonce to someone other than the fee payer");
+  }
+
+  const inner = assemble(decoded, context, feePayer);
+  if (inner.kind !== "spend") {
+    return unknown("a nonce around something other than a spend");
+  }
+  if (!inner.signers.some((signer) => signer.equals(advance.authority))) {
+    return unknown("the nonce authority is not one of the spend's signers");
+  }
+  return {
+    ...inner,
+    durableNonce: { account: advance.nonce, authority: advance.authority },
+  };
 }
 
 interface DecodedSwap {
@@ -466,11 +572,7 @@ type Decoded =
        * after a swap on an allowance it is that swap paying on what it got.
        */
       payment?: ReadPayment | null;
-      feeLeg?: {
-        tokenProgram: PublicKey;
-        destinationTokenAccount: PublicKey;
-        amount: bigint;
-      };
+      feeLeg?: FeeLeg;
     }
   | DecodedSwap
   | DecodedSwapAllowance
@@ -756,11 +858,43 @@ function decodeSpendWithFee(
   if (
     payment?.kind !== "transfer" ||
     fee?.kind !== "transfer" ||
-    payment.transfer.mint === "SOL" ||
-    fee.transfer.mint === "SOL" ||
-    !payment.transfer.mint.equals(fee.transfer.mint) ||
     !payment.transfer.source.equals(fee.transfer.source) ||
     !instructions[0]!.programId.equals(instructions[1]!.programId)
+  ) {
+    return unknown(
+      "above-limit spend wraps two things that are not one payment",
+    );
+  }
+  const spend = {
+    kind: "spend" as const,
+    vault: payment.transfer.source,
+    consensus,
+    route: "above-limit" as const,
+    signers,
+    destination: payment.transfer.destination,
+    destinationTokenAccount: payment.transfer.destinationTokenAccount,
+    mint: payment.transfer.mint,
+    amount: payment.transfer.amount,
+    decimals: null,
+    opensDestinationTokenAccount: false,
+  };
+  const paymentMint = payment.transfer.mint;
+  const feeMint = fee.transfer.mint;
+  if (paymentMint === "SOL" && feeMint === "SOL") {
+    return {
+      kind: "spend",
+      feeLeg: {
+        kind: "sol",
+        destination: fee.transfer.destination!,
+        amount: fee.transfer.amount,
+      },
+      spend: { ...spend, decimals: 9 },
+    };
+  }
+  if (
+    paymentMint === "SOL" ||
+    feeMint === "SOL" ||
+    !paymentMint.equals(feeMint)
   ) {
     return unknown(
       "above-limit spend wraps two things that are not one payment",
@@ -769,25 +903,24 @@ function decodeSpendWithFee(
   return {
     kind: "spend",
     feeLeg: {
+      kind: "token",
       tokenProgram: instructions[1]!.programId,
       destinationTokenAccount: fee.transfer.destinationTokenAccount!,
       amount: fee.transfer.amount,
     },
-    spend: {
-      kind: "spend",
-      vault: payment.transfer.source,
-      consensus,
-      route: "above-limit",
-      signers,
-      destination: null,
-      destinationTokenAccount: payment.transfer.destinationTokenAccount,
-      mint: payment.transfer.mint,
-      amount: payment.transfer.amount,
-      decimals: null,
-      opensDestinationTokenAccount: false,
-    },
+    spend: { ...spend, destination: null },
   };
 }
+
+/** The second transfer of a Spend that pays its fee payer too. */
+type FeeLeg =
+  | {
+      kind: "token";
+      tokenProgram: PublicKey;
+      destinationTokenAccount: PublicKey;
+      amount: bigint;
+    }
+  | { kind: "sol"; destination: PublicKey; amount: bigint };
 
 interface InnerInstruction {
   programId: PublicKey;
@@ -1519,13 +1652,17 @@ function assemble(
     }
     const { spend, feeLeg } = spends[0]!;
     if (feeLeg) {
+      const paysFeePayer =
+        feeLeg.kind === "sol"
+          ? spend.mint === "SOL" && feeLeg.destination.equals(feePayer)
+          : spend.mint !== "SOL" &&
+            feeLeg.destinationTokenAccount.equals(
+              associatedTokenAddress(feePayer, spend.mint, feeLeg.tokenProgram),
+            );
       if (
         context.maxFee === undefined ||
-        spend.mint === "SOL" ||
         feeLeg.amount > context.maxFee ||
-        !feeLeg.destinationTokenAccount.equals(
-          associatedTokenAddress(feePayer, spend.mint, feeLeg.tokenProgram),
-        )
+        !paysFeePayer
       ) {
         return unknown("pays a second account that is not an expected fee");
       }

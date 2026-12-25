@@ -139,6 +139,19 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   // Reading mints the code on first use, and claiming one is a write too.
   'GET /referrals/me',
   'POST /referrals/claim',
+  // A schedule is a set of signed Spends, so setting one up, extending,
+  // retrying or cancelling it waits for the passkey; so do the reads.
+  'GET /scheduled-transfers',
+  'GET /scheduled-transfers/:id',
+  'GET /scheduled-transfers/fee',
+  'POST /scheduled-transfers',
+  'POST /scheduled-transfers/bank',
+  'POST /scheduled-transfers/:id/approve',
+  'POST /scheduled-transfers/:id/extend',
+  'POST /scheduled-transfers/:id/cancel',
+  'POST /scheduled-transfers/:id/cancel/confirm',
+  'POST /scheduled-transfers/runs/:runId/retry',
+  'POST /scheduled-transfers/runs/:runId/bank-sent',
   // A public name points at the Account, so choosing or dropping one waits
   // for the passkey; so do the reads, which only serve that screen.
   'GET /names/me',

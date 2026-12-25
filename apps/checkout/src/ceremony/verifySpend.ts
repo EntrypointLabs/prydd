@@ -63,6 +63,9 @@ export function checkCheckoutSpend(
       if (description.kind === 'unknown') lastReason = description.reason;
       continue;
     }
+    if (description.durableNonce) {
+      return 'it could be sent at any later time';
+    }
     if (description.route !== 'spending-limit') {
       return 'it is not a payment under your spending limit';
     }

@@ -15,6 +15,7 @@ import {
   derivePolicyAddress,
   SETTINGS_TIME_LOCK_SECONDS,
   TOKEN_PROGRAM_ID,
+  wrapWithNonce,
 } from '@prydd/smart-account';
 
 import { checkCheckoutSpend } from './verifySpend';
@@ -57,32 +58,41 @@ function payment(
     mint?: PublicKey;
     twoSignature?: boolean;
     to?: PublicKey;
+    onNonce?: boolean;
   } = {},
 ): string {
   const to = options.to ?? merchant;
-  return compile([
-    buildSpend({
-      addresses,
-      request: {
-        mint: options.mint ?? USDC,
-        amount,
-        destination: to,
-        destinationTokenAccount: options.to
-          ? associatedTokenAddress(to, USDC, TOKEN_PROGRAM_ID)
-          : settlementAccount,
-      },
-      route: options.twoSignature
-        ? {
-            kind: 'two-signature',
-            reason: 'exceeds-per-use',
-            policy: aboveLimitPolicy,
-          }
-        : { kind: 'spending-limit', policy: spendingLimitPolicy },
-      signers: options.twoSignature ? [primary, approval] : [primary],
-      decimals: 6,
-      tokenProgram: TOKEN_PROGRAM_ID,
-    }),
-  ]);
+  const spend = buildSpend({
+    addresses,
+    request: {
+      mint: options.mint ?? USDC,
+      amount,
+      destination: to,
+      destinationTokenAccount: options.to
+        ? associatedTokenAddress(to, USDC, TOKEN_PROGRAM_ID)
+        : settlementAccount,
+    },
+    route: options.twoSignature
+      ? {
+          kind: 'two-signature',
+          reason: 'exceeds-per-use',
+          policy: aboveLimitPolicy,
+        }
+      : { kind: 'spending-limit', policy: spendingLimitPolicy },
+    signers: options.twoSignature ? [primary, approval] : [primary],
+    decimals: 6,
+    tokenProgram: TOKEN_PROGRAM_ID,
+  });
+  return compile(
+    options.onNonce
+      ? wrapWithNonce({
+          nonce: Keypair.generate().publicKey,
+          authority: primary,
+          reclaimer: feePayer,
+          inner: [spend],
+        })
+      : [spend],
+  );
 }
 
 describe('checkCheckoutSpend', () => {
@@ -157,6 +167,12 @@ describe('checkCheckoutSpend', () => {
     expect(checkCheckoutSpend(compile([vote]), expected)).toContain(
       'it is not a payment',
     );
+  });
+
+  it('refuses a Payment that could be broadcast at any later time', () => {
+    expect(
+      checkCheckoutSpend(payment(2_500_000n, { onNonce: true }), expected),
+    ).toBe('it could be sent at any later time');
   });
 
   it('refuses a network it has no USDC for', () => {

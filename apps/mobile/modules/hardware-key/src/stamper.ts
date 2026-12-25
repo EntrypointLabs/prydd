@@ -55,3 +55,39 @@ function base64url(value: string): string {
     .replace(/\//g, "_")
     .replace(/=+$/, "");
 }
+
+/** Stamps several request bodies behind one biometric, in the same order. */
+export async function stampMany(
+  payloads: string[],
+  prompt: SignPrompt
+): Promise<Stamp[]> {
+  const digests = await Promise.all(
+    payloads.map((payload) =>
+      Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, payload, {
+        encoding: Crypto.CryptoEncoding.HEX,
+      })
+    )
+  );
+  const publicKey = await hardwareKey.getPublicKey();
+  if (!publicKey) {
+    throw new Error("No approval key on this device");
+  }
+  const signatures = await hardwareKey.signMany(
+    digests,
+    prompt.title,
+    prompt.reason
+  );
+  if (signatures.length !== payloads.length) {
+    throw new Error("The device key returned the wrong number of signatures");
+  }
+  return signatures.map((signature) => ({
+    stampHeaderName: HEADER_NAME,
+    stampHeaderValue: base64url(
+      JSON.stringify({
+        publicKey,
+        scheme: SCHEME,
+        signature: normaliseLowS(signature),
+      })
+    ),
+  }));
+}

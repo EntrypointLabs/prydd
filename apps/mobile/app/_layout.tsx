@@ -166,6 +166,9 @@ const FULL_SCREEN_ROUTES = [
   "swap/payout",
   "link-phone",
   "devices/approve/[id]",
+  "scheduled/index",
+  "scheduled/new",
+  "scheduled/[id]",
 ] as const;
 
 const SLIDE_OVER = {

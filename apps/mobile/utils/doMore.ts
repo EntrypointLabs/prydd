@@ -21,7 +21,7 @@ export interface DoMoreItem {
   tile: string;
   glyph: string;
   /** A built screen to open, or the intro page for one that is not built. */
-  route?: "/earn" | "/swap";
+  route?: "/earn" | "/swap" | "/scheduled";
   intro?: Omit<FeatureIntroProps, "cta">;
   /** Hidden unless this feature flag is on. */
   flag?: "swap";
@@ -117,6 +117,7 @@ export const DO_MORE_ITEMS: DoMoreItem[] = [
     icon: "calendar-outline",
     tile: "#3A1414",
     glyph: "#FFB38A",
+    route: "/scheduled",
     intro: {
       illustration: "calendar",
       headline: "Set scheduled payments",

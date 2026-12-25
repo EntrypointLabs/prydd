@@ -12,7 +12,9 @@ import Security
  - A fresh `LAContext` is built at every call site and the `SecKey` is never
    cached. Retaining either can collapse the biometric prompt across operations,
    which Apple has neither confirmed nor denied, so the prompt is treated as a
-   UX affordance rather than the security boundary.
+   UX affordance rather than the security boundary. `signMany` is the one place
+   a context covers more than one signature, on purpose, and only for the
+   digests it was handed.
  - A first-run sentinel lives in `UserDefaults`, which *is* cleared on
    uninstall, because Keychain survival across uninstall is explicitly not part
    of Apple's contract and has flipped between releases. Depending on either
@@ -124,6 +126,50 @@ public class HardwareKeyModule: Module {
       return (signature as Data).hexString
     }
 
+    // One biometric for a batch the Consumer reviewed as a whole, such as every
+    // payment of a schedule. The context is evaluated once, used for exactly
+    // these digests, and invalidated before returning, so it can never satisfy
+    // a later operation.
+    AsyncFunction("signMany") { (payloadHexes: [String], title: String, reason: String, account: String, promise: Promise) in
+      _ = title
+      var digests: [Data] = []
+      for hex in payloadHexes {
+        guard let digest = Data(hex: hex), digest.count == 32 else {
+          promise.reject("ERR_PAYLOAD", "every payload must be a 32-byte hex digest")
+          return
+        }
+        digests.append(digest)
+      }
+      let context = LAContext()
+      context.localizedReason = reason
+      context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in
+        defer { context.invalidate() }
+        guard ok else {
+          promise.reject("ERR_AUTH", error?.localizedDescription ?? "authentication failed")
+          return
+        }
+        do {
+          let key = try self.loadKey(account: account, context: context)
+          var signatures: [String] = []
+          for digest in digests {
+            var signError: Unmanaged<CFError>?
+            guard
+              let signature = SecKeyCreateSignature(
+                key, .ecdsaSignatureDigestX962SHA256, digest as CFData, &signError)
+            else {
+              throw Exception(
+                name: "ERR_SIGN",
+                description: (signError?.takeRetainedValue() as Error?)?.localizedDescription ?? "sign failed")
+            }
+            signatures.append((signature as Data).hexString)
+          }
+          promise.resolve(signatures)
+        } catch {
+          promise.reject("ERR_SIGN", error.localizedDescription)
+        }
+      }
+    }
+
     AsyncFunction("reset") { (account: String) in
       try? self.deleteKey(account: account, forEnrolment: true)
       UserDefaults.standard.removeObject(forKey: Self.sentinelKey)
@@ -169,11 +215,13 @@ public class HardwareKeyModule: Module {
     return key
   }
 
-  private func loadKey(account: String, reason: String = "Approve this payment") throws -> SecKey {
-    // Fresh context per call. A retained one can satisfy a later operation with
-    // an earlier prompt.
-    let context = LAContext()
-    context.localizedReason = reason
+  private func loadKey(
+    account: String, reason: String = "Approve this payment", context given: LAContext? = nil
+  ) throws -> SecKey {
+    // Fresh context per call unless the caller owns one for a single batch. A
+    // retained one can satisfy a later operation with an earlier prompt.
+    let context = given ?? LAContext()
+    if given == nil { context.localizedReason = reason }
 
     let query: [String: Any] = [
       kSecClass as String: kSecClassKey,

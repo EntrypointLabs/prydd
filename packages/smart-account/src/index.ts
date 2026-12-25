@@ -26,6 +26,7 @@ export {
   type SwapDescription,
   type TransactionDescription,
   type TransferDescription,
+  type NonceCloseDescription,
   type UnknownDescription,
   type Vote,
   type VoteDescription,
@@ -211,3 +212,19 @@ export {
   serializePacket,
   TransactionSizeError,
 } from "./packet.js";
+
+export {
+  buildAdvanceNonce,
+  buildAuthorizeNonce,
+  buildCloseNonce,
+  buildCreateNonceAccount,
+  decodeNonceInstruction,
+  maxScheduledTransferFee,
+  NONCE_ACCOUNT_SPACE,
+  SCHEDULED_FEE_BPS,
+  scheduledTransferFee,
+  readNonce,
+  wrapWithNonce,
+  type NonceInstruction,
+  type NonceState,
+} from "./nonce.js";

@@ -610,6 +610,13 @@
       "when": 1798236923101,
       "tag": "0087_named_account_conversions",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1798239923654,
+      "tag": "0088_scheduled_transfers",
+      "breakpoints": true
     }
   ]
 }

@@ -2484,10 +2484,145 @@ export const sponsoredSends = pgTable(
       .references(() => users.id),
     opensAccount: boolean('opens_account').notNull(),
     bankDeposit: boolean('bank_deposit').notNull(),
+    /** Nonce accounts opened for it, whose rent the Consumer could keep. */
+    nonces: integer('nonces').default(0).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [
     index('sponsored_sends_user_idx').on(t.userId, t.createdAt),
     index('sponsored_sends_created_idx').on(t.createdAt),
+  ],
+);
+
+/**
+ * A payment the Consumer set up to go out later, once or on repeat.
+ *
+ * `wallet` schedules go out on their own: each run is a Spend both keys signed
+ * at setup, pinned to a durable nonce. `bank` schedules cannot, because the
+ * naira partner's deposit address lasts minutes, so on the day the Consumer is
+ * asked to approve that day's send.
+ */
+export const scheduledTransfers = pgTable(
+  'scheduled_transfers',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    smartAccountId: text('smart_account_id')
+      .notNull()
+      .references(() => smartAccounts.id),
+    rail: text('rail', { enum: ['wallet', 'bank'] }).notNull(),
+    /** The recipient as the Consumer chose them: a name, a Prydd Name, an address. */
+    recipientLabel: text('recipient_label').notNull(),
+    toAddress: text('to_address'),
+    /** As the Send flow names it, so SOL is its wrapped mint. */
+    mint: text('mint'),
+    decimals: integer('decimals'),
+    /** What the recipient gets each time, in the mint's smallest units. */
+    amountRaw: text('amount_raw'),
+    /** Paid to Prydd on top of each run. */
+    feeRaw: text('fee_raw'),
+    /** The naira recipient and amount, for a `bank` schedule. */
+    bank: jsonb('bank').$type<{
+      routeId: string;
+      bankCode: string;
+      accountNumber: string;
+      accountName: string;
+      bankName?: string;
+      logoKey?: string;
+      amountMinor: string;
+      currency: string;
+    }>(),
+    repeat: text('repeat', {
+      enum: ['once', 'daily', 'weekly', 'monthly'],
+    }).notNull(),
+    /** The first run. Later runs fall on the same local time in `timeZone`. */
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    timeZone: text('time_zone').notNull(),
+    status: text('status', {
+      enum: ['active', 'cancelled', 'ended'],
+    })
+      .notNull()
+      .default('active'),
+    /**
+     * The signers the approved runs were signed by. A run signed by a key the
+     * Account no longer has can never execute, so a mismatch asks the
+     * Consumer to approve again.
+     */
+    primarySigner: text('primary_signer'),
+    approvalSigner: text('approval_signer'),
+    /** Set when the runs left to send fell low and the Consumer was asked for more. */
+    topUpRequestedAt: timestamp('top_up_requested_at', { withTimezone: true }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  },
+  (t) => [index('scheduled_transfers_user_idx').on(t.userId, t.status)],
+);
+
+/** One run of a schedule: the payment due on one date. */
+export const scheduledTransferRuns = pgTable(
+  'scheduled_transfer_runs',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    scheduleId: text('schedule_id')
+      .notNull()
+      .references(() => scheduledTransfers.id),
+    /** 0 for the first run. */
+    sequence: integer('sequence').notNull(),
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+    status: text('status', {
+      enum: [
+        // Prepared, waiting for the Consumer's signatures.
+        'awaiting_approval',
+        // Signed, its nonce on the way to the primary signer.
+        'approving',
+        // Signed and held until its date.
+        'approved',
+        // Claimed for sending; with a signature, broadcast and not yet confirmed.
+        'sending',
+        // Confirmed on chain.
+        'sent',
+        'failed',
+        'cancelled',
+        // What was signed can never land: a key was replaced, or it failed on chain.
+        'needs_reapproval',
+        // A bank run on its date, waiting for the Consumer to approve it.
+        'due',
+        // A bank run whose day passed without approval.
+        'missed',
+      ],
+    }).notNull(),
+    /** The durable nonce a wallet run is pinned to. Null for a bank run. */
+    nonceAddress: text('nonce_address'),
+    /** The message both keys sign, base64. Held to check what comes back. */
+    messageBase64: text('message_base64'),
+    unsignedTxBase64: text('unsigned_tx_base64'),
+    /** Both of the Account's signatures, the fee payer's still empty. */
+    signedTxBase64: text('signed_tx_base64'),
+    signature: text('signature'),
+    transferId: text('transfer_id'),
+    /** For a bank run, the payout order the Consumer approved on the day. */
+    fiatOrderId: text('fiat_order_id'),
+    failureReason: text('failure_reason', {
+      enum: ['insufficient_balance', 'refused', 'signer_changed'],
+    }),
+    /** Paid by the run that opens the recipient's token account. */
+    openingFeeRaw: text('opening_fee_raw'),
+    /** When the nonce's rent came back to the fee payer. */
+    rentReclaimedAt: timestamp('rent_reclaimed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('scheduled_transfer_runs_sequence_idx').on(
+      t.scheduleId,
+      t.sequence,
+    ),
+    index('scheduled_transfer_runs_due_idx').on(t.status, t.dueAt),
   ],
 );

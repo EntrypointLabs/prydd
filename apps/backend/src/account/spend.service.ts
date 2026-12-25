@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { PublicKey } from '@solana/web3.js';
+import { PublicKey, type TransactionInstruction } from '@solana/web3.js';
 import { createHash } from 'node:crypto';
 import {
   readTransaction,
@@ -60,6 +60,15 @@ export interface PrepareSpendParams {
   feeRaw?: string;
 }
 
+export interface BuiltSpend {
+  instructions: TransactionInstruction[];
+  route: SpendRoute;
+  vaultAddress: string;
+  primarySigner: string;
+  approvalSigner: string;
+  opensAccount: boolean;
+}
+
 /**
  * Prepares a Spend out of the Consumer's Squads vault.
  *
@@ -108,6 +117,45 @@ export class SpendService {
   }
 
   async prepare(params: PrepareSpendParams): Promise<UnsignedSpend> {
+    const built = await this.buildInstructions(params);
+
+    const unsigned = await this.chain.compile({
+      instructions: built.instructions,
+    });
+
+    await this.prepared.set(
+      preparedKey(unsigned.messageBase64),
+      params.userId,
+      PREPARED_TX_TTL_SECONDS,
+    );
+
+    this.logger.log(
+      `spend.prepared userId=${params.userId} route=${built.route.kind}` +
+        ` feePayer=${this.chain.feePayer}` +
+        (built.route.kind === 'two-signature'
+          ? ` reason=${built.route.reason}`
+          : ''),
+    );
+
+    return {
+      ...unsigned,
+      vaultAddress: built.vaultAddress,
+      primarySigner: built.primarySigner,
+      route: built.route.kind,
+      /** Mobile needs this to know whether to ask Turnkey for a signature. */
+      needsApprovalSignature: built.route.kind === 'two-signature',
+      opensAccount: built.opensAccount,
+    };
+  }
+
+  /**
+   * The instructions of a Spend, uncompiled: opening the destination's token
+   * account when it needs one, then the Spend itself.
+   *
+   * Separate from {@link prepare} for a caller that pins the transaction to
+   * something other than a recent blockhash, as a scheduled payment does.
+   */
+  async buildInstructions(params: PrepareSpendParams): Promise<BuiltSpend> {
     const account = await this.store.findByUserId(params.userId);
     if (!account) {
       throw new AccountCreationError('No Account exists for this Consumer');
@@ -175,31 +223,14 @@ export class SpendService {
           })
         : null;
 
-    const unsigned = await this.chain.compile({
+    return {
       instructions: openDestination
         ? [openDestination, instruction]
         : [instruction],
-    });
-
-    await this.prepared.set(
-      preparedKey(unsigned.messageBase64),
-      params.userId,
-      PREPARED_TX_TTL_SECONDS,
-    );
-
-    this.logger.log(
-      `spend.prepared userId=${params.userId} route=${route.kind}` +
-        ` feePayer=${this.chain.feePayer}` +
-        (route.kind === 'two-signature' ? ` reason=${route.reason}` : ''),
-    );
-
-    return {
-      ...unsigned,
+      route,
       vaultAddress: addresses.vault.toBase58(),
       primarySigner: account.primarySigner,
-      route: route.kind,
-      /** Mobile needs this to know whether to ask Turnkey for a signature. */
-      needsApprovalSignature: route.kind === 'two-signature',
+      approvalSigner: account.approvalSigner,
       opensAccount: openDestination !== null,
     };
   }
