@@ -1220,6 +1220,15 @@ export function seedJar(id: string): JarDetail {
 
 const DEMO_GROUP_HOME = "00000000-0000-4000-8000-00000000b001";
 const DEMO_GROUP_TRIP = "00000000-0000-4000-8000-00000000b002";
+const DEMO_GROUP_FLAT = "00000000-0000-4000-8000-00000000b003";
+const DEMO_GROUP_GIFT = "00000000-0000-4000-8000-00000000b004";
+const DEMO_GROUP_CLUB = "00000000-0000-4000-8000-00000000b005";
+const demoTomorrowAt = (hours: number, minutes: number) => {
+  const at = new Date();
+  at.setDate(at.getDate() + 1);
+  at.setHours(hours, minutes, 0, 0);
+  return at.toISOString();
+};
 const demoMe = { userId: "demo-me", name: null, isMe: true };
 const demoPerson = (name: string) => ({
   userId: `demo-${name}`,
@@ -1244,8 +1253,11 @@ const DEMO_GROUPS: GroupDetail[] = [
     art: "home",
     status: "active",
     memberCount: 2,
+    seats: 2,
     balanceRaw: "1240500000",
     waitingCount: 1,
+    leavingReadyAt: null,
+    leaving: null,
     settingsAddress: "DemoHomeSettings111111111111111111111111111",
     vaultAddress: "DemoHomeVau1t1111111111111111111111111111111",
     dailyLimitRaw: "200000000",
@@ -1292,8 +1304,16 @@ const DEMO_GROUPS: GroupDetail[] = [
     art: "travel",
     status: "active",
     memberCount: 4,
+    seats: 4,
     balanceRaw: "2880000000",
     waitingCount: 0,
+    leavingReadyAt: null,
+    leaving: {
+      member: demoPerson("kemi"),
+      transactionIndex: "4",
+      requestedAt: "2026-12-16T18:20:00.000Z",
+      readyAt: null,
+    },
     settingsAddress: "DemoTripSettings111111111111111111111111111",
     vaultAddress: "DemoTripVau1t1111111111111111111111111111111",
     dailyLimitRaw: "100000000",
@@ -1340,6 +1360,108 @@ const DEMO_GROUPS: GroupDetail[] = [
       },
     ],
   },
+  {
+    id: DEMO_GROUP_FLAT,
+    name: "Flat 4B",
+    kind: "joint",
+    art: "home",
+    status: "active",
+    memberCount: 3,
+    seats: 3,
+    balanceRaw: "615000000",
+    waitingCount: 0,
+    leavingReadyAt: demoTomorrowAt(14, 5),
+    leaving: {
+      member: demoMe,
+      transactionIndex: "6",
+      requestedAt: "2026-12-16T10:00:00.000Z",
+      readyAt: demoTomorrowAt(14, 5),
+    },
+    settingsAddress: "DemoFlatSettings111111111111111111111111111",
+    vaultAddress: "DemoFlatVau1t1111111111111111111111111111111",
+    dailyLimitRaw: "200000000",
+    myRemainingTodayRaw: "200000000",
+    members: [
+      demoMember(demoPerson("ade"), 0),
+      demoMember(demoMe, 1),
+      demoMember(demoPerson("tolu"), 2),
+    ],
+    waiting: [],
+    activity: [
+      {
+        id: "demo-act-4",
+        amountRaw: "300000000",
+        recipientLabel: "@landlord.bode",
+        by: demoPerson("ade"),
+        status: "cancelled",
+        route: "shared",
+        createdAt: "2026-12-15T09:00:00.000Z",
+      },
+      {
+        id: "demo-act-5",
+        amountRaw: "42000000",
+        recipientLabel: "@ikeja.electric",
+        by: demoMe,
+        status: "sent",
+        route: "alone",
+        createdAt: "2026-12-12T17:45:00.000Z",
+      },
+    ],
+  },
+  {
+    id: DEMO_GROUP_GIFT,
+    name: "Gift for mum",
+    kind: "trip",
+    art: "gift",
+    status: "active",
+    memberCount: 2,
+    seats: 2,
+    balanceRaw: "0",
+    waitingCount: 0,
+    leavingReadyAt: null,
+    leaving: null,
+    settingsAddress: "DemoGiftSettings111111111111111111111111111",
+    vaultAddress: "DemoGiftVau1t1111111111111111111111111111111",
+    dailyLimitRaw: "100000000",
+    myRemainingTodayRaw: "100000000",
+    members: [demoMember(demoMe, 0), demoMember(demoPerson("dayo"), 1)],
+    waiting: [],
+    activity: [
+      {
+        id: "demo-act-6",
+        amountRaw: "150000000",
+        recipientLabel: "@florist.lekki",
+        by: demoPerson("dayo"),
+        status: "sent",
+        route: "alone",
+        createdAt: "2026-12-08T11:20:00.000Z",
+      },
+    ],
+  },
+  {
+    id: DEMO_GROUP_CLUB,
+    name: "Book club",
+    kind: "trip",
+    art: "education",
+    status: "active",
+    memberCount: 3,
+    seats: 3,
+    balanceRaw: "96000000",
+    waitingCount: 0,
+    leavingReadyAt: null,
+    leaving: null,
+    settingsAddress: "DemoClubSettings111111111111111111111111111",
+    vaultAddress: "DemoClubVau1t1111111111111111111111111111111",
+    dailyLimitRaw: "50000000",
+    myRemainingTodayRaw: "50000000",
+    members: [
+      demoMember(demoMe, 0),
+      demoMember(demoPerson("kemi"), 1),
+      demoMember(demoPerson("dayo"), 2),
+    ],
+    waiting: [],
+    activity: [],
+  },
 ];
 
 const summaryOf = (g: GroupDetail): GroupSummary => ({
@@ -1351,7 +1473,10 @@ const summaryOf = (g: GroupDetail): GroupSummary => ({
   memberCount: g.memberCount,
   vaultAddress: g.vaultAddress,
   balanceRaw: g.balanceRaw,
-  waitingCount: g.waiting.filter((p) => !p.proposedBy.isMe && !p.myVote).length,
+  waitingCount:
+    g.waiting.filter((p) => !p.proposedBy.isMe && !p.myVote).length +
+    (g.leaving && !g.leaving.member.isMe && !g.leaving.readyAt ? 1 : 0),
+  leavingReadyAt: g.leaving?.readyAt ?? null,
 });
 
 export async function seedGroups(): Promise<GroupList> {
@@ -1377,8 +1502,11 @@ export async function seedCreateGroup(input: GroupInput) {
     art: input.art,
     status: "active",
     memberCount: input.memberNames.length + 1,
+    seats: input.memberNames.length + 1,
     balanceRaw: "0",
     waitingCount: 0,
+    leavingReadyAt: null,
+    leaving: null,
     settingsAddress: "DemoNewSettings1111111111111111111111111111",
     vaultAddress: "DemoNewVau1t11111111111111111111111111111111",
     dailyLimitRaw: input.dailyLimitRaw,
@@ -1453,5 +1581,32 @@ export async function seedGroupDecision(
     route: "shared",
     createdAt: new Date().toISOString(),
   });
+  return { status: "sent" as const };
+}
+
+export async function seedGroupLeave(group: GroupDetail) {
+  const index = DEMO_GROUPS.findIndex((g) => g.id === group.id);
+  const live = DEMO_GROUPS[index];
+  if (!live) return { status: "sent" as const };
+  if (live.memberCount <= 2) {
+    DEMO_GROUPS.splice(index, 1);
+    return { status: "closed" as const };
+  }
+  live.leaving = {
+    member: demoMe,
+    transactionIndex: String(live.waiting.length + 7),
+    requestedAt: new Date().toISOString(),
+    readyAt: null,
+  };
+  return { status: "sent" as const };
+}
+
+export async function seedGroupLeaveConfirm(group: GroupDetail) {
+  const live = DEMO_GROUPS.find((g) => g.id === group.id);
+  if (live?.leaving)
+    live.leaving = {
+      ...live.leaving,
+      readyAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
+    };
   return { status: "sent" as const };
 }

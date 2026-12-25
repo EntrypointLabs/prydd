@@ -55,6 +55,8 @@ export const GroupSummarySchema = z.object({
   vaultAddress: z.string(),
   balanceRaw: integer,
   waitingCount: z.number().int().nonnegative(),
+  /** When a confirmed leave can be finished. */
+  leavingReadyAt: z.string().nullable().catch(null),
 });
 export type GroupSummary = z.infer<typeof GroupSummarySchema>;
 
@@ -158,7 +160,7 @@ export const GroupActivitySchema = z.object({
   amountRaw: integer,
   recipientLabel: z.string(),
   by: person,
-  status: z.enum(["waiting", "sent", "declined"]),
+  status: z.enum(["waiting", "sent", "declined", "cancelled"]),
   route: z.enum(["alone", "shared"]),
   createdAt: z.string(),
 });
@@ -171,7 +173,22 @@ export const GroupMemberSchema = person.extend({
 });
 export type GroupMember = z.infer<typeof GroupMemberSchema>;
 
+export const GroupLeavingSchema = z.object({
+  member: person,
+  transactionIndex: integer,
+  requestedAt: z.string(),
+  /** Null until someone else confirms, then when the leave takes effect. */
+  readyAt: z.string().nullable(),
+});
+export type GroupLeaving = z.infer<typeof GroupLeavingSchema>;
+
 export const GroupDetailSchema = GroupSummarySchema.extend({
+  /**
+   * How many members the group was made with. It fixes the group's on-chain
+   * addresses, so it stays put when members leave.
+   */
+  seats: z.number().int().positive(),
+  leaving: GroupLeavingSchema.nullable(),
   settingsAddress: z.string(),
   dailyLimitRaw: integer,
   myRemainingTodayRaw: integer,
@@ -214,6 +231,25 @@ export const GroupDecisionPreparedSchema = z.object({
   transactionBase64: z.string(),
   lastValidBlockHeight: z.number(),
 });
+
+export const GroupLeavePreparedSchema = z.union([
+  z.object({ closed: z.literal(true) }),
+  z.object({
+    closed: z.literal(false),
+    transactionBase64: z.string(),
+    lastValidBlockHeight: z.number(),
+    transactionIndex: integer,
+  }),
+]);
+
+export const GroupLeaveFinishPreparedSchema = z.union([
+  z.object({ done: z.literal(true) }),
+  z.object({
+    done: z.literal(false),
+    transactionBase64: z.string(),
+    lastValidBlockHeight: z.number(),
+  }),
+]);
 
 export const GroupSubmitResultSchema = z.object({
   signature: z.string(),
@@ -259,6 +295,70 @@ export function personLabel(p: { name: string | null; isMe: boolean }) {
 export function initialOf(p: { name: string | null; isMe: boolean }) {
   if (p.isMe) return "Y";
   return (p.name?.[0] ?? "?").toUpperCase();
+}
+
+/** What leaving does to this group, which decides the sheet a member sees. */
+export type LeaveKind = "leave" | "close" | "empty-first";
+
+export function leaveKind(group: {
+  memberCount: number;
+  balanceRaw: string;
+}): LeaveKind {
+  if (group.memberCount > 2) return "leave";
+  return group.balanceRaw === "0" ? "close" : "empty-first";
+}
+
+/** "@tolu", or "A member" for someone with no Prydd name. */
+export function leaverName(p: { name: string | null }) {
+  return p.name ? `@${p.name}` : "A member";
+}
+
+/**
+ * When a leave takes effect, as "today at 14:05", "tomorrow at 14:05" or
+ * "on Dec 19 at 14:05", in the phone's own time.
+ */
+export function leaveTime(readyAt: string, now: Date): string {
+  const at = new Date(readyAt);
+  if (at.getTime() <= now.getTime()) return "in a moment";
+  const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  const day = (d: Date) =>
+    Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000;
+  const days = day(at) - day(now);
+  if (days === 0) return `today at ${clock}`;
+  if (days === 1) return `tomorrow at ${clock}`;
+  const date = at.toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "short",
+  });
+  return `on ${date} at ${clock}`;
+}
+
+/** The card a group shows while one of its members is leaving. */
+export function leavingCard(
+  leaving: GroupLeaving,
+  now: Date
+): { title: string; line: string; canConfirm: boolean } {
+  const me = leaving.member.isMe;
+  const name = leaverName(leaving.member);
+  if (leaving.readyAt) {
+    const when = leaveTime(leaving.readyAt, now);
+    return {
+      title: me ? `You leave ${when}` : `${name} leaves ${when}`,
+      line: `Until then ${me ? "you" : "they"} can still pay from the group.`,
+      canConfirm: false,
+    };
+  }
+  return me
+    ? {
+        title: "You're leaving",
+        line: "Waiting for someone in the group to confirm.",
+        canConfirm: false,
+      }
+    : {
+        title: `${name} is leaving`,
+        line: "Confirm, and they're out 24 hours later. The money stays in the group.",
+        canConfirm: true,
+      };
 }
 
 /** Whether a typed recipient is a Solana address rather than a Prydd name. */

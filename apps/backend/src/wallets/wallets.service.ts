@@ -248,10 +248,10 @@ export class WalletsService {
       }
     }
 
-    // A group stays tied to this Consumer's key after they leave, so its money
-    // has to be spent or moved out while they can still approve. USDC is the
-    // only thing a group can pay out, so anything else sent there is not
-    // theirs to clear and does not hold them here.
+    // A group stays tied to this Consumer's key until they leave it, so its
+    // money has to be spent or moved out while they can still approve. USDC
+    // is the only thing a group can pay out, so anything else sent there is
+    // not theirs to clear and does not hold them here.
     const shared = await groupVaultsToEmpty(this.db.client, userId);
     const usdc = shared.length
       ? this.config.getOrThrow<string>('EXPO_PUBLIC_USDC_MINT_ADDRESS')

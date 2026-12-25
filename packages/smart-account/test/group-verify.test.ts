@@ -46,7 +46,7 @@ const base = {
   signer,
   settings: addresses.settings,
   personalVault: personal.vault,
-  memberCount: 2,
+  seats: 2,
 };
 
 function wire(ixs: TransactionInstruction[]): string {

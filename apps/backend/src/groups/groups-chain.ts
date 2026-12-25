@@ -2,8 +2,11 @@ import type { PublicKey } from '@solana/web3.js';
 import type {
   GroupAccountTerms,
   ProposalState,
+  SettingsState,
   SpendingLimit,
 } from '@prydd/smart-account';
+
+import type { ClosedPayment } from './groups';
 
 export const GROUPS_CHAIN = Symbol('GroupsChain');
 
@@ -55,11 +58,31 @@ export interface GroupsChain {
   readLimit(policy: string): Promise<SpendingLimit | null>;
   /** The index of the last transaction created under this policy. */
   readTransactionIndex(policy: string): Promise<bigint>;
+  /**
+   * Proposals under this policy at or below this index can no longer be
+   * approved: the program moves it up when the policy's signers change.
+   */
+  readStaleIndex(policy: string): Promise<bigint>;
+  readSettings(settingsAddress: string): Promise<SettingsState>;
+  /**
+   * The settings and the proposal behind one change to them, null once it is
+   * closed. Both from the same slot: a change that lands between two reads
+   * would look settled without having taken effect.
+   */
+  readSettingsChange(
+    settingsAddress: string,
+    transactionIndex: bigint,
+  ): Promise<{ settings: SettingsState; proposal: ProposalState | null }>;
   /** The proposals under `policy` at these indexes. Closed ones are absent. */
   readProposals(
     policy: string,
     indexes: bigint[],
   ): Promise<Map<bigint, ProposalState>>;
+  /**
+   * How a payment ended whose proposal is closed, from its history on chain.
+   * Null when the history does not show it closing.
+   */
+  closedPayment(policy: string, index: bigint): Promise<ClosedPayment | null>;
   /**
    * Adds the fee payer's signature without sending. The signature names the
    * transaction, so it can be kept before the transaction goes out.

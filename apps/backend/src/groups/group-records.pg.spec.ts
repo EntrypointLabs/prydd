@@ -80,7 +80,7 @@ describePg('Group records, on PostgreSQL', () => {
         settingsAddress: `settings-${namespace}-${seed}`,
         vaultAddress: `vault-${namespace}-${seed}`,
         createdBy: members[0],
-        memberCount: members.length,
+        seats: members.length,
         dailyLimitRaw: 50_000_000n,
       },
       members.map((userId, position) => ({
@@ -270,6 +270,248 @@ describePg('Group records, on PostgreSQL', () => {
     await expect(
       records.insertPayment(payment(id, ada, { transactionIndex: 1n })),
     ).rejects.toThrow();
+  });
+
+  it('takes a member out when their leave takes effect, cancelling what waited', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const { id } = await group([ada, bayo, chi]);
+    await records.activate(id, new Date());
+    const waiting = await records.insertPayment(payment(id, ada, {}));
+    const sent = await records.insertPayment(
+      payment(id, bayo, {
+        route: 'alone',
+        transactionIndex: null,
+        status: 'sent',
+      }),
+    );
+
+    const at = new Date();
+    const leave = await records.insertLeave({
+      groupId: id,
+      userId: chi,
+      transactionIndex: 4n,
+      requestedAt: at,
+    });
+    expect(leave).toMatchObject({ status: 'waiting', transactionIndex: 4n });
+    await expect(
+      records.insertLeave({
+        groupId: id,
+        userId: chi,
+        transactionIndex: 4n,
+        requestedAt: at,
+      }),
+    ).resolves.toMatchObject({ id: leave!.id });
+    // Only one leave waits per group at a time.
+    await expect(
+      records.insertLeave({
+        groupId: id,
+        userId: bayo,
+        transactionIndex: 5n,
+        requestedAt: at,
+      }),
+    ).resolves.toBeNull();
+    expect((await records.openLeaves([id])).map((l) => l.id)).toEqual([
+      leave!.id,
+    ]);
+
+    await records.confirmLeave(leave!.id, ada, at);
+    await records.confirmLeave(leave!.id, bayo, at);
+    expect((await records.openLeaves([id]))[0]).toMatchObject({
+      confirmedBy: ada,
+    });
+
+    await records.finishLeave(leave!, at);
+    // It may have been sent just before, which only the chain can say.
+    expect(await records.findPayment(id, waiting.id)).toMatchObject({
+      status: 'waiting',
+    });
+    expect(await records.findPayment(id, sent.id)).toMatchObject({
+      status: 'sent',
+    });
+    expect(await records.openLeaves([id])).toEqual([]);
+    expect((await records.members(id)).map((m) => m.userId)).toEqual([
+      ada,
+      bayo,
+    ]);
+    expect(await records.memberCounts([id])).toEqual(new Map([[id, 2]]));
+    expect(await records.forUser(chi)).toEqual([]);
+    expect((await records.joinedCounts([chi])).get(chi)).toBeUndefined();
+    expect(await groupVaultsToEmpty(db.client, chi)).toEqual([]);
+    // The seat stays taken, so the policies keep their addresses.
+    expect(await records.find(id)).toMatchObject({ seats: 3 });
+
+    const next = await records.insertLeave({
+      groupId: id,
+      userId: bayo,
+      transactionIndex: 6n,
+      requestedAt: at,
+    });
+    await records.voidLeave(next!.id, at);
+    expect(await records.openLeaves([id])).toEqual([]);
+  });
+
+  it('closes a group for everyone in it', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id } = await group([ada, bayo]);
+    await records.activate(id, new Date());
+    const waiting = await records.insertPayment(payment(id, ada, {}));
+    const unclear = await records.insertPayment(
+      payment(id, ada, { transactionIndex: 2n }),
+    );
+    const cancelled = await records.close(id, new Date(), [unclear.id]);
+    expect(cancelled.map((p) => p.id)).toEqual([waiting.id]);
+    expect(await records.findPayment(id, unclear.id)).toMatchObject({
+      status: 'waiting',
+    });
+    expect(await records.find(id)).toMatchObject({ status: 'closed' });
+    expect(await records.forUser(ada)).toEqual([]);
+    expect(await records.forUser(bayo)).toEqual([]);
+    expect(await records.startedCount(ada)).toBe(0);
+    expect((await records.joinedCounts([bayo])).get(bayo)).toBeUndefined();
+    // Closed, so not even the one who started it is held to emptying it.
+    expect(await groupVaultsToEmpty(db.client, ada)).toEqual([]);
+
+    const later = new Date(Date.now() + 60_000);
+    expect(await records.closedBefore(ada, new Date(0))).toEqual([]);
+    expect(await records.closedBefore(bayo, later)).toEqual([]);
+    expect((await records.closedBefore(ada, later)).map((g) => g.id)).toEqual([
+      id,
+    ]);
+    const others = await Promise.all(
+      Array.from({ length: 31 }, async () => {
+        const other = await group([ada, bayo]);
+        await records.activate(other.id, new Date());
+        await records.close(other.id, new Date());
+        return other.id;
+      }),
+    );
+    expect(
+      new Set((await records.closedBefore(ada, later)).map((g) => g.id)),
+    ).toEqual(new Set([id, ...others]));
+    await records.reopen(id);
+    expect(
+      (await records.closedBefore(ada, later)).map((g) => g.id),
+    ).not.toContain(id);
+    for (const member of [ada, bayo])
+      expect((await records.forUser(member)).map((g) => g.id)).toEqual([id]);
+  });
+
+  it('counts every group someone started, closed ones included', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const since = new Date(Date.now() - 86_400_000);
+    const { id } = await group([ada, bayo]);
+    await group([ada, bayo]);
+    await records.close(id, new Date());
+    expect(await records.startedSince(ada, since)).toBe(2);
+    expect(await records.startedSince(bayo, since)).toBe(0);
+    expect(
+      await records.startedSince(ada, new Date(Date.now() + 86_400_000)),
+    ).toBe(0);
+  });
+
+  it('counts the leaves that came to nothing, not the ones that took effect', async () => {
+    const [ada, bayo, chi] = [
+      await consumer(),
+      await consumer(),
+      await consumer(),
+    ];
+    const first = await group([ada, bayo, chi]);
+    const second = await group([ada, bayo, chi]);
+    const now = new Date();
+    const since = new Date(now.getTime() - 86_400_000);
+    const ask = (groupId: string, userId: string, index: bigint, at = now) =>
+      records.insertLeave({
+        groupId,
+        userId,
+        transactionIndex: index,
+        requestedAt: at,
+      });
+    const old = await ask(first.id, chi, 4n, new Date(since.getTime() - 1000));
+    await records.voidLeave(old!.id, now);
+    const refused = await ask(first.id, chi, 5n);
+    await records.voidLeave(refused!.id, now);
+    const other = await ask(first.id, bayo, 6n);
+    await records.voidLeave(other!.id, now);
+    await ask(second.id, chi, 4n);
+    expect(
+      await records.leavesAskedSince(
+        { groupId: first.id, userId: chi, transactionIndex: 9n },
+        since,
+      ),
+    ).toEqual({
+      group: 2,
+      user: 2,
+    });
+    const done = await ask(first.id, chi, 7n);
+    await records.finishLeave(done!, now);
+    expect(
+      await records.leavesAskedSince(
+        { groupId: first.id, userId: chi, transactionIndex: 9n },
+        since,
+      ),
+    ).toEqual({
+      group: 2,
+      user: 2,
+    });
+  });
+
+  it('counts leaves before they are signed, however many come at once', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) ids.push((await group([ada, bayo])).id);
+    const now = new Date();
+    const allowed = { perGroup: 2, perUser: 3, hours: 24 };
+    const ask = (groupId: string, index = 4n, userId = bayo) =>
+      records.reserveLeave(
+        { groupId, userId, transactionIndex: index },
+        now,
+        allowed,
+      );
+    const answers = await Promise.all(ids.map((id) => ask(id)));
+    expect(answers.filter(Boolean)).toHaveLength(3);
+
+    const taken = ids[answers.indexOf(true)];
+    expect(await ask(taken)).toBe(true);
+    expect(await ask(taken, 5n)).toBe(false);
+    expect(await records.openLeaves([taken])).toEqual([]);
+    expect(await ask(taken, 4n, ada)).toBe(true);
+    expect(await ask(taken, 5n, ada)).toBe(false);
+
+    const leave = {
+      groupId: taken,
+      userId: bayo,
+      transactionIndex: 4n,
+      requestedAt: now,
+    };
+    const landed = await records.insertLeave(leave);
+    expect(landed).toMatchObject({ status: 'waiting', userId: bayo });
+    expect(await records.insertLeave(leave)).toEqual(landed);
+    expect(
+      await records.leavesAskedSince(
+        { groupId: taken, userId: bayo, transactionIndex: 9n },
+        new Date(now.getTime() - 1000),
+      ),
+    ).toEqual({ group: 2, user: 3 });
+  });
+
+  it('records a payment as sent even once it was written off', async () => {
+    const [ada, bayo] = [await consumer(), await consumer()];
+    const { id } = await group([ada, bayo]);
+    const row = await records.insertPayment(payment(id, ada, {}));
+    const at = new Date();
+    const decide = (status: 'cancelled' | 'sent' | 'declined') =>
+      records.decide(row.id, { status, decidedBy: bayo, at });
+    expect(await decide('cancelled')).toBe(true);
+    expect(await decide('declined')).toBe(false);
+    expect(await decide('sent')).toBe(true);
+    expect(await decide('cancelled')).toBe(false);
+    expect(await records.findPayment(id, row.id)).toMatchObject({
+      status: 'sent',
+    });
   });
 
   it('lists what left a group and what Prydd Accounts sent into it, newest first', async () => {

@@ -5,16 +5,23 @@ import {
   SystemProgram,
   TransactionInstruction,
   TransactionMessage,
+  type AccountInfo,
 } from "@solana/web3.js";
+import { accounts, PROGRAM_ID } from "@sqds/smart-account";
 import {
   buildApproveGroupPayment,
   buildCloseGroupPayment,
+  buildConfirmLeave,
   buildDeclineGroupPayment,
+  buildFinishLeave,
+  buildLeaveGroup,
   buildProposeGroupPayment,
   buildProvisionGroup,
   deriveGroupPolicies,
+  groupLeaveActions,
   groupPaymentMessage,
   groupPaymentTransfers,
+  groupPolicySeeds,
 } from "./group.js";
 import { deriveVaultAddress } from "./describe.js";
 import { readTransaction } from "./packet.js";
@@ -34,7 +41,11 @@ export interface GroupCheckBase {
    * Account, so it is refused outright.
    */
   personalVault: PublicKey;
-  memberCount: number;
+  /**
+   * How many members the group was made with. It fixes the policy addresses,
+   * which do not move when members leave.
+   */
+  seats: number;
 }
 
 interface GroupPaymentTerms {
@@ -54,8 +65,46 @@ interface GroupSetupTerms {
   mint: PublicKey;
 }
 
+interface GroupLeaveTerms {
+  /** Who is in the group now, the leaver included, each at their seat. */
+  members: { signer: PublicKey; position: number }[];
+  leaver: PublicKey;
+  mint: PublicKey;
+  /** The Settings transaction the leave is staged at. */
+  transactionIndex: bigint;
+  /**
+   * The group's Settings as the phone read them from the chain. The members
+   * above must be exactly its signers, so a list from anywhere else cannot
+   * put a key onto the group's shared approvals or leave one off.
+   */
+  settingsAccount: AccountInfo<Buffer> | null;
+  /**
+   * The leaver's own limit and the shared policy as the phone read them from
+   * the chain. Which policy is whose comes from the server, so each has to
+   * show it: otherwise a leave could remove the limit of someone staying and
+   * leave the leaver's behind.
+   */
+  policyAccounts: {
+    leaver: AccountInfo<Buffer> | null;
+    shared: AccountInfo<Buffer> | null;
+  };
+}
+
+interface StagedLeave {
+  /**
+   * The staged change as the phone read it from the chain. Approving or
+   * executing an index carries out whatever is staged there, so it must be
+   * exactly this leave and nothing else.
+   */
+  staged: AccountInfo<Buffer> | null;
+}
+
 export type GroupCheck =
   | (GroupCheckBase & GroupSetupTerms & { kind: "setup" })
+  | (GroupCheckBase & GroupLeaveTerms & { kind: "leave" })
+  | (GroupCheckBase &
+      GroupLeaveTerms &
+      StagedLeave & { kind: "confirm-leave" | "finish-leave" })
   | (GroupCheckBase &
       GroupPaymentTerms & { kind: "alone"; memberIndex: number })
   | (GroupCheckBase &
@@ -97,11 +146,13 @@ export function checkGroupMessage(
     const candidates =
       expected.kind === "setup"
         ? setupSteps(expected, addresses)
-        : expectedInstructions(
-            expected,
-            addresses,
-            deriveGroupPolicies(expected.settings, expected.memberCount),
-          );
+        : isLeave(expected)
+          ? leaveInstructions(expected, addresses)
+          : expectedInstructions(
+              expected,
+              addresses,
+              deriveGroupPolicies(expected.settings, expected.seats),
+            );
     if (typeof candidates === "string") return candidates;
 
     const actual = Buffer.from(tx.message.serialize());
@@ -120,7 +171,7 @@ export function checkGroupMessage(
 }
 
 function expectedInstructions(
-  expected: Exclude<GroupCheck, { kind: "setup" }>,
+  expected: Exclude<GroupCheck, { kind: "setup" } | LeaveCheck>,
   addresses: AccountAddresses,
   policies: ReturnType<typeof deriveGroupPolicies>,
 ): TransactionInstruction[][] | string {
@@ -216,7 +267,7 @@ function setupSteps(
   expected: GroupCheckBase & GroupSetupTerms,
   addresses: AccountAddresses,
 ): TransactionInstruction[][] | string {
-  if (expected.members.length !== expected.memberCount)
+  if (expected.members.length !== expected.seats)
     return "Unexpected group setup";
   if (!expected.members[0]?.signer.equals(expected.signer))
     return "Only the person who started this group can set it up";
@@ -232,6 +283,204 @@ function setupSteps(
     timeLockSeconds: SETTINGS_TIME_LOCK_SECONDS,
   });
   return steps.map((step) => [step]);
+}
+
+type LeaveCheck = Extract<
+  GroupCheck,
+  { kind: "leave" | "confirm-leave" | "finish-leave" }
+>;
+
+function isLeave(expected: GroupCheck): expected is LeaveCheck {
+  return (
+    expected.kind === "leave" ||
+    expected.kind === "confirm-leave" ||
+    expected.kind === "finish-leave"
+  );
+}
+
+/**
+ * The one leave the member is agreeing to: this leaver's key, their own limit,
+ * and their place on the shared policy, nothing else. Confirming and finishing
+ * also check that the change staged on chain is exactly that.
+ */
+function leaveInstructions(
+  expected: LeaveCheck,
+  addresses: AccountAddresses,
+): TransactionInstruction[][] | string {
+  const me = expected.members.find((m) => m.signer.equals(expected.signer));
+  const leaving = expected.members.find((m) =>
+    m.signer.equals(expected.leaver),
+  );
+  if (!me || !leaving) return "Unknown group member";
+  if (
+    expected.members.some((m) => m.position < 0 || m.position >= expected.seats)
+  )
+    return "Unknown group member";
+  if (
+    !signersAre(
+      expected.settingsAccount,
+      expected.members.map((m) => m.signer),
+    )
+  )
+    return "These are not the group's members";
+  const seeds = groupPolicySeeds(expected.seats);
+  const leaverSeed = seeds.limits[leaving.position]!;
+  if (
+    !policyIs(expected.policyAccounts.leaver, {
+      settings: expected.settings,
+      seed: leaverSeed,
+      kind: "SpendingLimit",
+      signers: [expected.leaver],
+    }) ||
+    !policyIs(expected.policyAccounts.shared, {
+      settings: expected.settings,
+      seed: seeds.shared,
+      kind: "ProgramInteraction",
+      signers: expected.members.map((m) => m.signer),
+    })
+  )
+    return "These are not this member's approvals";
+  const terms = {
+    addresses,
+    members: expected.members.map((m) => m.signer),
+    leaver: expected.leaver,
+    leaverSeed,
+    sharedSeed: seeds.shared,
+    mint: expected.mint,
+  };
+
+  if (expected.kind === "leave") {
+    if (!me.signer.equals(expected.leaver))
+      return "Only the member leaving can ask to leave";
+    return [
+      buildLeaveGroup({
+        ...terms,
+        transactionIndex: expected.transactionIndex,
+        rentPayer: expected.feePayer,
+      }),
+    ];
+  }
+
+  if (
+    !stagedIs(expected.staged, {
+      settings: expected.settings,
+      creator: expected.leaver,
+      rentCollector: expected.feePayer,
+      transactionIndex: expected.transactionIndex,
+      actions: groupLeaveActions(terms),
+    })
+  )
+    return "The change waiting is not this member leaving";
+
+  if (expected.kind === "confirm-leave") {
+    if (me.signer.equals(expected.leaver)) return "Someone else has to confirm";
+    return [
+      [
+        buildConfirmLeave({
+          addresses,
+          transactionIndex: expected.transactionIndex,
+          signer: expected.signer,
+        }),
+      ],
+    ];
+  }
+  return [
+    buildFinishLeave({
+      addresses,
+      transactionIndex: expected.transactionIndex,
+      signer: expected.signer,
+      leaverSeed,
+      sharedSeed: seeds.shared,
+      rentCollector: expected.feePayer,
+    }),
+  ];
+}
+
+function signersAre(
+  info: AccountInfo<Buffer> | null,
+  members: PublicKey[],
+): boolean {
+  if (!info?.owner.equals(PROGRAM_ID)) return false;
+  let signers: PublicKey[];
+  try {
+    signers = accounts.Settings.fromAccountInfo(info)[0].signers.map(
+      (s) => s.key,
+    );
+  } catch {
+    return false;
+  }
+  return sameKeys(signers, members);
+}
+
+function sameKeys(a: PublicKey[], b: PublicKey[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((key) => b.some((other) => other.equals(key))) &&
+    b.every((key) => a.some((other) => other.equals(key)))
+  );
+}
+
+/** The seed and settings fix the address, so they say which policy this is. */
+function policyIs(
+  info: AccountInfo<Buffer> | null,
+  want: {
+    settings: PublicKey;
+    seed: bigint;
+    kind: "SpendingLimit" | "ProgramInteraction";
+    signers: PublicKey[];
+  },
+): boolean {
+  if (!info?.owner.equals(PROGRAM_ID)) return false;
+  let policy: accounts.Policy;
+  try {
+    [policy] = accounts.Policy.fromAccountInfo(info);
+  } catch {
+    return false;
+  }
+  return (
+    policy.settings.equals(want.settings) &&
+    BigInt(policy.seed.toString()) === want.seed &&
+    policy.policyState.__kind === want.kind &&
+    sameKeys(
+      policy.signers.map((s) => s.key),
+      want.signers,
+    )
+  );
+}
+
+function stagedIs(
+  info: AccountInfo<Buffer> | null,
+  want: {
+    settings: PublicKey;
+    creator: PublicKey;
+    rentCollector: PublicKey;
+    transactionIndex: bigint;
+    actions: ReturnType<typeof groupLeaveActions>;
+  },
+): boolean {
+  if (!info?.owner.equals(PROGRAM_ID)) return false;
+  let actual: accounts.SettingsTransaction;
+  try {
+    [actual] = accounts.SettingsTransaction.fromAccountInfo(info);
+  } catch {
+    return false;
+  }
+  const [bytes] = accounts.SettingsTransaction.fromArgs({
+    settings: want.settings,
+    creator: want.creator,
+    rentCollector: want.rentCollector,
+    index: want.transactionIndex,
+    bump: actual.bump,
+    actions: want.actions,
+  }).serialize();
+  // Compared byte by byte: on a phone a slice of a Buffer is a plain byte
+  // array, without Buffer's own methods.
+  const data = info.data;
+  return (
+    data.length >= bytes.length &&
+    bytes.every((byte, i) => data[i] === byte) &&
+    data.every((byte, i) => i < bytes.length || byte === 0)
+  );
 }
 
 function openTokenAccount(terms: GroupPaymentTerms & { feePayer: PublicKey }) {

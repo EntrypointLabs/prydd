@@ -4,18 +4,21 @@ import {
   TransactionMessage,
   type AccountInfo,
   type AccountMeta,
+  type LoadedAddresses,
+  type VersionedMessage,
 } from "@solana/web3.js";
 import {
   accounts,
+  generated,
   getTransactionPda,
   instructions,
+  PROGRAM_ID,
   types,
   utils,
 } from "@sqds/smart-account";
-import type { generated } from "@sqds/smart-account";
 
 import { deriveAccountAddresses, derivePolicyAddress } from "./pda.js";
-import type { LimitPeriod } from "./policy.js";
+import { buildCloseSettingsChange, type LimitPeriod } from "./policy.js";
 import { TOKEN_PROGRAM_ID } from "./programs.js";
 import { associatedTokenAddress, transferChecked } from "./spend.js";
 import type { AccountAddresses } from "./types.js";
@@ -355,6 +358,153 @@ function sharedPayload(mint: PublicKey): generated.PolicyCreationPayload {
   };
 }
 
+export interface GroupLeaveParams {
+  addresses: AccountAddresses;
+  /** Who is in the group now, the leaver included. */
+  members: readonly PublicKey[];
+  leaver: PublicKey;
+  /**
+   * The seed of the leaver's own limit and of the shared policy. Both were
+   * fixed when the group was made and do not move when members leave.
+   */
+  leaverSeed: bigint;
+  sharedSeed: bigint;
+  /** The dollars the shared policy may move, as when the group was made. */
+  mint: PublicKey;
+}
+
+/**
+ * What leaving changes, as one settings change: the leaver's key and own
+ * limit go, and the shared policy keeps the rest of the members at two
+ * approvals. The money stays where it is.
+ */
+export function groupLeaveActions({
+  addresses,
+  members,
+  leaver,
+  leaverSeed,
+  sharedSeed,
+  mint,
+}: GroupLeaveParams): generated.SettingsAction[] {
+  const staying = members.filter((m) => !m.equals(leaver));
+  if (staying.length === members.length)
+    throw new InvalidGroupError("the leaver is not a member");
+  if (staying.length < GROUP_THRESHOLD)
+    throw new InvalidGroupError(
+      `a group keeps at least ${GROUP_THRESHOLD} members`,
+    );
+  // The update goes before the removal: the program fails its balance check
+  // when it resizes a policy after closing another in the same change.
+  return [
+    { __kind: "RemoveSigner", oldSigner: leaver },
+    {
+      __kind: "PolicyUpdate",
+      policy: derivePolicyAddress(addresses.settings, sharedSeed),
+      signers: staying.map((key) => ({ key, permissions: Permissions.all() })),
+      threshold: GROUP_THRESHOLD,
+      timeLock: 0,
+      policyUpdatePayload: sharedPayload(mint),
+      expirationArgs: null,
+    },
+    {
+      __kind: "PolicyRemove",
+      policy: derivePolicyAddress(addresses.settings, leaverSeed),
+    },
+  ];
+}
+
+/**
+ * The leaver's request: the change itself, its proposal, and the leaver's
+ * own approval. One more member's approval and the Settings time lock stand
+ * between it and taking effect.
+ */
+export function buildLeaveGroup(
+  params: GroupLeaveParams & {
+    /** The Settings' own `transactionIndex`, plus one. */
+    transactionIndex: bigint;
+    rentPayer: PublicKey;
+  },
+): TransactionInstruction[] {
+  const { addresses, leaver, transactionIndex, rentPayer } = params;
+  return [
+    instructions.createSettingsTransaction({
+      settingsPda: addresses.settings,
+      transactionIndex,
+      creator: leaver,
+      rentPayer,
+      actions: groupLeaveActions(params),
+    }),
+    instructions.createProposal({
+      settingsPda: addresses.settings,
+      transactionIndex,
+      creator: leaver,
+      rentPayer,
+    }),
+    instructions.approveProposal({
+      settingsPda: addresses.settings,
+      transactionIndex,
+      signer: leaver,
+    }),
+  ];
+}
+
+/** Another member's confirmation that someone may leave. */
+export function buildConfirmLeave({
+  addresses,
+  transactionIndex,
+  signer,
+}: {
+  addresses: AccountAddresses;
+  transactionIndex: bigint;
+  signer: PublicKey;
+}): TransactionInstruction {
+  return instructions.approveProposal({
+    settingsPda: addresses.settings,
+    transactionIndex,
+    signer,
+  });
+}
+
+/**
+ * Carries out a confirmed leave once the time lock has run, and returns the
+ * rent of the change's accounts and of the leaver's limit to `rentCollector`.
+ * Any member still in the group may sign it.
+ */
+export function buildFinishLeave({
+  addresses,
+  transactionIndex,
+  signer,
+  leaverSeed,
+  sharedSeed,
+  rentCollector,
+}: {
+  addresses: AccountAddresses;
+  transactionIndex: bigint;
+  signer: PublicKey;
+  leaverSeed: bigint;
+  sharedSeed: bigint;
+  rentCollector: PublicKey;
+}): TransactionInstruction[] {
+  return [
+    instructions.executeSettingsTransaction({
+      settingsPda: addresses.settings,
+      transactionIndex,
+      signer,
+      rentPayer: rentCollector,
+      policies: [
+        derivePolicyAddress(addresses.settings, sharedSeed),
+        derivePolicyAddress(addresses.settings, leaverSeed),
+      ],
+    }),
+    buildCloseSettingsChange({
+      settings: addresses.settings,
+      transactionIndex,
+      proposalRentCollector: rentCollector,
+      transactionRentCollector: rentCollector,
+    }),
+  ];
+}
+
 export interface ProposeGroupPaymentParams {
   addresses: AccountAddresses;
   policy: PublicKey;
@@ -575,6 +725,28 @@ export function buildCloseGroupPayment({
     transactionIndex,
     transactionRentCollector: rentCollector,
   });
+}
+
+/** What a landed transaction did to the payment `proposal` belongs to. */
+export function groupPaymentSteps(
+  message: VersionedMessage,
+  loaded: LoadedAddresses | undefined,
+  proposal: PublicKey,
+): { executed: boolean; closed: boolean } {
+  const keys = message.getAccountKeys({ accountKeysFromLookups: loaded });
+  // Anyone can hand an instruction more accounts than it uses, so only the
+  // proposal it acts on counts: the second account of both.
+  const ran = (discriminator: number[]) =>
+    message.compiledInstructions.some(
+      (ix) =>
+        keys.get(ix.programIdIndex)?.equals(PROGRAM_ID) &&
+        keys.get(ix.accountKeyIndexes[1] ?? -1)?.equals(proposal) &&
+        discriminator.every((byte, i) => ix.data[i] === byte),
+    );
+  return {
+    executed: ran(generated.executeTransactionInstructionDiscriminator),
+    closed: ran(generated.closeTransactionInstructionDiscriminator),
+  };
 }
 
 /**

@@ -154,10 +154,15 @@ export async function fetchSettings(
   connection: Connection,
   settings: PublicKey,
 ): Promise<SettingsState> {
-  const state = await accounts.Settings.fromAccountAddress(
-    connection,
-    settings,
-  );
+  const info = await connection.getAccountInfo(settings);
+  if (!info) {
+    throw new AccountStateError(`No settings at ${settings.toBase58()}`);
+  }
+  return decodeSettings(info);
+}
+
+export function decodeSettings(info: AccountInfo<Buffer>): SettingsState {
+  const [state] = accounts.Settings.fromAccountInfo(info);
   return {
     timeLockSeconds: state.timeLock,
     transactionIndex: toBigInt(state.transactionIndex),

@@ -92,6 +92,13 @@ const STATUS: Record<GroupErrorCode, HttpStatus> = {
   GROUP_OWN_PAYMENT: HttpStatus.CONFLICT,
   GROUP_ALREADY_DECIDED: HttpStatus.CONFLICT,
   GROUP_SETUP_INVALID: HttpStatus.CONFLICT,
+  GROUP_CHANGED: HttpStatus.CONFLICT,
+  GROUP_LEAVE_PENDING: HttpStatus.CONFLICT,
+  GROUP_LEAVE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+  GROUP_LEAVE_NOT_EMPTY: HttpStatus.CONFLICT,
+  GROUP_LEAVE_NOT_FOUND: HttpStatus.NOT_FOUND,
+  GROUP_LEAVE_NOT_READY: HttpStatus.CONFLICT,
+  GROUP_OWN_LEAVE: HttpStatus.CONFLICT,
   GROUP_CHAIN_FAILED: HttpStatus.BAD_GATEWAY,
   GROUP_STILL_CONFIRMING: HttpStatus.SERVICE_UNAVAILABLE,
 };
@@ -165,6 +172,33 @@ export class GroupsController {
     return this.groups
       .prepareDecline(req.user.userId, id, paymentId)
       .catch(rethrow);
+  }
+
+  @Post(':id/leave/prepare')
+  @HttpCode(200)
+  prepareLeave(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.groups.prepareLeave(req.user.userId, id).catch(rethrow);
+  }
+
+  @Post(':id/leave/confirm/prepare')
+  @HttpCode(200)
+  prepareConfirmLeave(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.groups.prepareConfirmLeave(req.user.userId, id).catch(rethrow);
+  }
+
+  @Post(':id/leave/finish/prepare')
+  @HttpCode(200)
+  prepareFinishLeave(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.groups.prepareFinishLeave(req.user.userId, id).catch(rethrow);
   }
 
   @Post(':id/submit')

@@ -20,11 +20,13 @@ import {
   buildCreateGroup,
   checkGroupAccounts,
   decodeProposal,
+  decodeSettings,
   decodeSpendingLimit,
   deriveProposalAddress,
   fetchProgramConfig,
   fetchSettings,
   groupCashAddress,
+  groupPaymentSteps,
   nextSettingsSeed,
   PROGRAM_ID,
   readTransaction,
@@ -42,6 +44,7 @@ import {
 import { withPriorityFee } from '../solana/priority-fee';
 import { SOLANA_RPC, type SolanaRpc } from '../solana/solana-rpc.interface';
 import { compilePricedPacket } from '../solana/transaction-packet';
+import type { ClosedPayment } from './groups';
 import { GroupError } from './groups.errors';
 import type {
   CreatedGroup,
@@ -51,6 +54,9 @@ import type {
 
 /** getMultipleAccounts takes at most this many addresses. */
 const MAX_ACCOUNTS_PER_READ = 100;
+/** Far more transactions than a payment ever needs. */
+/** A payment is proposed, voted on by at most ten members and closed. */
+const HISTORY_LIMIT = 25;
 
 /**
  * Where a Policy account keeps its transaction index: after the
@@ -62,6 +68,7 @@ const POLICY_DISCRIMINATOR = createHash('sha256')
   .digest()
   .subarray(0, 8);
 const POLICY_TRANSACTION_INDEX_OFFSET = 8 + 32 + 8 + 1;
+const POLICY_STALE_INDEX_OFFSET = POLICY_TRANSACTION_INDEX_OFFSET + 8;
 
 @Injectable()
 export class Web3GroupsChain implements GroupsChain, OnModuleInit {
@@ -148,13 +155,7 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
   ): Promise<GroupSetupState> {
     const [infos, settings] = await Promise.all([
       this.readMany(policies.map((p) => new PublicKey(p))),
-      fetchSettings(this.rpc, new PublicKey(settingsAddress)).catch(
-        (cause: unknown) => {
-          throw chainFailed(
-            `Could not read the group settings: ${describe(cause)}`,
-          );
-        },
-      ),
+      this.readSettings(settingsAddress),
     ]);
     return {
       policies: new Set(policies.filter((_, i) => infos[i] !== null)),
@@ -246,16 +247,51 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
   }
 
   async readTransactionIndex(policy: string): Promise<bigint> {
+    return (await this.readPolicy(policy)).readBigUInt64LE(
+      POLICY_TRANSACTION_INDEX_OFFSET,
+    );
+  }
+
+  async readStaleIndex(policy: string): Promise<bigint> {
+    return (await this.readPolicy(policy)).readBigUInt64LE(
+      POLICY_STALE_INDEX_OFFSET,
+    );
+  }
+
+  async readSettings(settingsAddress: string) {
+    try {
+      return await fetchSettings(this.rpc, new PublicKey(settingsAddress));
+    } catch (cause) {
+      throw chainFailed(
+        `Could not read the group settings: ${describe(cause)}`,
+      );
+    }
+  }
+
+  async readSettingsChange(settingsAddress: string, transactionIndex: bigint) {
+    const address = new PublicKey(settingsAddress);
+    const [settings, proposal] = await this.readMany([
+      address,
+      deriveProposalAddress(address, transactionIndex),
+    ]);
+    if (!settings) throw chainFailed(`No group settings at ${settingsAddress}`);
+    return {
+      settings: decodeSettings(settings),
+      proposal: proposal ? decodeProposal(proposal) : null,
+    };
+  }
+
+  private async readPolicy(policy: string): Promise<Buffer> {
     const [info] = await this.readMany([new PublicKey(policy)]);
     if (
       !info ||
       !info.owner.equals(PROGRAM_ID) ||
-      info.data.length < POLICY_TRANSACTION_INDEX_OFFSET + 8 ||
+      info.data.length < POLICY_STALE_INDEX_OFFSET + 8 ||
       !info.data.subarray(0, 8).equals(POLICY_DISCRIMINATOR)
     ) {
       throw chainFailed(`No policy account at ${policy}`);
     }
-    return info.data.readBigUInt64LE(POLICY_TRANSACTION_INDEX_OFFSET);
+    return info.data;
   }
 
   async readProposals(
@@ -272,6 +308,39 @@ export class Web3GroupsChain implements GroupsChain, OnModuleInit {
       if (info) proposals.set(index, decodeProposal(info));
     });
     return proposals;
+  }
+
+  async closedPayment(
+    policy: string,
+    index: bigint,
+  ): Promise<ClosedPayment | null> {
+    const proposal = deriveProposalAddress(new PublicKey(policy), index);
+    try {
+      const history = await this.rpc.getSignaturesForAddress(
+        proposal,
+        { limit: HISTORY_LIMIT },
+        'confirmed',
+      );
+      let closed = false;
+      for (const { signature, err } of history) {
+        if (err) continue;
+        const tx = await this.rpc.getTransaction(signature, {
+          commitment: 'confirmed',
+          maxSupportedTransactionVersion: 0,
+        });
+        if (!tx) return null;
+        const steps = groupPaymentSteps(
+          tx.transaction.message,
+          tx.meta?.loadedAddresses,
+          proposal,
+        );
+        if (steps.executed) return 'executed';
+        closed ||= steps.closed;
+      }
+      return closed && history.length < HISTORY_LIMIT ? 'unexecuted' : null;
+    } catch (cause) {
+      throw chainFailed(`Could not read the payment: ${describe(cause)}`);
+    }
   }
 
   async sign(

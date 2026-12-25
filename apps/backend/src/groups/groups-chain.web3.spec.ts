@@ -14,6 +14,10 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
+import {
+  buildCloseGroupPayment,
+  buildDeclineGroupPayment,
+} from '@prydd/smart-account';
 
 import type { SettlementAuthoritySigner } from '../settlement/settlement-authority.interface';
 import type { SolanaRpc } from '../solana/solana-rpc.interface';
@@ -172,6 +176,61 @@ describe('Web3GroupsChain.sign', () => {
       signature: getBase58Decoder().decode(tx.signatures[0]),
     });
     expect(sendRawTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('Web3GroupsChain.closedPayment', () => {
+  const policy = Keypair.generate().publicKey;
+  const payer = Keypair.generate().publicKey;
+  const payment = { policy, transactionIndex: 1n };
+  const close = buildCloseGroupPayment({ ...payment, rentCollector: payer });
+  const decline = buildDeclineGroupPayment({ ...payment, signer: payer });
+  const read = (
+    history: { signature: string; err: unknown }[],
+    transactions: Record<string, (typeof close)[]>,
+  ) => {
+    const chain = new Web3GroupsChain(
+      {} as ConfigService,
+      { address: '', signAndSend: jest.fn() } as SettlementAuthoritySigner,
+      {} as SolanaRpc,
+    );
+    Object.assign(chain, {
+      rpc: {
+        getSignaturesForAddress: jest.fn().mockResolvedValue(history),
+        getTransaction: jest.fn((signature: string) =>
+          Promise.resolve(
+            transactions[signature]
+              ? {
+                  transaction: {
+                    message: new TransactionMessage({
+                      payerKey: payer,
+                      recentBlockhash: PublicKey.default.toBase58(),
+                      instructions: transactions[signature],
+                    }).compileToV0Message(),
+                  },
+                  meta: {},
+                }
+              : null,
+          ),
+        ),
+      },
+    });
+    return chain.closedPayment(policy.toBase58(), 1n);
+  };
+  const landed = (signature: string) => ({ signature, err: null });
+
+  it('says a payment closed without going out only once it saw it close', async () => {
+    await expect(
+      read([landed('b'), landed('a')], { a: [decline], b: [close] }),
+    ).resolves.toBe('unexecuted');
+    await expect(read([landed('a')], { a: [decline] })).resolves.toBeNull();
+    await expect(read([], {})).resolves.toBeNull();
+    await expect(
+      read([{ signature: 'b', err: {} }], { b: [close] }),
+    ).resolves.toBeNull();
+    await expect(
+      read([landed('b'), landed('missing')], { b: [close] }),
+    ).resolves.toBeNull();
   });
 });
 

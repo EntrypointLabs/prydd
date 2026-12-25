@@ -2395,20 +2395,27 @@ export const groups = pgTable(
     createdBy: text('created_by')
       .notNull()
       .references(() => users.id),
-    memberCount: integer('member_count').notNull(),
+    /**
+     * How many members the group was made with. It fixes the policy
+     * addresses, so it stays the same when members leave.
+     */
+    seats: integer('member_count').notNull(),
     /** What each member may pay alone per day, in USDC base units. */
     dailyLimitRaw: bigint('daily_limit_raw', { mode: 'bigint' }).notNull(),
-    status: text('status').$type<'setting-up' | 'active'>().notNull(),
+    status: text('status')
+      .$type<'setting-up' | 'active' | 'closed'>()
+      .notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
     activatedAt: timestamp('activated_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
   },
   (table) => [
     check('groups_kind_check', sql`${table.kind} IN ('joint', 'trip')`),
     check(
       'groups_status_check',
-      sql`${table.status} IN ('setting-up', 'active')`,
+      sql`${table.status} IN ('setting-up', 'active', 'closed')`,
     ),
   ],
 );
@@ -2429,6 +2436,8 @@ export const groupMembers = pgTable(
     joinedAt: timestamp('joined_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
+    /** Set when their leave took effect on chain. Their seat is not reused. */
+    leftAt: timestamp('left_at', { withTimezone: true }),
   },
   (table) => [
     primaryKey({ columns: [table.groupId, table.userId] }),
@@ -2456,7 +2465,9 @@ export const groupPayments = pgTable(
     destinationTokenAccount: text('destination_token_account').notNull(),
     recipientLabel: text('recipient_label').notNull(),
     note: text('note'),
-    status: text('status').$type<'waiting' | 'sent' | 'declined'>().notNull(),
+    status: text('status')
+      .$type<'waiting' | 'sent' | 'declined' | 'cancelled'>()
+      .notNull(),
     decidedBy: text('decided_by').references(() => users.id),
     signature: text('signature').unique(),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -2476,7 +2487,48 @@ export const groupPayments = pgTable(
     ),
     check(
       'group_payments_status_check',
-      sql`${table.status} IN ('waiting', 'sent', 'declined')`,
+      sql`${table.status} IN ('waiting', 'sent', 'declined', 'cancelled')`,
+    ),
+  ],
+);
+
+/**
+ * A member's request to leave a group: a settings change on the group's
+ * Account that another member confirms and that takes effect after the time
+ * lock. One at a time per group, because carrying one out voids the others.
+ */
+export const groupLeaves = pgTable(
+  'group_leaves',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    /** The settings change's index under the group's Settings. */
+    transactionIndex: bigint('transaction_index', { mode: 'bigint' }).notNull(),
+    status: text('status')
+      .$type<'asked' | 'waiting' | 'done' | 'void'>()
+      .notNull(),
+    confirmedBy: text('confirmed_by').references(() => users.id),
+    requestedAt: timestamp('requested_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('group_leaves_open_key')
+      .on(table.groupId)
+      .where(sql`${table.status} = 'waiting'`),
+    uniqueIndex('group_leaves_index_key')
+      .on(table.groupId, table.transactionIndex)
+      .where(sql`${table.status} <> 'asked'`),
+    check(
+      'group_leaves_status_check',
+      sql`${table.status} IN ('asked', 'waiting', 'done', 'void')`,
     ),
   ],
 );

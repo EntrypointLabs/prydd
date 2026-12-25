@@ -1,7 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  not,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import {
+  groupLeaves,
   groupMembers,
   groupPayments,
   groups,
@@ -10,6 +26,7 @@ import {
 } from '../db/schema';
 import type {
   GroupKind,
+  GroupLeaveStatus,
   GroupPaymentRoute,
   GroupPaymentStatus,
   GroupStatus,
@@ -26,11 +43,16 @@ export interface Group {
   settingsAddress: string;
   vaultAddress: string;
   createdBy: string;
-  memberCount: number;
+  /**
+   * How many members the group was made with. It fixes the policy addresses,
+   * so it stays the same when members leave.
+   */
+  seats: number;
   dailyLimitRaw: bigint;
   status: GroupStatus;
   createdAt: Date;
   activatedAt: Date | null;
+  closedAt: Date | null;
 }
 
 export interface GroupMember {
@@ -39,6 +61,26 @@ export interface GroupMember {
   signer: string;
   position: number;
   joinedAt: Date;
+  leftAt: Date | null;
+}
+
+/** A leave costs rent once per index, however often it is tried there. */
+export interface LeaveRequest {
+  groupId: string;
+  userId: string;
+  transactionIndex: bigint;
+}
+
+export interface GroupLeave {
+  id: string;
+  groupId: string;
+  userId: string;
+  transactionIndex: bigint;
+  status: GroupLeaveStatus;
+  confirmedBy: string | null;
+  requestedAt: Date;
+  confirmedAt: Date | null;
+  decidedAt: Date | null;
 }
 
 export interface GroupPayment {
@@ -61,7 +103,7 @@ export interface GroupPayment {
 
 export type NewGroup = Omit<
   Group,
-  'id' | 'status' | 'createdAt' | 'activatedAt'
+  'id' | 'status' | 'createdAt' | 'activatedAt' | 'closedAt'
 >;
 export type NewGroupMember = Pick<
   GroupMember,
@@ -107,19 +149,24 @@ export interface GroupRecords {
    * part in. Only being added to one does not count. Absent means none.
    */
   joinedCounts(userIds: string[]): Promise<Map<string, number>>;
-  /** How many groups this Consumer started and is in, set up or not. */
+  /** How many open groups this Consumer started and is in, set up or not. */
   startedCount(userId: string): Promise<number>;
+  /** Every group this Consumer started since then, closed ones included. */
+  startedSince(userId: string, since: Date): Promise<number>;
   create(group: NewGroup, members: NewGroupMember[]): Promise<Group>;
   /**
-   * Oldest first. Of the groups others added this Consumer to and they have
-   * not taken part in, only the newest, so nobody can bury their own.
+   * The open groups this Consumer is still in, oldest first. Of those others
+   * added them to and they have not taken part in, only the newest, so nobody
+   * can bury their own.
    */
   forUser(userId: string): Promise<Group[]>;
   /** The vaults that have to be empty before this Consumer can delete. */
   vaultsToEmpty(userId: string): Promise<string[]>;
   find(groupId: string): Promise<Group | null>;
-  /** In policy order, the creator first. */
+  /** Those still in the group, in policy order, the creator first. */
   members(groupId: string): Promise<GroupMember[]>;
+  /** Per group, how many are still in it. */
+  memberCounts(groupIds: string[]): Promise<Map<string, number>>;
   activate(groupId: string, at: Date): Promise<void>;
   /** Per group, the waiting payments someone other than `userId` asked for. */
   waitingCounts(
@@ -133,8 +180,56 @@ export interface GroupRecords {
   findPayment(groupId: string, paymentId: string): Promise<GroupPayment | null>;
   /** The existing row when one with the same signature was already written. */
   insertPayment(payment: NewGroupPayment): Promise<GroupPayment>;
-  /** False when the payment was no longer waiting. */
+  /**
+   * False when the payment was no longer waiting. One that turns out to have
+   * been sent is recorded as sent even if it had been written off.
+   */
   decide(paymentId: string, outcome: GroupOutcome): Promise<boolean>;
+  /** The leaves still waiting, at most one per group. */
+  openLeaves(groupIds: string[]): Promise<GroupLeave[]>;
+  /**
+   * Leaves asked for since then that have not taken effect, without this one's
+   * own earlier tries.
+   */
+  leavesAskedSince(
+    leave: LeaveRequest,
+    since: Date,
+  ): Promise<{ group: number; user: number }>;
+  /**
+   * Counts a leave before it is signed, so many at once cannot pass the limit
+   * together. False when the limit is reached.
+   */
+  reserveLeave(
+    leave: LeaveRequest,
+    at: Date,
+    allowed: { perGroup: number; perUser: number; hours: number },
+  ): Promise<boolean>;
+  /** The existing row when this leave was already written. */
+  insertLeave(
+    leave: LeaveRequest & { requestedAt: Date },
+  ): Promise<GroupLeave | null>;
+  confirmLeave(leaveId: string, by: string | null, at: Date): Promise<void>;
+  /**
+   * The leave took effect: the member is out. The payments it voided are left
+   * to be read from the chain, since one of them may have been sent first.
+   */
+  finishLeave(leave: GroupLeave, at: Date): Promise<void>;
+  voidLeave(leaveId: string, at: Date): Promise<void>;
+  /**
+   * Ends the group for everyone in it. The payments it cancelled, which leave
+   * out the ones in `keep`, still open or undecided on chain.
+   */
+  close(groupId: string, at: Date, keep?: string[]): Promise<GroupPayment[]>;
+  /**
+   * Every group this Consumer took part in that closed before then. Leaving
+   * any out could hide one that holds money.
+   */
+  closedBefore(
+    userId: string,
+    before: Date,
+  ): Promise<Pick<Group, 'id' | 'vaultAddress'>[]>;
+  /** Opens a closed group again for everyone who was in it. */
+  reopen(groupId: string): Promise<void>;
   /**
    * The latest `limit` payments sent from these groups, the latest `limit`
    * transfers of `mint` into them, and the latest `limit` payments other
@@ -182,6 +277,14 @@ const tookPart = sql<boolean>`(
   )
 )`;
 
+const asking = ({ groupId, userId, transactionIndex }: LeaveRequest) =>
+  and(
+    eq(groupLeaves.groupId, groupId),
+    eq(groupLeaves.userId, userId),
+    eq(groupLeaves.transactionIndex, transactionIndex),
+    eq(groupLeaves.status, 'asked'),
+  )!;
+
 @Injectable()
 export class DrizzleGroupRecords implements GroupRecords {
   constructor(private readonly db: DbService) {}
@@ -196,7 +299,12 @@ export class DrizzleGroupRecords implements GroupRecords {
       .from(groupMembers)
       .innerJoin(groups, eq(groups.id, groupMembers.groupId))
       .where(
-        and(eq(groupMembers.userId, userId), eq(groups.createdBy, userId)),
+        and(
+          eq(groupMembers.userId, userId),
+          eq(groups.createdBy, userId),
+          isNull(groupMembers.leftAt),
+          ne(groups.status, 'closed'),
+        ),
       );
     return Number(row.n);
   }
@@ -210,6 +318,7 @@ export class DrizzleGroupRecords implements GroupRecords {
       .where(
         and(
           inArray(groupMembers.userId, userIds),
+          isNull(groupMembers.leftAt),
           eq(groups.status, 'active'),
           ne(groups.createdBy, groupMembers.userId),
           tookPart,
@@ -217,6 +326,65 @@ export class DrizzleGroupRecords implements GroupRecords {
       )
       .groupBy(groupMembers.userId);
     return new Map(rows.map((r) => [r.userId, Number(r.n)]));
+  }
+
+  async startedSince(userId: string, since: Date) {
+    const [row] = await this.db.client
+      .select({ n: count() })
+      .from(groups)
+      .where(and(eq(groups.createdBy, userId), gte(groups.createdAt, since)));
+    return Number(row.n);
+  }
+
+  async leavesAskedSince(
+    { groupId, userId, transactionIndex }: LeaveRequest,
+    since: Date,
+  ) {
+    const rows = await this.db.client
+      .select({ groupId: groupLeaves.groupId, userId: groupLeaves.userId })
+      .from(groupLeaves)
+      .where(
+        and(
+          or(eq(groupLeaves.groupId, groupId), eq(groupLeaves.userId, userId)),
+          ne(groupLeaves.status, 'done'),
+          gte(groupLeaves.requestedAt, since),
+          not(asking({ groupId, userId, transactionIndex })),
+        ),
+      );
+    return {
+      group: rows.filter((r) => r.groupId === groupId).length,
+      user: rows.filter((r) => r.userId === userId).length,
+    };
+  }
+
+  reserveLeave(
+    leave: LeaveRequest,
+    at: Date,
+    allowed: { perGroup: number; perUser: number; hours: number },
+  ) {
+    return this.db.withTransaction(async () => {
+      // Always the member first, so two requests never wait on each other.
+      for (const key of [`user:${leave.userId}`, `group:${leave.groupId}`])
+        await this.db.client.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`group-leave-${key}`}, 0))`,
+        );
+      const asked = await this.leavesAskedSince(
+        leave,
+        new Date(at.getTime() - allowed.hours * 3_600_000),
+      );
+      if (asked.group >= allowed.perGroup || asked.user >= allowed.perUser)
+        return false;
+      const again = await this.db.client
+        .update(groupLeaves)
+        .set({ requestedAt: at })
+        .where(asking(leave))
+        .returning({ id: groupLeaves.id });
+      if (!again.length)
+        await this.db.client
+          .insert(groupLeaves)
+          .values({ ...leave, status: 'asked', requestedAt: at });
+      return true;
+    });
   }
 
   create(group: NewGroup, members: NewGroupMember[]) {
@@ -237,7 +405,13 @@ export class DrizzleGroupRecords implements GroupRecords {
       .select({ group: groups, tookPart })
       .from(groups)
       .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
-      .where(eq(groupMembers.userId, userId))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          isNull(groupMembers.leftAt),
+          ne(groups.status, 'closed'),
+        ),
+      )
       .orderBy(asc(groups.createdAt));
     let spare = rows.filter((r) => !r.tookPart).length - MAX_NEW_GROUPS_SHOWN;
     return rows
@@ -262,8 +436,25 @@ export class DrizzleGroupRecords implements GroupRecords {
     return this.db.client
       .select()
       .from(groupMembers)
-      .where(eq(groupMembers.groupId, groupId))
+      .where(
+        and(eq(groupMembers.groupId, groupId), isNull(groupMembers.leftAt)),
+      )
       .orderBy(asc(groupMembers.position));
+  }
+
+  async memberCounts(groupIds: string[]) {
+    if (!groupIds.length) return new Map<string, number>();
+    const rows = await this.db.client
+      .select({ groupId: groupMembers.groupId, n: count() })
+      .from(groupMembers)
+      .where(
+        and(
+          inArray(groupMembers.groupId, groupIds),
+          isNull(groupMembers.leftAt),
+        ),
+      )
+      .groupBy(groupMembers.groupId);
+    return new Map(rows.map((r) => [r.groupId, Number(r.n)]));
   }
 
   async activate(groupId: string, at: Date) {
@@ -352,11 +543,152 @@ export class DrizzleGroupRecords implements GroupRecords {
       .where(
         and(
           eq(groupPayments.id, paymentId),
-          eq(groupPayments.status, 'waiting'),
+          inArray(
+            groupPayments.status,
+            outcome.status === 'sent' ? ['waiting', 'cancelled'] : ['waiting'],
+          ),
         ),
       )
       .returning({ id: groupPayments.id });
     return rows.length > 0;
+  }
+
+  async openLeaves(groupIds: string[]) {
+    if (!groupIds.length) return [];
+    return (await this.db.client
+      .select()
+      .from(groupLeaves)
+      .where(
+        and(
+          inArray(groupLeaves.groupId, groupIds),
+          eq(groupLeaves.status, 'waiting'),
+        ),
+      )) as GroupLeave[];
+  }
+
+  insertLeave(leave: LeaveRequest & { requestedAt: Date }) {
+    return this.db.withTransaction(async () => {
+      const [row] = await this.db.client
+        .insert(groupLeaves)
+        .values({ ...leave, status: 'waiting' })
+        .onConflictDoNothing()
+        .returning();
+      if (row) {
+        await this.db.client.delete(groupLeaves).where(asking(leave));
+        return row as GroupLeave;
+      }
+      const [existing] = await this.db.client
+        .select()
+        .from(groupLeaves)
+        .where(
+          and(
+            eq(groupLeaves.groupId, leave.groupId),
+            eq(groupLeaves.transactionIndex, leave.transactionIndex),
+            ne(groupLeaves.status, 'asked'),
+          ),
+        )
+        .limit(1);
+      return (existing as GroupLeave | undefined) ?? null;
+    });
+  }
+
+  async confirmLeave(leaveId: string, by: string | null, at: Date) {
+    await this.db.client
+      .update(groupLeaves)
+      .set({ confirmedBy: by, confirmedAt: at })
+      .where(
+        and(
+          eq(groupLeaves.id, leaveId),
+          eq(groupLeaves.status, 'waiting'),
+          isNull(groupLeaves.confirmedAt),
+        ),
+      );
+  }
+
+  finishLeave(leave: GroupLeave, at: Date) {
+    return this.db.withTransaction(async () => {
+      await this.db.client
+        .update(groupLeaves)
+        .set({ status: 'done', decidedAt: at })
+        .where(
+          and(eq(groupLeaves.id, leave.id), eq(groupLeaves.status, 'waiting')),
+        );
+      await this.db.client
+        .update(groupMembers)
+        .set({ leftAt: at })
+        .where(
+          and(
+            eq(groupMembers.groupId, leave.groupId),
+            eq(groupMembers.userId, leave.userId),
+            isNull(groupMembers.leftAt),
+          ),
+        );
+    });
+  }
+
+  async voidLeave(leaveId: string, at: Date) {
+    await this.db.client
+      .update(groupLeaves)
+      .set({ status: 'void', decidedAt: at })
+      .where(
+        and(eq(groupLeaves.id, leaveId), eq(groupLeaves.status, 'waiting')),
+      );
+  }
+
+  close(groupId: string, at: Date, keep: string[] = []) {
+    return this.db.withTransaction(async () => {
+      await this.db.client
+        .update(groups)
+        .set({ status: 'closed', closedAt: at })
+        .where(and(eq(groups.id, groupId), eq(groups.status, 'active')));
+      await this.db.client
+        .update(groupLeaves)
+        .set({ status: 'void', decidedAt: at })
+        .where(
+          and(
+            eq(groupLeaves.groupId, groupId),
+            eq(groupLeaves.status, 'waiting'),
+          ),
+        );
+      return this.cancelWaiting(groupId, at, keep);
+    });
+  }
+
+  closedBefore(userId: string, before: Date) {
+    return this.db.client
+      .select({ id: groups.id, vaultAddress: groups.vaultAddress })
+      .from(groups)
+      .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          isNull(groupMembers.leftAt),
+          eq(groups.status, 'closed'),
+          lt(groups.closedAt, before),
+          tookPart,
+        ),
+      );
+  }
+
+  async reopen(groupId: string) {
+    await this.db.client
+      .update(groups)
+      .set({ status: 'active', closedAt: null })
+      .where(and(eq(groups.id, groupId), eq(groups.status, 'closed')));
+  }
+
+  private async cancelWaiting(groupId: string, at: Date, except: string[]) {
+    return (await this.db.client
+      .update(groupPayments)
+      .set({ status: 'cancelled', decidedAt: at })
+      .where(
+        and(
+          eq(groupPayments.groupId, groupId),
+          eq(groupPayments.status, 'waiting'),
+          notInArray(groupPayments.id, except),
+        ),
+      )
+      .returning()) as GroupPayment[];
   }
 
   async movements(
@@ -488,9 +820,10 @@ export async function groupVaultsToEmpty(
     .where(
       and(
         eq(groupMembers.userId, userId),
+        isNull(groupMembers.leftAt),
         or(
           and(eq(groups.status, 'active'), tookPart),
-          eq(groups.createdBy, userId),
+          and(eq(groups.status, 'setting-up'), eq(groups.createdBy, userId)),
         ),
       ),
     );
