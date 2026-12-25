@@ -41,6 +41,7 @@ import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
 import { PaymentApprovalHost } from "@/components/payment-approval/PaymentApprovalHost";
 import { SheetBackHandler } from "@/components/ui/organisms/modals/SheetBackHandler";
 import { AnalyticsWatch } from "@/components/AnalyticsWatch";
+import { SeasonalIconWatch } from "@/components/SeasonalIconWatch";
 import {
   focusManager,
   QueryClient,
@@ -457,6 +458,7 @@ function RootLayout() {
                       </BottomSheetModalProvider>
                     </View>
                     <PaymentApprovalHost />
+                    <SeasonalIconWatch />
                     <AppCover />
                   </BlurTargetProvider>
                 </AppLockProvider>

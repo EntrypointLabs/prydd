@@ -7,11 +7,16 @@ import type { DbService } from '../../db/db.service';
 import * as schema from '../../db/schema';
 import {
   PajRequestError,
+  usdcConversion,
   type PajClient,
   type PajVirtualAccount,
   type PajVirtualAccountTransaction,
 } from '../../settlement/providers/paj/paj.client';
+import type { FiatService } from '../fiat.service';
+import type { FiatStore } from '../fiat.repository';
+import type { PajPayoutBanksService } from '../providers/paj-payout-banks.service';
 import type { FiatVerificationService } from '../verification/verification.service';
+import { NamedAccountConversionsService } from './conversions.service';
 import { NamedAccountsService } from './named-accounts.service';
 
 const url = process.env.FIAT_PG_TEST_DATABASE_URL;
@@ -68,9 +73,11 @@ describePg('NamedAccountsService (Postgres)', () => {
   let pool: Pool;
   let enabled: boolean;
   let verified: Record<string, string>;
+  let vaults: Record<string, string>;
   let transactions: PajVirtualAccountTransaction[];
   const paj = {
     openVirtualAccount: jest.fn(),
+    setVirtualAccountConversion: jest.fn(),
     getVirtualAccount: jest.fn(),
     listVirtualAccountTransactions: jest.fn(),
   };
@@ -86,8 +93,10 @@ describePg('NamedAccountsService (Postgres)', () => {
     await pool.query(`CREATE TABLE users (id text PRIMARY KEY)`);
     await pool.query(`INSERT INTO users VALUES ('ada'), ('obi')`);
     for (const file of [
+      '0058_consumer_fiat_orders',
       '0085_named_accounts',
       '0086_named_account_auto_convert',
+      '0087_named_account_conversions',
     ]) {
       const migration = readFileSync(
         join(__dirname, `../../../drizzle/${file}.sql`),
@@ -97,8 +106,9 @@ describePg('NamedAccountsService (Postgres)', () => {
         await pool.query(statement);
     }
     db = drizzle(pool, { schema });
+    const dbService = { client: db } as unknown as DbService;
     service = new NamedAccountsService(
-      { client: db } as unknown as DbService,
+      dbService,
       {
         get: (key: string) =>
           key === 'FIAT_NAMED_ACCOUNTS_ENABLED' ? enabled : undefined,
@@ -108,6 +118,15 @@ describePg('NamedAccountsService (Postgres)', () => {
         verifiedExternalUserId: (userId: string) =>
           Promise.resolve(verified[userId] ?? null),
       } as unknown as FiatVerificationService,
+      new NamedAccountConversionsService(
+        dbService,
+        paj as unknown as PajClient,
+        {} as FiatService,
+        {} as PajPayoutBanksService,
+      ),
+      {
+        vault: (userId: string) => Promise.resolve(vaults[userId] ?? null),
+      } as unknown as FiatStore,
     );
   });
 
@@ -122,7 +141,9 @@ describePg('NamedAccountsService (Postgres)', () => {
     );
     enabled = true;
     verified = { ada: 'ext_ada' };
+    vaults = { ada: 'VaultAda', obi: 'VaultObi' };
     transactions = [];
+    paj.setVirtualAccountConversion.mockReset().mockResolvedValue(undefined);
     paj.openVirtualAccount.mockReset().mockResolvedValue(ACCOUNT);
     paj.getVirtualAccount.mockReset().mockResolvedValue(ACCOUNT);
     paj.listVirtualAccountTransactions
@@ -193,7 +214,7 @@ describePg('NamedAccountsService (Postgres)', () => {
     });
     await expect(service.view('obi')).resolves.toEqual({
       available: true,
-      convertAvailable: false,
+      convertAvailable: true,
       verified: false,
       account: null,
       entries: [],
@@ -215,7 +236,65 @@ describePg('NamedAccountsService (Postgres)', () => {
     });
     expect(second.account?.accountNumber).toBe('9876543210');
     expect(paj.openVirtualAccount).toHaveBeenCalledTimes(1);
-    expect(paj.openVirtualAccount).toHaveBeenCalledWith('ext_ada');
+    expect(paj.openVirtualAccount).toHaveBeenCalledWith(
+      'ext_ada',
+      usdcConversion('VaultAda'),
+    );
+  });
+
+  it('opens without a conversion when the Consumer wants to hold naira', async () => {
+    await service.open('ada', false);
+
+    expect(paj.openVirtualAccount).toHaveBeenCalledWith('ext_ada', undefined);
+    expect(paj.setVirtualAccountConversion).not.toHaveBeenCalled();
+  });
+
+  it('promises no conversion until there is a vault for the dollars', async () => {
+    vaults = {};
+
+    await expect(service.open('ada', true)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'ACCOUNT_NOT_READY' },
+    });
+    expect(await accountRow()).toBeUndefined();
+    expect(paj.openVirtualAccount).not.toHaveBeenCalled();
+  });
+
+  it('changes the choice only once PAJ has taken it', async () => {
+    await service.open('ada', false);
+    paj.setVirtualAccountConversion.mockRejectedValueOnce(new Error('timeout'));
+
+    await expect(service.setAutoConvert('ada', true)).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'NAMED_ACCOUNT_CHOICE_FAILED' },
+    });
+    expect((await accountRow()).autoConvert).toBe(false);
+
+    await service.setAutoConvert('ada', true);
+    expect((await accountRow()).autoConvert).toBe(true);
+    expect(paj.setVirtualAccountConversion).toHaveBeenLastCalledWith(
+      'ext_ada',
+      usdcConversion('VaultAda'),
+    );
+  });
+
+  it('puts PAJ right when its setting is not the Consumer’s choice', async () => {
+    paj.openVirtualAccount.mockResolvedValue({
+      ...ACCOUNT,
+      conversion: usdcConversion('VaultAda'),
+    });
+    await service.open('ada', true);
+    expect(paj.setVirtualAccountConversion).not.toHaveBeenCalled();
+
+    paj.getVirtualAccount.mockResolvedValue({
+      ...ACCOUNT,
+      conversion: usdcConversion('AnOldVault'),
+    });
+    await service.catchUp(await accountRow());
+    expect(paj.setVirtualAccountConversion).toHaveBeenCalledWith(
+      'ext_ada',
+      usdcConversion('VaultAda'),
+    );
   });
 
   it('keeps the choice made at opening until the Consumer changes it', async () => {
@@ -263,12 +342,14 @@ describePg('NamedAccountsService (Postgres)', () => {
       id: expect.any(String) as string,
       direction: 'credit',
       status: 'successful',
+      conversion: false,
       amountMinor: '500000',
       feeMinor: '5000',
       counterpartyName: 'JOHN DOE',
       counterpartyBank: 'GTBank',
       logoKey: 'gtbank',
       usdcMinor: null,
+      signature: null,
       occurredAt: transactions[0].time,
     });
     expect(shown.map((entry) => entry.occurredAt)).toEqual(

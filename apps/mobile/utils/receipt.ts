@@ -21,7 +21,6 @@ import {
   type RampOutcome,
 } from "@/utils/ramp";
 import {
-  isConversion,
   paymentDollars,
   paymentFee,
   paymentNaira,
@@ -131,7 +130,7 @@ export function receiptContent(
           : base.status,
     };
     const fee = row("Bank fee", paymentFee(naira));
-    if (isConversion(naira)) {
+    if (naira.conversion) {
       return {
         ...shared,
         headline: settled ? "Moved to dollars" : "Naira to dollars",

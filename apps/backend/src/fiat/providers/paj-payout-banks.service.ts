@@ -7,6 +7,7 @@ import {
 import { candidateBankCodes } from '../banking/nuban';
 import {
   bankLogoKey,
+  distinctName,
   PAYOUT_CODE_BY_NUBAN_CODE,
   type PayoutBank,
 } from './bank-logos';
@@ -40,6 +41,18 @@ export class PajPayoutBanksService {
       if (this.cached) return { banks: this.cached.banks };
       throw this.unavailable(error);
     }
+  }
+
+  /**
+   * The code for a bank PAJ named without one. Null unless exactly one bank
+   * fits, because money is sent on the answer.
+   */
+  async codeForName(name: string): Promise<string | null> {
+    const wanted = distinctName(name);
+    if (!wanted) return null;
+    const { banks } = await this.list();
+    const fits = banks.filter((bank) => distinctName(bank.name) === wanted);
+    return fits.length === 1 ? fits[0].code : null;
   }
 
   /**

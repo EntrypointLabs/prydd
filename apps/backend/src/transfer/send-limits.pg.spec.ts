@@ -40,7 +40,7 @@ describePg('SendLimitsService (Postgres)', () => {
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
     const nonces = readFileSync(
-      join(__dirname, '../../drizzle/0087_scheduled_transfers.sql'),
+      join(__dirname, '../../drizzle/0088_scheduled_transfers.sql'),
       'utf8',
     )
       .split('--> statement-breakpoint')
@@ -61,7 +61,7 @@ describePg('SendLimitsService (Postgres)', () => {
       `INSERT INTO transfers VALUES ('recent', 400), ('old', 900)`,
     );
     const locks = readFileSync(
-      join(__dirname, '../../drizzle/0088_time_locks.sql'),
+      join(__dirname, '../../drizzle/0089_time_locks.sql'),
       'utf8',
     ).replaceAll('"public".', '');
     for (const statement of locks.split('--> statement-breakpoint'))

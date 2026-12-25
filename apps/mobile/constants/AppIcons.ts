@@ -8,8 +8,13 @@ export interface AppIconOption {
   preview: ImageSourcePropType;
   /** Only Prydd Plus members can switch to it. */
   plus: boolean;
-  /** Offered only over the holidays. */
+  /** Offered only over the holidays, by the phone's own calendar. */
   christmas: boolean;
+  /**
+   * There only while the server runs a season with it. It goes on every phone
+   * for the season and comes off every phone after, so nobody keeps it.
+   */
+  seasonOnly: boolean;
 }
 
 export const APP_ICONS: readonly AppIconOption[] = [
@@ -19,6 +24,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/black.png"),
     plus: false,
     christmas: false,
+    seasonOnly: false,
   },
   {
     value: "white",
@@ -26,6 +32,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/white.png"),
     plus: false,
     christmas: false,
+    seasonOnly: false,
   },
   {
     value: "snow",
@@ -33,6 +40,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/snow.png"),
     plus: false,
     christmas: true,
+    seasonOnly: false,
   },
   {
     value: "santa",
@@ -40,6 +48,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/santa.png"),
     plus: false,
     christmas: true,
+    seasonOnly: true,
   },
   {
     value: "silver",
@@ -47,6 +56,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/silver.png"),
     plus: true,
     christmas: false,
+    seasonOnly: false,
   },
   {
     value: "chrome",
@@ -54,6 +64,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/chrome.png"),
     plus: true,
     christmas: false,
+    seasonOnly: false,
   },
   {
     value: "midnight",
@@ -61,6 +72,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/midnight.png"),
     plus: true,
     christmas: false,
+    seasonOnly: false,
   },
   {
     value: "frost",
@@ -68,6 +80,7 @@ export const APP_ICONS: readonly AppIconOption[] = [
     preview: require("@/assets/images/app-icons/preview/frost.png"),
     plus: true,
     christmas: true,
+    seasonOnly: false,
   },
 ];
 
@@ -77,17 +90,26 @@ export function isChristmasSeason(now: Date): boolean {
 }
 
 /**
- * The icons to list. Christmas icons leave the list after the season, except
- * the one already on the home screen, so nobody loses the icon they chose.
+ * The icons to list. Christmas icons leave the list after the holidays, except
+ * the one already on the home screen, so nobody loses the icon they chose. A
+ * season-only icon is listed while `seasonIcon`, the icon of the season the
+ * server is running, is that icon.
  */
 export function iconsOnOffer(
   now: Date,
-  current: AppIconChoice
+  current: AppIconChoice,
+  seasonIcon: AppIconChoice | null
 ): AppIconOption[] {
-  return APP_ICONS.filter(
-    (icon) =>
-      !icon.christmas || isChristmasSeason(now) || icon.value === current
-  );
+  const offered = (icon: AppIconOption) =>
+    icon.seasonOnly
+      ? icon.value === seasonIcon
+      : !icon.christmas || isChristmasSeason(now);
+  return APP_ICONS.filter((icon) => offered(icon) || icon.value === current);
+}
+
+/** Whether only a season may put this icon on a home screen. */
+export function isSeasonOnly(value: AppIconChoice): boolean {
+  return APP_ICONS.some((icon) => icon.value === value && icon.seasonOnly);
 }
 
 export function appIconLabel(value: AppIconChoice): string {

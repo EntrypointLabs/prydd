@@ -1,6 +1,6 @@
 {
-  "id": "08f133f0-c09c-4c77-aa68-5a1869547b10",
-  "prevId": "0848a8d4-7a5d-4cec-b499-5a6bd5d1679c",
+  "id": "c1204586-e58c-43bb-92e7-5e764cff7fb8",
+  "prevId": "a49fcf8b-f1ba-4130-8337-38f6aa4a1afa",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1827,6 +1827,137 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.fiat_named_account_conversions": {
+      "name": "fiat_named_account_conversions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "order_id": {
+          "name": "order_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bank_code": {
+          "name": "bank_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "withdrawal_id": {
+          "name": "withdrawal_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "fiat_named_account_conversion_live_unique": {
+          "name": "fiat_named_account_conversion_live_unique",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"fiat_named_account_conversions\".\"status\" IN ('opening', 'paying')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "fiat_named_account_conversion_withdrawal_unique": {
+          "name": "fiat_named_account_conversion_withdrawal_unique",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "withdrawal_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "fiat_named_account_conversions_account_id_fiat_named_accounts_id_fk": {
+          "name": "fiat_named_account_conversions_account_id_fiat_named_accounts_id_fk",
+          "tableFrom": "fiat_named_account_conversions",
+          "tableTo": "fiat_named_accounts",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_named_account_conversions_order_id_fiat_orders_id_fk": {
+          "name": "fiat_named_account_conversions_order_id_fiat_orders_id_fk",
+          "tableFrom": "fiat_named_account_conversions",
+          "tableTo": "fiat_orders",
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "fiat_named_account_conversions_status_check": {
+          "name": "fiat_named_account_conversions_status_check",
+          "value": "\"fiat_named_account_conversions\".\"status\" IN ('opening', 'paying', 'paid', 'failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.fiat_named_account_entries": {
       "name": "fiat_named_account_entries",
       "schema": "",
@@ -1881,6 +2012,36 @@
         },
         "counterparty_bank": {
           "name": "counterparty_bank",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "auto_convert_status": {
+          "name": "auto_convert_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "auto_convert_reason": {
+          "name": "auto_convert_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "onramp_order_id": {
+          "name": "onramp_order_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "usdc_minor": {
+          "name": "usdc_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "settlement_signature": {
+          "name": "settlement_signature",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1948,6 +2109,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "fiat_named_account_entries_signature_idx": {
+          "name": "fiat_named_account_entries_signature_idx",
+          "columns": [
+            {
+              "expression": "settlement_signature",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"fiat_named_account_entries\".\"settlement_signature\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1972,6 +2149,10 @@
         "fiat_named_account_entries_status_check": {
           "name": "fiat_named_account_entries_status_check",
           "value": "\"fiat_named_account_entries\".\"status\" IN ('pending', 'successful', 'failed', 'reversed')"
+        },
+        "fiat_named_account_entries_auto_convert_status_check": {
+          "name": "fiat_named_account_entries_auto_convert_status_check",
+          "value": "\"fiat_named_account_entries\".\"auto_convert_status\" IN ('pending', 'processing', 'completed', 'failed')"
         }
       },
       "isRLSEnabled": false
@@ -4641,12 +4822,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "approved_at": {
-          "name": "approved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -4818,12 +4993,6 @@
           "notNull": true,
           "default": "'active'"
         },
-        "hold_seconds": {
-          "name": "hold_seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "primary_signer": {
           "name": "primary_signer",
           "type": "text",
@@ -4894,72 +5063,6 @@
           "tableFrom": "scheduled_transfers",
           "tableTo": "smart_accounts",
           "columnsFrom": ["smart_account_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.send_time_locks": {
-      "name": "send_time_locks",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "from_usd": {
-          "name": "from_usd",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "delay_seconds": {
-          "name": "delay_seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_at": {
-          "name": "pending_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_from_usd": {
-          "name": "pending_from_usd",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_delay_seconds": {
-          "name": "pending_delay_seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "send_time_locks_user_id_users_id_fk": {
-          "name": "send_time_locks_user_id_users_id_fk",
-          "tableFrom": "send_time_locks",
-          "tableTo": "users",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -5651,12 +5754,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "usd_value": {
-          "name": "usd_value",
-          "type": "numeric(24, 6)",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",

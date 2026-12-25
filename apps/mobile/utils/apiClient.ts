@@ -2260,6 +2260,28 @@ class BackendClient {
     return response.json();
   }
 
+  /**
+   * GET /app-icon: the season whose icon this phone should wear, if one is
+   * running. Unauthenticated and, like `/features`, kept away from `request()`
+   * so an unreachable backend shows no error. The caller validates the answer.
+   */
+  async getAppIcon(platform: string): Promise<unknown> {
+    // The demo never touches the simulator's home screen.
+    if (SEED_DEMO) return { season: null };
+    const response = await fetch(
+      `${this.baseUrl}/app-icon?platform=${encodeURIComponent(platform)}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) {
+      throw new ApiError(
+        "BackendClient: /app-icon failed",
+        response.status,
+        undefined
+      );
+    }
+    return response.json();
+  }
+
   /** Dollar rates for showing a balance in local currency. Unauthenticated. */
   async getDisplayRates(): Promise<DisplayRates> {
     if (SEED_DEMO) return DEMO_DISPLAY_RATES;

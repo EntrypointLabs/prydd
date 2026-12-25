@@ -33,6 +33,7 @@ import {
   mapTransferRowsToActivityEntries,
   nairaActivityEntry,
   pendingSwapEntries,
+  withoutNairaArrivals,
   type ActivityEntry,
 } from "@/utils/activity";
 import type { HeldPayment } from "@/utils/heldPayments";
@@ -109,7 +110,7 @@ export default function HistoryScreen() {
 
   const rows = [
     ...heldRows,
-    ...transferRows,
+    ...withoutNairaArrivals(transferRows, nairaRows),
     ...eventRows,
     ...awaitingRows,
     ...nairaRows,
