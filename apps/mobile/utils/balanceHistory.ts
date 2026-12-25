@@ -8,6 +8,23 @@ export interface HistoryInputs {
   pricesByMint: Record<string, number>;
   decimalsByMint: Record<string, number>;
   now: number;
+  /**
+   * The Consumer's groups, whose `mint` is already inside `currentTotal`. A
+   * transfer of it to or from one moves money within the total, not in or out
+   * of it. Any other asset sent to a group does leave the total.
+   */
+  internal?: { accounts: ReadonlySet<string>; mint: string };
+  /**
+   * Changes to `currentTotal` that no transfer row records, signed and dated
+   * in ms: what moved the money in the Consumer's groups.
+   */
+  moves?: readonly { at: number; delta: number }[];
+  /**
+   * Where the history starts, in ms. Everything from here on must be in
+   * `rows` and `moves`, so the walk never undoes one change while missing
+   * another that came after it.
+   */
+  from?: number;
 }
 
 /** Decimals for a mint the balance read never returned. USDC's, the common case. */
@@ -27,12 +44,28 @@ const FALLBACK_DECIMALS = 6;
  */
 export function selectBalanceHistory(
   rows: TransferRow[],
-  { currentTotal, pricesByMint, decimalsByMint, now }: HistoryInputs
+  {
+    currentTotal,
+    pricesByMint,
+    decimalsByMint,
+    now,
+    internal,
+    moves = [],
+    from = -Infinity,
+  }: HistoryInputs
 ): BalancePoint[] {
-  if (currentTotal === null || rows.length === 0) return [];
+  if (currentTotal === null || (rows.length === 0 && moves.length === 0))
+    return [];
 
   const confirmed = rows
     .filter((row) => row.status === "CONFIRMED")
+    .filter(
+      (row) =>
+        row.mint !== internal?.mint ||
+        !internal.accounts.has(
+          row.direction === "SEND" ? row.toAddress : row.fromAddress
+        )
+    )
     .map((row) => {
       // The row's own frozen value first. It is stored precisely so history
       // survives the Consumer selling the asset: the holdings-derived price and
@@ -50,7 +83,8 @@ export function selectBalanceHistory(
       };
     })
     .filter((row): row is { at: number; delta: number } => row !== null)
-    .filter((row) => Number.isFinite(row.at))
+    .concat(moves)
+    .filter((row) => Number.isFinite(row.at) && row.at >= from)
     .sort((a, b) => b.at - a.at);
 
   if (confirmed.length === 0) return [];

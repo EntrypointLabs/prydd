@@ -41,6 +41,8 @@ const ENTRY_ALLOWED: readonly string[] = [
   'GET /jars/:id',
   'GET /tokens/:mint/overview',
   'GET /transfers',
+  'GET /groups',
+  'GET /groups/:id',
   'GET /account/me',
   'GET /account/recovery',
   'GET /account/changes/pending',
@@ -75,6 +77,14 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'POST /swaps/quote',
   'POST /swaps/prepare',
   'POST /swaps/submit',
+  // A group is an Account the member signs for, so starting one, setting it
+  // up, paying from it and voting on its payments all wait for the passkey.
+  'POST /groups',
+  'POST /groups/:id/setup/prepare',
+  'POST /groups/:id/payments/prepare',
+  'POST /groups/:id/payments/:paymentId/approve/prepare',
+  'POST /groups/:id/payments/:paymentId/decline/prepare',
+  'POST /groups/:id/submit',
   // Lending moves require a full session; valuations are read-only.
   'POST /earn/quote',
   'POST /earn/prepare',

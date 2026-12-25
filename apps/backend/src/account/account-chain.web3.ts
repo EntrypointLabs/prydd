@@ -193,7 +193,7 @@ export class Web3AccountChain implements AccountChain, OnModuleInit {
  * this class ever sends is CreateSmartAccount, and the settings PDA is the only
  * account in it that depends on the seed.
  */
-function isSeedTaken(message: string): boolean {
+export function isSeedTaken(message: string): boolean {
   return (
     message.includes('already in use') ||
     message.includes('AccountAlreadyInitialized') ||
@@ -204,7 +204,7 @@ function isSeedTaken(message: string): boolean {
 }
 
 /** {@link isSeedTaken}'s two codes, read from a transaction that landed. */
-function isSeedTakenOnChain(err: TransactionError): boolean {
+export function isSeedTakenOnChain(err: TransactionError): boolean {
   const code = customErrorCode(err);
   return code === 0 || code === 6024;
 }

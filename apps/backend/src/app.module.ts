@@ -1,4 +1,5 @@
 import { EarnModule } from './earn/earn.module';
+import { GroupsModule } from './groups/groups.module';
 import { Module } from '@nestjs/common';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { APP_GUARD } from '@nestjs/core';
@@ -86,6 +87,7 @@ const testDashboardEnabled = process.env.NODE_ENV !== 'production';
     SwapModule,
     PlusModule,
     EarnModule,
+    GroupsModule,
     TokenOverviewModule,
     ActivityModule,
     RedisModule,

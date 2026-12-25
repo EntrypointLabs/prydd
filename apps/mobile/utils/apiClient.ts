@@ -16,6 +16,15 @@ import {
   type JarInput,
 } from "@/utils/jars";
 import {
+  GroupDecisionPreparedSchema,
+  GroupDetailSchema,
+  GroupListSchema,
+  GroupPaymentPreparedSchema,
+  GroupSetupStepSchema,
+  GroupSubmitResultSchema,
+  type GroupInput,
+} from "@/utils/groups";
+import {
   NairaTransferSchema,
   NairaTransfersSchema,
 } from "@/utils/naira-transfers";
@@ -2844,6 +2853,75 @@ class BackendClient {
       auth: true,
       method: "DELETE",
     });
+  }
+  async getGroups() {
+    return GroupListSchema.parse(
+      await this.request<unknown>("/groups", { auth: true })
+    );
+  }
+  async getGroup(id: string) {
+    return GroupDetailSchema.parse(
+      await this.request<unknown>(`/groups/${encodeURIComponent(id)}`, {
+        auth: true,
+      })
+    );
+  }
+  async createGroup(input: GroupInput) {
+    return z.object({ id: z.string() }).parse(
+      await this.request<unknown>("/groups", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify(input),
+      })
+    );
+  }
+  async prepareGroupSetup(id: string) {
+    return GroupSetupStepSchema.parse(
+      await this.request<unknown>(
+        `/groups/${encodeURIComponent(id)}/setup/prepare`,
+        { auth: true, method: "POST" }
+      )
+    );
+  }
+  async prepareGroupPayment(
+    id: string,
+    body: {
+      recipientName?: string;
+      recipientAddress?: string;
+      amountRaw: string;
+      note?: string;
+    }
+  ) {
+    return GroupPaymentPreparedSchema.parse(
+      await this.request<unknown>(
+        `/groups/${encodeURIComponent(id)}/payments/prepare`,
+        { auth: true, method: "POST", body: JSON.stringify(body) }
+      )
+    );
+  }
+  async prepareGroupDecision(
+    id: string,
+    paymentId: string,
+    decision: "approve" | "decline"
+  ) {
+    return GroupDecisionPreparedSchema.parse(
+      await this.request<unknown>(
+        `/groups/${encodeURIComponent(id)}/payments/${encodeURIComponent(paymentId)}/${decision}/prepare`,
+        { auth: true, method: "POST" }
+      )
+    );
+  }
+  async submitGroup(
+    id: string,
+    body: { signedTransactionBase64: string; presenceProof?: string }
+  ) {
+    return GroupSubmitResultSchema.parse(
+      await this.request<unknown>(`/groups/${encodeURIComponent(id)}/submit`, {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify(body),
+      })
+    );
   }
   async prepareEarn(quoteId: string) {
     return EarnPreparedSchema.parse(

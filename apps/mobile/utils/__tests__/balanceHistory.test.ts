@@ -35,6 +35,92 @@ const inputs = {
 };
 
 describe("selectBalanceHistory", () => {
+  it("leaves out money moved between the Account and the Consumer's groups", () => {
+    const group = "GroupVault1111111111111111111111111111111111";
+    const rows = [
+      row({ id: "in", fromAddress: "someone" }),
+      row({
+        id: "to-group",
+        direction: "SEND",
+        toAddress: group,
+        amountRaw: "5000000",
+        confirmedAt: new Date(DEPOSIT_AT + 60_000).toISOString(),
+      }),
+      row({
+        id: "from-group",
+        fromAddress: group,
+        amountRaw: "2000000",
+        confirmedAt: new Date(DEPOSIT_AT + 120_000).toISOString(),
+      }),
+    ];
+    expect(
+      selectBalanceHistory(rows, {
+        ...inputs,
+        internal: { accounts: new Set([group]), mint: USDC },
+      })
+    ).toEqual(selectBalanceHistory([rows[0]!], inputs));
+  });
+
+  it("counts another asset sent to a group as leaving, since the total only holds a group's USDC", () => {
+    const group = "GroupVault1111111111111111111111111111111111";
+    const rows = [
+      row({
+        direction: "SEND",
+        mint: SOL,
+        toAddress: group,
+        amountRaw: "1000000000",
+      }),
+    ];
+    const points = selectBalanceHistory(rows, {
+      ...inputs,
+      internal: { accounts: new Set([group]), mint: USDC },
+    });
+    expect(points[0]!.value).toBeCloseTo(429.57 + 81.914, 2);
+  });
+
+  it("replays group money moving, so the total another member spends from is undone", () => {
+    const spentAt = DEPOSIT_AT + 3_600_000;
+    const points = selectBalanceHistory([row()], {
+      ...inputs,
+      currentTotal: 150,
+      moves: [{ at: spentAt, delta: -50 }],
+    });
+    expect(points).toEqual([
+      { at: DEPOSIT_AT - 1, value: 180 },
+      { at: DEPOSIT_AT, value: 200 },
+      { at: spentAt, value: 150 },
+      { at: NOW, value: 150 },
+    ]);
+    expect(
+      selectBalanceHistory([], {
+        ...inputs,
+        currentTotal: 150,
+        moves: [{ at: spentAt, delta: -50 }],
+      })
+    ).toEqual([
+      { at: spentAt - 1, value: 200 },
+      { at: spentAt, value: 150 },
+      { at: NOW, value: 150 },
+    ]);
+  });
+
+  it("starts where every history it replays is complete", () => {
+    const spentAt = DEPOSIT_AT + 3_600_000;
+    const points = selectBalanceHistory([row()], {
+      ...inputs,
+      currentTotal: 150,
+      moves: [{ at: spentAt, delta: -50 }],
+      from: DEPOSIT_AT + 1,
+    });
+    // The deposit came before the group list was complete, so it is not
+    // undone: something the list left out may have come between them.
+    expect(points).toEqual([
+      { at: spentAt - 1, value: 200 },
+      { at: spentAt, value: 150 },
+      { at: NOW, value: 150 },
+    ]);
+  });
+
   it("does not anchor history to an incomplete portfolio while Earn is unknown", () => {
     expect(
       selectBalanceHistory([row()], { ...inputs, currentTotal: null })

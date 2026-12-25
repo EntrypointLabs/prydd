@@ -37,6 +37,8 @@ interface FakeStore {
   writesOutsideTransaction: number;
   /** Set to fail the write that takes the reply address off support requests. */
   failSupportUpdate?: Error;
+  /** Vaults of the groups the Consumer belongs to. */
+  groupVaults: string[];
 }
 
 function makeFakeDb(store: FakeStore): DbService {
@@ -47,6 +49,10 @@ function makeFakeDb(store: FakeStore): DbService {
   const client = {
     select: () => ({
       from: (tbl: unknown) => ({
+        innerJoin: () => ({
+          where: () =>
+            Promise.resolve(store.groupVaults.map((vault) => ({ vault }))),
+        }),
         where: () => ({
           limit: (n: number) =>
             Promise.resolve(
@@ -110,6 +116,8 @@ function makeService(opts: {
   account?: SmartAccountsRow | null;
   /** Native SOL at the address, which is not a token account. */
   lamports?: bigint;
+  /** What each group the Consumer belongs to holds, by vault. */
+  groups?: Record<string, TokenBalance[]>;
   releaseIfHeld?: jest.Mock;
 }): {
   service: WalletsService;
@@ -160,13 +168,16 @@ function makeService(opts: {
       },
     ],
     writesOutsideTransaction: 0,
+    groupVaults: Object.keys(opts.groups ?? {}),
   };
   const db = makeFakeDb(store);
   const solana = {
     getSolBalance: jest.fn().mockResolvedValue(opts.lamports ?? 0n),
     getTokenBalances: jest
       .fn<Promise<TokenBalance[]>, [string]>()
-      .mockResolvedValue(opts.tokens),
+      .mockImplementation((address) =>
+        Promise.resolve(opts.groups?.[address] ?? opts.tokens),
+      ),
     getRecentBlockhash: jest.fn(),
   } as unknown as SolanaRpc;
   const service = new WalletsService(
@@ -198,6 +209,39 @@ describe('WalletsService.deleteMe', () => {
     await expect(service.deleteMe('u_1')).rejects.toBeInstanceOf(
       AccountHasBalanceError,
     );
+  });
+
+  it('refuses while one of their groups still holds USDC, before releasing anything', async () => {
+    const { service, store, releaseIfHeld } = makeService({
+      tokens: [],
+      groups: {
+        GroupVau1t1111111111111111111111111111111111: [],
+        GroupVau1t2222222222222222222222222222222222: [
+          { mint: 'UsDcMint', amountRaw: 2_500_000n, decimals: 6 },
+        ],
+      },
+    });
+
+    await expect(service.deleteMe('u_1')).rejects.toBeInstanceOf(
+      AccountHasBalanceError,
+    );
+    expect(releaseIfHeld).not.toHaveBeenCalled();
+    expect(store.users[0].deletedAt).toBeNull();
+  });
+
+  it('lets them go when their groups hold no USDC, whatever else was sent there', async () => {
+    const { service, store } = makeService({
+      tokens: [],
+      groups: {
+        GroupVau1t1111111111111111111111111111111111: [
+          { mint: 'UsDcMint', amountRaw: 0n, decimals: 6 },
+          { mint: 'SomeOtherMint', amountRaw: 9_000n, decimals: 6 },
+        ],
+      },
+    });
+
+    await expect(service.deleteMe('u_1')).resolves.toEqual({ deleted: true });
+    expect(store.users[0].deletedAt).not.toBeNull();
   });
 
   it('soft-deletes the user and anonymizes the smart_accounts uniques at zero balance', async () => {

@@ -21,6 +21,17 @@ describe("selectBalanceDelta", () => {
     expect(selectBalanceDelta(history, NOW)?.display).toBe("+10.00%");
   });
 
+  it("has no daily change when the history it has starts less than a day ago", () => {
+    const history = [at(5, 100), at(1, 110), at(0, 110)];
+    // Complete: nothing moved before five hours ago, so that was the balance.
+    expect(selectBalanceDelta(history, NOW)?.display).toBe("+10.00%");
+    expect(selectBalanceDelta(history, NOW, hoursAgo(30))?.display).toBe(
+      "+10.00%"
+    );
+    // Cut short six hours ago: what moved earlier that day is unknown.
+    expect(selectBalanceDelta(history, NOW, hoursAgo(6))).toBeNull();
+  });
+
   it("signs a decline", () => {
     const history = [at(25, 200), at(0, 150)];
     expect(selectBalanceDelta(history, NOW)?.display).toBe("-25.00%");

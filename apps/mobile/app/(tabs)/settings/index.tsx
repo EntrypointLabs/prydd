@@ -29,8 +29,10 @@ import { ACCOUNT_NAME_MAX_LENGTH, useWalletName } from "@/hooks/useWalletName";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
 import { useBalances } from "@/hooks/useBalances";
 import { useEarnPosition } from "@/hooks/useEarn";
+import { useGroups } from "@/hooks/useGroups";
 import { useOtherAssets } from "@/hooks/useOtherAssets";
 import { formatMoney, holdingsBeforeDelete } from "@/utils/balances";
+import { groupsToEmptyUsd } from "@/utils/groups";
 import { useRouter } from "expo-router";
 import { useToast } from "@/contexts/ToastContext";
 import { useNotificationPreference } from "@/hooks/usePushRegistration";
@@ -92,11 +94,14 @@ export default function SettingsScreen() {
   const { showToast } = useToast();
   const { tokens } = useBalances();
   const { balance: earnBalance, jarsBalance } = useEarnPosition();
+  // A group keeps this Consumer's key after they leave, so its money has to
+  // go first, the same as their own.
+  const groupsHeld = groupsToEmptyUsd(useGroups().data);
   const held = holdingsBeforeDelete(
     tokens,
-    earnBalance === null || jarsBalance === null
+    earnBalance === null || jarsBalance === null || groupsHeld === null
       ? null
-      : earnBalance + jarsBalance
+      : earnBalance + jarsBalance + groupsHeld
   );
   const { data: otherAssets } = useOtherAssets();
   const offersOtherAssets =

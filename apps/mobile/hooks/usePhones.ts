@@ -16,6 +16,7 @@ import {
 } from "@/utils/apiClient";
 import { SEED_DEMO } from "@/utils/devSeed";
 import { demoPhones } from "@/utils/devSeedPhones";
+import { withRetry } from "@/utils/withRetry";
 
 export const PHONES_KEY = ["devices"] as const;
 export const LINK_REQUESTS_KEY = ["devices", "link-requests"] as const;
@@ -200,18 +201,6 @@ async function takeKeyBack(
     turnkeyUserId: signer.turnkeyUserId,
     apiKeyId: key.apiKeyId,
   });
-}
-
-/** Retries a request that never got an answer; a typed refusal is final. */
-async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await run();
-    } catch (err) {
-      if (apiErrorCode(err) !== null || attempt >= attempts) throw err;
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
-    }
-  }
 }
 
 /**

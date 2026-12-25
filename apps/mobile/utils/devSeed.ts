@@ -24,6 +24,12 @@ import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
 import type { Jar, JarDetail, JarList } from "@/utils/jars";
+import type {
+  GroupDetail,
+  GroupInput,
+  GroupList,
+  GroupSummary,
+} from "@/utils/groups";
 
 /**
  * Demo seed for screenshots and offline UI work. When enabled, `AuthContext`
@@ -1210,4 +1216,242 @@ export function seedJar(id: string): JarDetail {
       },
     ],
   };
+}
+
+const DEMO_GROUP_HOME = "00000000-0000-4000-8000-00000000b001";
+const DEMO_GROUP_TRIP = "00000000-0000-4000-8000-00000000b002";
+const demoMe = { userId: "demo-me", name: null, isMe: true };
+const demoPerson = (name: string) => ({
+  userId: `demo-${name}`,
+  name,
+  isMe: false,
+});
+const demoMember = (
+  p: { userId: string; name: string | null; isMe: boolean },
+  position: number
+) => ({
+  ...p,
+  isCreator: position === 0,
+  position,
+  signer: `Demo${position}Signer1111111111111111111111111111`,
+});
+
+const DEMO_GROUPS: GroupDetail[] = [
+  {
+    id: DEMO_GROUP_HOME,
+    name: "Our home",
+    kind: "joint",
+    art: "home",
+    status: "active",
+    memberCount: 2,
+    balanceRaw: "1240500000",
+    waitingCount: 1,
+    settingsAddress: "DemoHomeSettings111111111111111111111111111",
+    vaultAddress: "DemoHomeVau1t1111111111111111111111111111111",
+    dailyLimitRaw: "200000000",
+    myRemainingTodayRaw: "145000000",
+    members: [demoMember(demoMe, 0), demoMember(demoPerson("tolu"), 1)],
+    waiting: [
+      {
+        id: "demo-pay-1",
+        amountRaw: "450000000",
+        recipientLabel: "@ade",
+        destination: "DemoAde111111111111111111111111111111111111",
+        note: "December service charge",
+        proposedBy: demoPerson("tolu"),
+        createdAt: "2026-12-16T08:40:00.000Z",
+        transactionIndex: "3",
+        myVote: null,
+      },
+    ],
+    activity: [
+      {
+        id: "demo-act-1",
+        amountRaw: "55000000",
+        recipientLabel: "@mamaput",
+        by: demoMe,
+        status: "sent",
+        route: "alone",
+        createdAt: "2026-12-16T07:10:00.000Z",
+      },
+      {
+        id: "demo-act-2",
+        amountRaw: "820000000",
+        recipientLabel: "@ade",
+        by: demoPerson("tolu"),
+        status: "sent",
+        route: "shared",
+        createdAt: "2026-11-30T12:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: DEMO_GROUP_TRIP,
+    name: "Lisbon trip",
+    kind: "trip",
+    art: "travel",
+    status: "active",
+    memberCount: 4,
+    balanceRaw: "2880000000",
+    waitingCount: 0,
+    settingsAddress: "DemoTripSettings111111111111111111111111111",
+    vaultAddress: "DemoTripVau1t1111111111111111111111111111111",
+    dailyLimitRaw: "100000000",
+    myRemainingTodayRaw: "100000000",
+    members: [
+      demoMember(demoMe, 0),
+      demoMember(demoPerson("tolu"), 1),
+      demoMember(demoPerson("kemi"), 2),
+      demoMember(demoPerson("dayo"), 3),
+    ],
+    waiting: [
+      {
+        id: "demo-pay-2",
+        amountRaw: "600000000",
+        recipientLabel: "@casa.alfama",
+        destination: "DemoCasa11111111111111111111111111111111111",
+        note: "Apartment, 5 nights",
+        proposedBy: demoMe,
+        createdAt: "2026-12-15T19:02:00.000Z",
+        transactionIndex: "1",
+        myVote: null,
+      },
+      {
+        id: "demo-pay-3",
+        amountRaw: "240000000",
+        recipientLabel: "@tram28",
+        destination: "DemoTram1111111111111111111111111111111111",
+        note: "Day passes for everyone",
+        proposedBy: demoPerson("kemi"),
+        createdAt: "2026-12-16T09:15:00.000Z",
+        transactionIndex: "2",
+        myVote: "declined",
+      },
+    ],
+    activity: [
+      {
+        id: "demo-act-3",
+        amountRaw: "84000000",
+        recipientLabel: "@kemi",
+        by: demoPerson("dayo"),
+        status: "sent",
+        route: "alone",
+        createdAt: "2026-12-14T16:30:00.000Z",
+      },
+    ],
+  },
+];
+
+const summaryOf = (g: GroupDetail): GroupSummary => ({
+  id: g.id,
+  name: g.name,
+  kind: g.kind,
+  art: g.art,
+  status: g.status,
+  memberCount: g.memberCount,
+  vaultAddress: g.vaultAddress,
+  balanceRaw: g.balanceRaw,
+  waitingCount: g.waiting.filter((p) => !p.proposedBy.isMe && !p.myVote).length,
+});
+
+export async function seedGroups(): Promise<GroupList> {
+  return {
+    groups: DEMO_GROUPS.map((g) => ({ ...summaryOf(g), mustEmpty: true })),
+    movements: [],
+    movementsCompleteAfter: null,
+    canCreate: true,
+  };
+}
+
+export async function seedGroup(id: string): Promise<GroupDetail> {
+  const group = DEMO_GROUPS.find((g) => g.id === id) ?? DEMO_GROUPS[0];
+  return { ...group, waitingCount: summaryOf(group).waitingCount };
+}
+
+export async function seedCreateGroup(input: GroupInput) {
+  const id = `00000000-0000-4000-8000-${String(DEMO_GROUPS.length + 1).padStart(12, "0")}`;
+  DEMO_GROUPS.push({
+    id,
+    name: input.name,
+    kind: input.kind,
+    art: input.art,
+    status: "active",
+    memberCount: input.memberNames.length + 1,
+    balanceRaw: "0",
+    waitingCount: 0,
+    settingsAddress: "DemoNewSettings1111111111111111111111111111",
+    vaultAddress: "DemoNewVau1t11111111111111111111111111111111",
+    dailyLimitRaw: input.dailyLimitRaw,
+    myRemainingTodayRaw: input.dailyLimitRaw,
+    members: [
+      demoMember(demoMe, 0),
+      ...input.memberNames.map((n, i) => demoMember(demoPerson(n), i + 1)),
+    ],
+    waiting: [],
+    activity: [],
+  });
+  return { id };
+}
+
+export async function seedGroupPayment(group: GroupDetail, amountRaw: string) {
+  const live = DEMO_GROUPS.find((g) => g.id === group.id);
+  if (!live) return { status: "sent" as const };
+  const amount = BigInt(amountRaw);
+  const alone = amount <= BigInt(live.myRemainingTodayRaw);
+  if (alone) {
+    live.balanceRaw = String(BigInt(live.balanceRaw) - amount);
+    live.myRemainingTodayRaw = String(
+      BigInt(live.myRemainingTodayRaw) - amount
+    );
+    live.activity.unshift({
+      id: `demo-act-${Date.now()}`,
+      amountRaw,
+      recipientLabel: "@tolu",
+      by: demoMe,
+      status: "sent",
+      route: "alone",
+      createdAt: new Date().toISOString(),
+    });
+  } else {
+    live.waiting.unshift({
+      id: `demo-pay-${Date.now()}`,
+      amountRaw,
+      recipientLabel: "@tolu",
+      destination: "DemoTo1u1111111111111111111111111111111111",
+      note: null,
+      proposedBy: demoMe,
+      createdAt: new Date().toISOString(),
+      transactionIndex: String(live.waiting.length + 5),
+      myVote: null,
+    });
+  }
+  return {
+    status: "sent" as const,
+    route: alone ? ("alone" as const) : ("shared" as const),
+  };
+}
+
+export async function seedGroupDecision(
+  group: GroupDetail,
+  paymentId: string,
+  decision: "approve" | "decline"
+) {
+  const live = DEMO_GROUPS.find((g) => g.id === group.id);
+  const payment = live?.waiting.find((p) => p.id === paymentId);
+  if (!live || !payment) return { status: "sent" as const };
+  live.waiting = live.waiting.filter((p) => p.id !== paymentId);
+  if (decision === "approve")
+    live.balanceRaw = String(
+      BigInt(live.balanceRaw) - BigInt(payment.amountRaw)
+    );
+  live.activity.unshift({
+    id: `demo-act-${Date.now()}`,
+    amountRaw: payment.amountRaw,
+    recipientLabel: payment.recipientLabel,
+    by: payment.proposedBy,
+    status: decision === "approve" ? "sent" : "declined",
+    route: "shared",
+    createdAt: new Date().toISOString(),
+  });
+  return { status: "sent" as const };
 }

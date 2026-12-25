@@ -137,11 +137,12 @@ export function selectPortfolio(tokens: TokenBalance[] | undefined): Portfolio {
 /** A portfolio headline requires every bucket to have a known valuation. */
 export function selectPortfolioTotal(
   portfolio: Portfolio | null,
-  earnUsd: number | null
+  earnUsd: number | null,
+  groupsUsd: number | null = 0
 ): number | null {
-  return portfolio === null || earnUsd === null
+  return portfolio === null || earnUsd === null || groupsUsd === null
     ? null
-    : portfolio.cashUsd + portfolio.investmentsUsd + earnUsd;
+    : portfolio.cashUsd + portfolio.investmentsUsd + earnUsd + groupsUsd;
 }
 
 /**

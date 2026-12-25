@@ -40,6 +40,7 @@ import { useEarnHeadlineApy, useEarnPosition } from "@/hooks/useEarn";
 import { useFeature } from "@/hooks/useFeature";
 import { useInvestments } from "@/hooks/useInvestments";
 import { useJars } from "@/hooks/useJars";
+import { useGroups } from "@/hooks/useGroups";
 import { JarArt } from "@/components/jars/JarArt";
 import { usePalette } from "@/hooks/usePalette";
 import { formatMoney } from "@/utils/balances";
@@ -96,6 +97,13 @@ export default function BalanceScreen() {
   const jars = useJars();
   const jarsTotal =
     jars.data?.totalMinor == null ? null : Number(jars.data.totalMinor) / 1e6;
+  const groups = useGroups();
+  const groupsTotal = groups.data?.groups.reduce(
+    (n, g) => n + Number(g.balanceRaw) / 1e6,
+    0
+  );
+  const groupsWaiting =
+    groups.data?.groups.reduce((n, g) => n + g.waitingCount, 0) ?? 0;
   const { width } = useWindowDimensions();
   const progress = useSharedValue(0);
   // How many layers are slid in over the cards: 0 with the cards on screen,
@@ -114,6 +122,7 @@ export default function BalanceScreen() {
   const goBack = useCallback(() => router.back(), [router]);
   const goToEarn = useCallback(() => router.replace("/earn"), [router]);
   const goToJars = useCallback(() => router.replace("/jars"), [router]);
+  const goToGroups = useCallback(() => router.replace("/groups"), [router]);
   const closeThen = useCallback(
     (leave: () => void) => {
       const timing = { duration: CLOSE_MS, easing: Easing.out(Easing.quad) };
@@ -140,6 +149,11 @@ export default function BalanceScreen() {
     analytics.track("feature_opened", { feature: "jars", source: "balance" });
     closeThen(goToJars);
   }, [closeThen, goToJars]);
+
+  const openGroups = useCallback(() => {
+    analytics.track("feature_opened", { feature: "groups", source: "balance" });
+    closeThen(goToGroups);
+  }, [closeThen, goToGroups]);
 
   const push = useCallback(
     (layer: Layer) => {
@@ -430,6 +444,33 @@ export default function BalanceScreen() {
                           {jarsTotal === null
                             ? "—"
                             : `$${formatMoney(jarsTotal)}`}
+                        </Amount>
+                      }
+                    />
+                  </Card>
+                )}
+                {groups.data && groups.data.groups.length > 0 && (
+                  <Card
+                    accessibilityLabel={`Groups, ${groupsTotal === undefined ? "total unavailable" : `$${formatMoney(groupsTotal)}`}`}
+                    onPress={openGroups}
+                  >
+                    <Row
+                      mark={
+                        <JarArt art={groups.data.groups[0].art} size={40} />
+                      }
+                      title="Groups"
+                      subtitle={
+                        groupsWaiting > 0
+                          ? `${groupsWaiting} to approve`
+                          : groups.data.groups.length === 1
+                            ? groups.data.groups[0].name
+                            : `${groups.data.groups.length} groups, shared with others`
+                      }
+                      trailing={
+                        <Amount link>
+                          {groupsTotal === undefined
+                            ? "—"
+                            : `$${formatMoney(groupsTotal)}`}
                         </Amount>
                       }
                     />
