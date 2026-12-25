@@ -53,6 +53,7 @@ import {
   ErrorCode,
   ENTRY_SESSION_SEND_MESSAGE,
 } from "@/utils/errors";
+import type { RecipientHistory } from "@/utils/sendCheck";
 import { showToast } from "@/utils/toast";
 import { AuthStorage } from "@/utils/storage/authStorage";
 import { ServerFeaturesSchema, type ServerFeatures } from "@/utils/features";
@@ -76,6 +77,7 @@ import {
   seedPendingChange,
   seedBalances,
   seedPrepareTransfer,
+  seedRecipientHistory,
   seedSessions,
   seedTransfers,
   seedWallet,
@@ -2462,15 +2464,28 @@ class BackendClient {
     return PrepareTransferResponseSchema.parse(raw);
   }
 
-  /** GET /transfers/fee: what a send to this recipient would be charged. */
-  async transferFee(toAddress: string, mint: string): Promise<bigint> {
-    if (SEED_DEMO) return 0n;
+  /**
+   * GET /transfers/fee: what to know before a send to this address. A backend
+   * that does not say whether it was paid before leaves that unknown.
+   */
+  async transferFee(
+    toAddress: string,
+    mint: string
+  ): Promise<RecipientHistory & { feeRaw: bigint }> {
+    if (SEED_DEMO) return { feeRaw: 0n, ...seedRecipientHistory(toAddress) };
     const query = new URLSearchParams({ toAddress, mint });
     const raw = await this.request<unknown>(`/transfers/fee?${query}`, {
       method: "GET",
       auth: true,
     });
-    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+    const { feeRaw, ...history } = z
+      .object({
+        feeRaw: z.string(),
+        paidBefore: z.boolean().nullable().default(null),
+        resembles: z.string().nullable().default(null),
+      })
+      .parse(raw);
+    return { ...history, feeRaw: BigInt(feeRaw) };
   }
 
   /** POST /transfers/submit — backend forwards the signed transaction to

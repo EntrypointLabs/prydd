@@ -30,6 +30,10 @@ import HapticPressable from "../../atoms/HapticPressable";
 import { cn } from "@/utils/cn";
 import { usePalette } from "@/hooks/usePalette";
 import { useRouter } from "expo-router";
+import Animated, {
+  useAnimatedStyle,
+  withTiming,
+} from "react-native-reanimated";
 import { useQuery } from "@tanstack/react-query";
 import { displayMoney, usdcAsDollars } from "@/utils/display-money";
 import {
@@ -47,6 +51,13 @@ import {
 import { Footnote, PillButton } from "@/components/ui/kit";
 import { useSendExecutor, type SendStart } from "@/hooks/useSendExecutor";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
+import { useContacts } from "@/hooks/useContacts";
+import {
+  pressAmountKey,
+  withContacts,
+  type RecipientHistory,
+} from "@/utils/sendCheck";
+import { LookalikeWarning } from "./LookalikeWarning";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";
 import { BankLogo } from "./BankLogo";
 import { BankSheetFooter, BankSheetTop, DISPLAY } from "./BankSheetParts";
@@ -71,7 +82,14 @@ type AmountStepProps =
 type AmountStatus = "idle" | "ready" | "error";
 
 export default function AmountStep(props: AmountStepProps) {
-  if (props.mode === "crypto") return <CryptoAmountStep {...props} />;
+  if (props.mode === "crypto")
+    return (
+      <CryptoAmountStep
+        {...props}
+        // A review belongs to one recipient and token: another starts over.
+        key={`${props.mint}:${props.recipient}`}
+      />
+    );
   return props.recipient ? (
     <BankAmountStep
       {...props}
@@ -82,6 +100,12 @@ export default function AmountStep(props: AmountStepProps) {
   ) : (
     <View className="flex-1" />
   );
+}
+
+/** What a send was agreed on. */
+interface SendTerms {
+  feeRaw: bigint;
+  history: RecipientHistory;
 }
 
 /** Shown before the balance loads, and when no dollars are held. */
@@ -125,87 +149,168 @@ function CryptoAmountStep({
     token.amountRaw;
   const heldRaw = BigInt(sendableRaw);
   const price = isDollars ? 1 : token.usdPrice;
+  const { contacts } = useContacts();
+  const name =
+    recipientLabel ??
+    contacts.find((contact) => contact.address === recipient)?.name;
+  const about = useQuery({
+    queryKey: ["transfer-fee", recipient, token.mint],
+    queryFn: () => apiClient.transferFee(recipient, token.mint),
+    staleTime: 0,
+  });
   // Charged once the free new recipients are used, and only in dollars.
-  const feeRaw =
-    useQuery({
-      queryKey: ["transfer-fee", recipient, token.mint],
-      queryFn: () => apiClient.transferFee(recipient, token.mint),
-      staleTime: 0,
-    }).data ?? 0n;
+  const feeRaw = about.data?.feeRaw ?? 0n;
+  const [warning, setWarning] = useState<{
+    amount: string;
+    resembles: string;
+  } | null>(null);
+  const warned = warning !== null;
+  const padStyle = useAnimatedStyle(
+    () => ({ opacity: withTiming(warned ? 0 : 1, { duration: 200 }) }),
+    [warned]
+  );
   const worthOf =
     price === null
       ? undefined
       : (amount: string) =>
           amount ? formatUsdFromString(String(Number(amount) * price)) : "$0";
 
-  return (
-    <AmountPad
-      // A new token or recipient starts from an empty amount: digits typed
-      // for one mean something else for the other.
-      key={`${token.mint}:${recipient}`}
-      recipientLabel={recipientLabel ?? truncateAddress(recipient)}
-      maxDecimals={token.decimals}
-      // Fixed while a send is being prepared: a new token would remount the
-      // pad and let a second send start beside the one being signed.
-      chip={(busy) => (
-        <HapticPressable
-          onPress={onChooseToken}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel={`Sending ${token.symbol}. Change token`}
-          accessibilityState={{ disabled: busy }}
-          className="flex-row items-center gap-1.5 rounded-full bg-white py-1.5 pl-1.5 pr-3 shadow-sm dark:bg-foreground/10"
-        >
-          <TokenMark
-            mint={token.mint}
-            label={token.symbol}
-            iconUrl={token.iconUrl}
-            size={22}
-          />
-          <Typography weight="700" className="text-foreground">
-            {token.symbol}
-          </Typography>
-          <Ionicons name="chevron-down" size={12} color={palette.foreground} />
-        </HapticPressable>
-      )}
-      balanceLabel={`${heldLabel(sendableRaw, token.decimals, isDollars)} ${token.symbol}`}
-      maxAmount={toAmountInput(sendableRaw, token.decimals)}
-      worthOf={worthOf}
-      statusOf={(amount) => {
-        const raw = BigInt(toRawAmount(amount, token.decimals));
-        if (raw === 0n) return "idle";
-        if (raw > heldRaw) return "error";
-        return raw > feeRaw ? "ready" : "idle";
-      }}
-      noteFor={(amount) => {
-        if (feeRaw === 0n) return null;
-        const fee = dollars(feeRaw, token.decimals);
-        const typed = BigInt(toRawAmount(amount, token.decimals));
-        if (typed === 0n) return `${fee} new recipient fee.`;
-        return typed > feeRaw
-          ? `${fee} new recipient fee. They get ${dollars(typed - feeRaw, token.decimals)}.`
-          : `Send more than the ${fee} new recipient fee.`;
-      }}
-      onBack={onBack}
-      onContinue={(amount) =>
-        sendCrypto(
-          recipient,
-          amount,
-          { mint: token.mint, decimals: token.decimals, feeRaw },
-          {
-            flow: trackFlow("send", {
-              rail: "wallet",
-              token: token.symbol,
-              amount_bucket:
-                price === null
-                  ? undefined
-                  : bucketAmount(Number(amount) * price),
-            }),
-          }
-        )
+  const termsOf = (data: NonNullable<typeof about.data>): SendTerms => ({
+    feeRaw: data.feeRaw,
+    history: withContacts(
+      recipient,
+      data,
+      contacts.map((contact) => contact.address)
+    ),
+  });
+  const shown = about.data ? termsOf(about.data) : null;
+
+  /** What this send comes with, said where the amount is typed. */
+  const noteOn = (amount: string, terms: SendTerms | null): string | null => {
+    if (!terms) return null;
+    if (terms.feeRaw === 0n)
+      return terms.history.paidBefore === false
+        ? "This is your first send to this address."
+        : null;
+    const fee = dollars(terms.feeRaw, token.decimals);
+    const typed = BigInt(toRawAmount(amount, token.decimals));
+    if (typed === 0n) return `${fee} new recipient fee.`;
+    return typed > terms.feeRaw
+      ? `${fee} new recipient fee. They get ${dollars(typed - terms.feeRaw, token.decimals)}.`
+      : `Send more than the ${fee} new recipient fee.`;
+  };
+
+  const send = async (amount: string, terms: SendTerms): Promise<SendStart> => {
+    const start = await sendCrypto(
+      recipient,
+      amount,
+      { mint: token.mint, decimals: token.decimals, feeRaw: terms.feeRaw },
+      {
+        flow: trackFlow("send", {
+          rail: "wallet",
+          token: token.symbol,
+          amount_bucket:
+            price === null ? undefined : bucketAmount(Number(amount) * price),
+        }),
       }
-      onSending={onClose}
-    />
+    );
+    // A refusal can mean the fee moved since it was read.
+    if (start.status === "failed") await about.refetch();
+    return start;
+  };
+
+  const checkThenSend = async (typed: string): Promise<SendStart> => {
+    const amount = typed.replace(/\.$/, "");
+    const latest = about.isSuccess ? about : await about.refetch();
+    if (!latest.isSuccess)
+      return {
+        status: "failed",
+        reason:
+          "We could not check this address. Check your connection and try again.",
+      };
+    const terms = termsOf(latest.data);
+    if (terms.history.resembles) {
+      setWarning({ amount, resembles: terms.history.resembles });
+      return { status: "cancelled" };
+    }
+    // Continue was pressed before the page could say this, so it says it first.
+    if (noteOn(amount, terms) !== noteOn(amount, shown))
+      return { status: "cancelled" };
+    return send(amount, terms);
+  };
+
+  return (
+    <View className="flex-1">
+      <Animated.View
+        className="flex-1"
+        style={padStyle}
+        pointerEvents={warned ? "none" : "auto"}
+        accessibilityElementsHidden={warned}
+        importantForAccessibility={warned ? "no-hide-descendants" : "auto"}
+      >
+        <AmountPad
+          // A new token or recipient starts from an empty amount: digits typed
+          // for one mean something else for the other.
+          key={`${token.mint}:${recipient}`}
+          recipientLabel={name ?? truncateAddress(recipient)}
+          maxDecimals={token.decimals}
+          // Fixed while a send is being prepared: a new token would remount the
+          // pad and let a second send start beside the one being signed.
+          chip={(busy) => (
+            <HapticPressable
+              onPress={onChooseToken}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={`Sending ${token.symbol}. Change token`}
+              accessibilityState={{ disabled: busy }}
+              className="flex-row items-center gap-1.5 rounded-full bg-white py-1.5 pl-1.5 pr-3 shadow-sm dark:bg-foreground/10"
+            >
+              <TokenMark
+                mint={token.mint}
+                label={token.symbol}
+                iconUrl={token.iconUrl}
+                size={22}
+              />
+              <Typography weight="700" className="text-foreground">
+                {token.symbol}
+              </Typography>
+              <Ionicons
+                name="chevron-down"
+                size={12}
+                color={palette.foreground}
+              />
+            </HapticPressable>
+          )}
+          balanceLabel={`${heldLabel(sendableRaw, token.decimals, isDollars)} ${token.symbol}`}
+          maxAmount={toAmountInput(sendableRaw, token.decimals)}
+          worthOf={worthOf}
+          statusOf={(amount) => {
+            const raw = BigInt(toRawAmount(amount, token.decimals));
+            if (raw === 0n) return "idle";
+            if (raw > heldRaw) return "error";
+            return raw > feeRaw ? "ready" : "idle";
+          }}
+          noteFor={(amount) => noteOn(amount, shown)}
+          onBack={onBack}
+          onContinue={checkThenSend}
+          onSending={onClose}
+        />
+      </Animated.View>
+      {warning && shown ? (
+        <LookalikeWarning
+          recipient={recipient}
+          resembles={warning.resembles}
+          footnote={shown.feeRaw > 0n ? noteOn(warning.amount, shown) : null}
+          onSend={() => send(warning.amount, shown)}
+          onBack={() => setWarning(null)}
+          onChangeRecipient={() => {
+            setWarning(null);
+            onBack();
+          }}
+          onSending={onClose}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -827,22 +932,7 @@ function AmountPad({
   const handleKeyPress = (key: string) => {
     if (busy) return;
     setFailure(null);
-    if (key === "backspace") {
-      setAmount((prev) => (prev.length > 1 ? prev.slice(0, -1) : ""));
-    } else if (key === ".") {
-      if (!amount) {
-        setAmount("0.");
-        return;
-      }
-      if (!amount.includes(".")) setAmount((prev) => prev + ".");
-    } else {
-      if (amount === "0") setAmount(key);
-      else {
-        const parts = amount.split(".");
-        if (parts.length > 1 && parts[1].length >= maxDecimals) return;
-        setAmount((prev) => prev + key);
-      }
-    }
+    setAmount((prev) => pressAmountKey(prev, key, maxDecimals));
   };
 
   const singleFlight = useSingleFlight();
