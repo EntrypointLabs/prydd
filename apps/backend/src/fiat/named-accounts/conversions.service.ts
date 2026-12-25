@@ -92,6 +92,7 @@ export class NamedAccountConversionsService {
    */
   async start(
     account: AccountRow,
+    balanceAskedAt: Date,
   ): Promise<PajVirtualAccountTransaction | null> {
     const most = await this.mostMinor(account);
     if (most === null) {
@@ -101,7 +102,11 @@ export class NamedAccountConversionsService {
       );
     }
     const amountMinor = await this.withinAllowance(account.userId, most);
-    const conversion = await this.claim(account.id, amountMinor);
+    const conversion = await this.claim(
+      account.id,
+      amountMinor,
+      balanceAskedAt,
+    );
     if (!conversion) {
       throw new FiatError(
         'NAMED_ACCOUNT_CONVERT_IN_PROGRESS',
@@ -350,10 +355,15 @@ export class NamedAccountConversionsService {
     );
   }
 
-  /** The database allows an account one live conversion; null means it has one. */
+  /**
+   * The database allows an account one live conversion; null means it has one,
+   * or had one paid since the balance was asked for. That balance can still
+   * count the naira the other conversion took.
+   */
   private async claim(
     accountId: string,
     amountMinor: bigint,
+    balanceAskedAt: Date,
   ): Promise<ConversionRow | null> {
     await this.db.client
       .update(fiatNamedAccountConversions)
@@ -368,17 +378,35 @@ export class NamedAccountConversionsService {
           ),
         ),
       );
-    const [row] = await this.db.client
-      .insert(fiatNamedAccountConversions)
-      .values({
-        accountId,
-        status: 'opening',
-        amountMinor,
-        createdAt: new Date(),
-      })
-      .onConflictDoNothing()
-      .returning();
-    return row ?? null;
+    return this.db.client.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(fiatNamedAccountConversions)
+        .values({
+          accountId,
+          status: 'opening',
+          amountMinor,
+          createdAt: new Date(),
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!row) return null;
+      const [paidSince] = await tx
+        .select({ id: fiatNamedAccountConversions.id })
+        .from(fiatNamedAccountConversions)
+        .where(
+          and(
+            eq(fiatNamedAccountConversions.accountId, accountId),
+            eq(fiatNamedAccountConversions.status, 'paid'),
+            gte(fiatNamedAccountConversions.updatedAt, balanceAskedAt),
+          ),
+        )
+        .limit(1);
+      if (!paidSince) return row;
+      await tx
+        .delete(fiatNamedAccountConversions)
+        .where(eq(fiatNamedAccountConversions.id, row.id));
+      return null;
+    });
   }
 
   private async openOrder(

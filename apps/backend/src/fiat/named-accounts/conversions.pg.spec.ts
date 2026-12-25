@@ -357,6 +357,28 @@ describePg('Moving held naira to dollars (Postgres)', () => {
     }
   });
 
+  it('refuses a tap whose balance was read before another tap paid', async () => {
+    await hold(20_000);
+    const stale = paj.getVirtualAccount();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const read = jest
+      .spyOn(paj, 'getVirtualAccount')
+      .mockImplementationOnce(() => held.then(() => stale));
+
+    const late = service.convert('ada');
+    late.catch(() => {});
+    while (read.mock.calls.length === 0)
+      await new Promise((resolve) => setImmediate(resolve));
+    await service.convert('ada');
+    release();
+
+    await expect(late).rejects.toMatchObject({
+      response: { code: 'NAMED_ACCOUNT_CONVERT_IN_PROGRESS' },
+    });
+    expect(paj.withdrawals.size).toBe(1);
+  });
+
   it.each(['lost', 'unreached'] as const)(
     'finishes under the same key when the answer was %s',
     async (answer) => {
