@@ -34,6 +34,7 @@ import {
   isFeePayerShortfall,
 } from '../settlement/fee-payer-watch';
 import {
+  scheduledTransferRuns,
   smartAccounts,
   transfers,
   payments,
@@ -823,15 +824,17 @@ export class TransferService {
     };
   }
 
+  /** A schedule's fee can be dollars, so its size cannot say what it is. */
   private isFeeLeg(row: {
     direction: string;
     toAddress: string;
     amountRaw: string;
+    scheduled?: boolean;
   }): boolean {
     return (
       row.direction === 'SEND' &&
       row.toAddress === this.spends.feePayer &&
-      BigInt(row.amountRaw) <= NEW_RECIPIENT_FEE_RAW
+      (row.scheduled === true || BigInt(row.amountRaw) <= NEW_RECIPIENT_FEE_RAW)
     );
   }
 
@@ -923,6 +926,10 @@ export class TransferService {
         direction: transfers.direction,
         toAddress: transfers.toAddress,
         amountRaw: transfers.amountRaw,
+        scheduled: sql<boolean>`exists (
+          select 1 from ${scheduledTransferRuns}
+          where scheduled_transfer_runs.signature = transfers.signature
+        )`,
       })
       .from(transfers)
       .where(
@@ -1249,13 +1256,12 @@ export class TransferService {
       const paidWithMint = signature ? paidWith.get(signature) : undefined;
       return paidWithMint ? { paidWithMint } : {};
     };
-    const fees = await this.feesAmong(
-      account.id,
-      page.flatMap((r) => (r.signature ? [r.signature] : [])),
-    );
+    const signatures = page.flatMap((r) => (r.signature ? [r.signature] : []));
+    const fees = await this.feesAmong(account.id, signatures);
     const feeFor = (row: (typeof page)[number]) => {
-      if (this.isFeeLeg(row)) return { fee: true };
       const feeRaw = row.signature ? fees.get(row.signature) : undefined;
+      if (this.isFeeLeg({ ...row, scheduled: feeRaw === row.amountRaw }))
+        return { fee: true };
       return feeRaw ? { feeRaw } : {};
     };
     const ramps = await this.ramps.forUser(userId, page);

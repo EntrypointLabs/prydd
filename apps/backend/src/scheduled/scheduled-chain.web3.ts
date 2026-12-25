@@ -350,14 +350,20 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
     return states;
   }
 
-  async ensureFeeAccount(mint: string): Promise<void> {
+  async openTokenAccount(
+    mint: string,
+    owner: string,
+    reserve: () => Promise<void>,
+  ): Promise<void> {
     const mintKey = new PublicKey(mint);
+    const ownerKey = new PublicKey(owner);
     const info = await this.rpc.getAccountInfo(mintKey, 'confirmed');
     if (!info) throw new Error(`mint ${mint} does not exist`);
+    // Off-curve owners allowed: a recipient can be another Account's vault.
     const ata = getAssociatedTokenAddressSync(
       mintKey,
-      this.payer,
-      false,
+      ownerKey,
+      true,
       info.owner,
     );
     if (await this.rpc.getAccountInfo(ata, 'confirmed')) return;
@@ -366,12 +372,23 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
         createAssociatedTokenAccountIdempotentInstruction(
           this.payer,
           ata,
-          this.payer,
+          ownerKey,
           mintKey,
           info.owner,
         ),
       ],
       [],
+      async (tx) => {
+        const { value } = await this.rpc.simulateTransaction(tx, {
+          commitment: 'confirmed',
+        });
+        if (value.err) {
+          throw new Error(
+            `cannot open a token account: ${JSON.stringify(value.err)}`,
+          );
+        }
+        await reserve();
+      },
     );
   }
 
@@ -379,6 +396,7 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
   private async sendAsFeePayer(
     instructions: TransactionInstruction[],
     extraSigners: Keypair[],
+    beforeSend?: (tx: VersionedTransaction) => Promise<void>,
   ): Promise<string> {
     const { blockhash, lastValidBlockHeight } =
       await this.rpc.getLatestBlockhash('confirmed');
@@ -396,6 +414,7 @@ export class Web3ScheduledChain implements ScheduledChain, OnModuleInit {
       }).compileToV0Message(),
     );
     if (extraSigners.length) tx.sign(extraSigners);
+    await beforeSend?.(tx);
     const signature = await this.authority.signAndSend(
       Buffer.from(serializePacket(tx)).toString('base64'),
     );

@@ -22,6 +22,11 @@ export interface FiatOrder {
   createdAt: string;
   updatedAt: string;
   simulation: boolean;
+  /**
+   * Set on a deposit paid from the Consumer's own naira account rather than by
+   * them, so the app never asks them to pay it.
+   */
+  paidFrom?: 'naira_account';
   /** The provider's on-chain signature for the USDC leg, once reported. */
   settlementSignature?: string;
   /** The transfer that brought a returned send's USDC back to the Account. */

@@ -118,7 +118,9 @@ export default function FinishPaymentScreen() {
             radius={999}
             accessibilityRole="button"
             accessibilityLabel="Go back"
-            onPress={() => router.back()}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace("/(tabs)")
+            }
             className="h-14 w-14 items-center justify-center rounded-full"
             fallbackClassName="bg-card shadow-md shadow-black/10"
           >

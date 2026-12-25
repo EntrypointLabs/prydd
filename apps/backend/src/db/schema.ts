@@ -232,6 +232,13 @@ export const NAMED_ACCOUNT_ENTRY_STATUSES = [
   'reversed',
 ] as const;
 
+export const NAMED_ACCOUNT_AUTO_CONVERT_STATUSES = [
+  'pending',
+  'processing',
+  'completed',
+  'failed',
+] as const;
+
 /**
  * fiat_named_account_entries: each payment into or out of a named account,
  * as the partner reports it. The partner's transaction id is the key, so a
@@ -254,6 +261,16 @@ export const fiatNamedAccountEntries = pgTable(
     /** The payer or recipient as their bank reported them; any part can be missing. */
     counterpartyName: text('counterparty_name'),
     counterpartyBank: text('counterparty_bank'),
+    /** How the partner's own conversion of a credit is going; null if it has none. */
+    autoConvertStatus: text('auto_convert_status', {
+      enum: NAMED_ACCOUNT_AUTO_CONVERT_STATUSES,
+    }),
+    autoConvertReason: text('auto_convert_reason'),
+    /** The partner's order for that conversion, on the credit and on the debit that pays for it. */
+    onrampOrderId: text('onramp_order_id'),
+    /** The USDC the payment became and the transfer that delivered it. */
+    usdcMinor: bigint('usdc_minor', { mode: 'bigint' }),
+    settlementSignature: text('settlement_signature'),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -268,6 +285,9 @@ export const fiatNamedAccountEntries = pgTable(
       t.providerTransactionId,
     ),
     index('fiat_named_account_entries_time_idx').on(t.accountId, t.occurredAt),
+    index('fiat_named_account_entries_signature_idx')
+      .on(t.settlementSignature)
+      .where(sql`${t.settlementSignature} IS NOT NULL`),
     check(
       'fiat_named_account_entries_direction_check',
       sql`${t.direction} IN ('credit', 'debit')`,
@@ -275,6 +295,63 @@ export const fiatNamedAccountEntries = pgTable(
     check(
       'fiat_named_account_entries_status_check',
       sql`${t.status} IN ('pending', 'successful', 'failed', 'reversed')`,
+    ),
+    check(
+      'fiat_named_account_entries_auto_convert_status_check',
+      sql`${t.autoConvertStatus} IN ('pending', 'processing', 'completed', 'failed')`,
+    ),
+  ],
+);
+
+export const NAMED_ACCOUNT_CONVERSION_STATUSES = [
+  'opening',
+  'paying',
+  'paid',
+  'failed',
+] as const;
+
+/**
+ * fiat_named_account_conversions: naira a Consumer moves from their named
+ * account into dollars. It opens an ordinary naira deposit order and pays it
+ * with a withdrawal. `opening` has sent no money, so it can be abandoned.
+ * `paying` may have, so it is only ever repeated under the same key. Dollars
+ * arriving is the order's business.
+ */
+export const fiatNamedAccountConversions = pgTable(
+  'fiat_named_account_conversions',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => fiatNamedAccounts.id),
+    status: text('status', {
+      enum: NAMED_ACCOUNT_CONVERSION_STATUSES,
+    }).notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    orderId: text('order_id').references(() => fiatOrders.id),
+    bankCode: text('bank_code'),
+    /** The partner's transaction for the withdrawal, as its entry records it. */
+    withdrawalId: text('withdrawal_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('fiat_named_account_conversion_live_unique')
+      .on(t.accountId)
+      .where(sql`${t.status} IN ('opening', 'paying')`),
+    uniqueIndex('fiat_named_account_conversion_withdrawal_unique').on(
+      t.accountId,
+      t.withdrawalId,
+    ),
+    check(
+      'fiat_named_account_conversions_status_check',
+      sql`${t.status} IN ('opening', 'paying', 'paid', 'failed')`,
     ),
   ],
 );
@@ -2673,6 +2750,8 @@ export const scheduledTransferRuns = pgTable(
     failureReason: text('failure_reason', {
       enum: ['insufficient_balance', 'refused', 'signer_changed'],
     }),
+    /** Paid by the run that opens the recipient's token account. */
+    openingFeeRaw: text('opening_fee_raw'),
     /** When the nonce's rent came back to the fee payer. */
     rentReclaimedAt: timestamp('rent_reclaimed_at', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),

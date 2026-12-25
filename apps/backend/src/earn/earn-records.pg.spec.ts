@@ -138,7 +138,7 @@ suite('Earn ledger against Postgres', () => {
     );
     await client.query(
       readFileSync(
-        join(__dirname, '../../drizzle/0088_jars.sql'),
+        join(__dirname, '../../drizzle/0089_jars.sql'),
         'utf8',
       ).replaceAll('"public".', ''),
     );

@@ -307,6 +307,10 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   // A public image a Merchant shows the world; no session reaches it.
   'GET /v1/merchant-logos/:id',
   'GET /features',
+  // The same words for everyone, read before any session exists.
+  'GET /notices',
+  // The home-screen icon for the season; the same for every phone.
+  'GET /app-icon',
   'GET /fx/display-rates',
   // The public leaderboard the website renders; it names nobody.
   'GET /referrals/leaderboard',

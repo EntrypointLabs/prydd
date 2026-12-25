@@ -43,6 +43,8 @@ import { ConsoleModule } from './console/console.module';
 import { TestDashboardModule } from './test-dashboard/test-dashboard.module';
 import { HealthModule } from './health/health.module';
 import { FeaturesModule } from './features/features.module';
+import { NoticesModule } from './notices/notices.module';
+import { AppIconModule } from './app-icon/app-icon.module';
 import { SwapModule } from './swap/swap.module';
 import { PlusModule } from './plus/plus.module';
 import { TokenOverviewModule } from './tokens/token-overview.module';
@@ -69,6 +71,8 @@ const testDashboardEnabled = process.env.NODE_ENV !== 'production';
     DbModule,
     HealthModule,
     FeaturesModule,
+    NoticesModule,
+    AppIconModule,
     MetricsModule,
     TracingModule,
     AnalyticsModule,

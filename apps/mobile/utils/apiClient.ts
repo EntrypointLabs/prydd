@@ -79,6 +79,7 @@ import {
 } from "@/utils/displayRates";
 import {
   SEED_DEMO,
+  seedNotices,
   seedReceiveCredit,
   seedSwapQuote,
   seedSwapTokens,
@@ -100,6 +101,8 @@ import { demoApproval } from "@/utils/devSeedApproval";
 import { demoPhones } from "@/utils/devSeedPhones";
 import { seedSchedules } from "@/utils/devSeedScheduled";
 import {
+  type ScheduleFees,
+  RawAmountSchema,
   ClosesSchema,
   ScheduleSchema,
   UnsignedRunsSchema,
@@ -2230,6 +2233,48 @@ class BackendClient {
     return ServerFeaturesSchema.parse(await response.json());
   }
 
+  /**
+   * GET /notices: what the server wants every Consumer to see on Home.
+   * Unauthenticated and, like `/features`, kept away from `request()` so an
+   * unreachable backend shows no error. The caller validates the answer.
+   */
+  async getNotices(): Promise<unknown> {
+    if (SEED_DEMO) return seedNotices();
+    const response = await fetch(`${this.baseUrl}/notices`, {
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new ApiError(
+        "BackendClient: /notices failed",
+        response.status,
+        undefined
+      );
+    }
+    return response.json();
+  }
+
+  /**
+   * GET /app-icon: the season whose icon this phone should wear, if one is
+   * running. Unauthenticated and, like `/features`, kept away from `request()`
+   * so an unreachable backend shows no error. The caller validates the answer.
+   */
+  async getAppIcon(platform: string): Promise<unknown> {
+    // The demo never touches the simulator's home screen.
+    if (SEED_DEMO) return { season: null };
+    const response = await fetch(
+      `${this.baseUrl}/app-icon?platform=${encodeURIComponent(platform)}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) {
+      throw new ApiError(
+        "BackendClient: /app-icon failed",
+        response.status,
+        undefined
+      );
+    }
+    return response.json();
+  }
+
   /** Dollar rates for showing a balance in local currency. Unauthenticated. */
   async getDisplayRates(): Promise<DisplayRates> {
     if (SEED_DEMO) return DEMO_DISPLAY_RATES;
@@ -2475,17 +2520,30 @@ class BackendClient {
   }
 
   /** What each payment of a schedule costs on top of it, in the same token. */
-  async scheduledTransferFee(mint: string, amountRaw: string) {
+  async scheduledTransferFee(
+    mint: string,
+    amountRaw: string,
+    toAddress: string
+  ): Promise<ScheduleFees> {
     if (SEED_DEMO) {
       const fee = (BigInt(amountRaw) * 50n) / 10_000n;
-      return fee > 5_000_000n ? 5_000_000n : fee;
+      return {
+        feeRaw: fee > 5_000_000n ? 5_000_000n : fee,
+        openingFeeRaw: 100_000n,
+      };
     }
-    const query = new URLSearchParams({ mint, amountRaw });
-    const raw = await this.request<unknown>(
-      `/scheduled-transfers/fee?${query}`,
-      { auth: true }
-    );
-    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+    const query = new URLSearchParams({ mint, amountRaw, toAddress });
+    const fees = z
+      .object({ feeRaw: RawAmountSchema, openingFeeRaw: RawAmountSchema })
+      .parse(
+        await this.request<unknown>(`/scheduled-transfers/fee?${query}`, {
+          auth: true,
+        })
+      );
+    return {
+      feeRaw: BigInt(fees.feeRaw),
+      openingFeeRaw: BigInt(fees.openingFeeRaw),
+    };
   }
 
   async createWalletSchedule(input: {
@@ -2496,6 +2554,7 @@ class BackendClient {
     repeat: Repeat;
     startsAt: string;
     timeZone: string;
+    openingFeeRaw: string;
   }) {
     return UnsignedRunsSchema.parse(
       await this.request<unknown>("/scheduled-transfers", {
@@ -2686,13 +2745,15 @@ class BackendClient {
 
   /**
    * POST /swaps/quote: prices swapping one of the Account's assets for
-   * another. Native SOL is named by its wrapped mint.
+   * another. Native SOL is named by its wrapped mint. Asked for `receiveRaw`,
+   * it prices the amount to pay that is sure to buy that much.
    */
   async swapQuote(
     body: {
       inputMint: string;
       outputMint: string;
-      amountRaw: string;
+      amountRaw?: string;
+      receiveRaw?: string;
       /** Priced with room to pay its proceeds out in the same transaction. */
       payout?: boolean;
       /** Priced with Prydd's fee, which this build checks before signing. */

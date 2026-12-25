@@ -135,6 +135,49 @@ export class SendLimitsService {
     });
   }
 
+  /**
+   * Counts the rent for one account a scheduled payment is about to open. The
+   * recipient can close it again after every payment, so each opening counts.
+   * Setting the schedule up already counted one, under `setupIntentId`: the
+   * first opening takes that count over, and the rest need room of their own.
+   */
+  async reserveOpening(
+    userId: string,
+    opening: { intentId: string; destination: string; setupIntentId: string },
+  ): Promise<void> {
+    await this.db.client.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+      );
+      await this.assertNotBlocked(tx, userId);
+      const bankDeposit = await this.isBankDeposit(
+        tx,
+        userId,
+        opening.destination,
+      );
+      const [takenOver] = await tx
+        .update(sponsoredSends)
+        .set({ opensAccount: false })
+        .where(
+          and(
+            eq(sponsoredSends.intentId, opening.setupIntentId),
+            eq(sponsoredSends.userId, userId),
+            eq(sponsoredSends.opensAccount, true),
+          ),
+        )
+        .returning({ intentId: sponsoredSends.intentId });
+      if (!takenOver) {
+        await this.assertNewRecipientAllowed(tx, userId, bankDeposit);
+      }
+      await tx.insert(sponsoredSends).values({
+        intentId: opening.intentId,
+        userId,
+        opensAccount: true,
+        bankDeposit,
+      });
+    });
+  }
+
   /** Whether the free new recipients are used up for this destination. */
   async newRecipientFeeDue(
     userId: string,
@@ -196,6 +239,15 @@ export class SendLimitsService {
 
     const bankDeposit = await this.isBankDeposit(db, userId, send.destination);
     if (!send.opensAccount || send.feePaid) return bankDeposit;
+    await this.assertNewRecipientAllowed(db, userId, bankDeposit);
+    return bankDeposit;
+  }
+
+  private async assertNewRecipientAllowed(
+    db: Executor,
+    userId: string,
+    bankDeposit: boolean,
+  ): Promise<void> {
     if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
       this.refuse(
         userId,
@@ -203,7 +255,6 @@ export class SendLimitsService {
         'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
       );
     }
-    return bankDeposit;
   }
 
   // Compared on the database's clock, which also wrote created_at.

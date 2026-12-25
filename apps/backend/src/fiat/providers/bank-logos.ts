@@ -95,7 +95,8 @@ const GENERIC_WORDS = new Set([
   'plc',
 ]);
 
-function distinctName(name: string): string {
+/** The words that tell one bank's name from another's. */
+export function distinctName(name: string): string {
   return name
     .toLowerCase()
     .split(/[^a-z0-9]+/)
