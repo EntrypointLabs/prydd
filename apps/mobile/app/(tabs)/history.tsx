@@ -29,6 +29,7 @@ import {
   mapTransferRowsToActivityEntries,
   nairaActivityEntry,
   pendingSwapEntries,
+  withoutNairaArrivals,
   type ActivityEntry,
 } from "@/utils/activity";
 import { requestApproval } from "@/utils/approvalRequests";
@@ -98,7 +99,7 @@ export default function HistoryScreen() {
     .filter((row) => !(Date.parse(row.createdAt) < loadedBackTo));
 
   const rows = [
-    ...transferRows,
+    ...withoutNairaArrivals(transferRows, nairaRows),
     ...eventRows,
     ...awaitingRows,
     ...nairaRows,
