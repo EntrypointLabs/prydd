@@ -8,7 +8,7 @@ export interface PlusPerk {
   standard?: string;
 }
 
-const percent = (bps: bigint) => `${Number(bps) / 100}%`;
+export const percent = (bps: bigint) => `${Number(bps) / 100}%`;
 
 /** The line every Plus surface leads with. */
 export const PLUS_PITCH = "Send more, pay less";

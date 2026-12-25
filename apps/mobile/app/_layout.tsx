@@ -151,6 +151,7 @@ const FULL_SCREEN_ROUTES = [
   "add-naira",
   "verify-identity",
   "naira-limits",
+  "fees",
   "invite/index",
   "invite/code",
   "other-assets",

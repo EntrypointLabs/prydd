@@ -166,6 +166,11 @@ export default function SettingsScreen() {
           onPress: () => router.push("/naira-limits" as never),
         },
         {
+          label: "Fees",
+          icon: <Ionicons name="receipt" size={22} color={S.colors.ink} />,
+          onPress: () => router.push("/fees" as never),
+        },
+        {
           label: "Address book",
           icon: require("@/assets/icons/address-book.png"),
           onPress: () => router.push("/settings/address-book" as never),
