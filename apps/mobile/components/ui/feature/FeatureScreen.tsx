@@ -3,13 +3,13 @@ import { KeyboardAvoidingView, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { usePalette } from "@/hooks/usePalette";
 
 /** Pushed over Home: back arrow for a step inside a flow, a cross to leave it. */
-export type FeatureLeave = "back" | "close";
+type FeatureLeave = "back" | "close";
 
 /**
  * The full-screen sheet every feature page sits in: a round back or close

@@ -1,7 +1,7 @@
 import type { BalancePoint } from "@/components/ui/organisms/BalanceChart";
 import type { TransferRow } from "@/utils/apiClient";
 
-export interface HistoryInputs {
+interface HistoryInputs {
   /** Today's portfolio value: the anchor the walk starts from. */
   currentTotal: number | null;
   /** USD per whole token, by mint. A mint absent here cannot be valued. */

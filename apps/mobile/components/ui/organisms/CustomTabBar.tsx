@@ -1,12 +1,12 @@
 import React, { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
-import { Ionicons } from "@expo/vector-icons";
+import type { BottomTabBarProps } from "expo-router/js-tabs";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import History from "../atoms/icons/history";
 import Home from "../atoms/icons/home";
 import Settings from "../atoms/icons/settings";
-import { ActionPill } from "../molecules";
+import { ActionPill } from "../molecules/ActionPill";
 import HapticPressable from "../atoms/HapticPressable";
 import Animated, {
   useSharedValue,
@@ -101,15 +101,17 @@ export function CustomTabBar({
     (settingsPage !== undefined && settingsPage !== "index");
 
   React.useEffect(() => {
-    fabOpacity.value = withTiming(isActionMenuVisible ? 0 : 1, {
-      duration: 200,
-    });
+    fabOpacity.set(
+      withTiming(isActionMenuVisible ? 0 : 1, {
+        duration: 200,
+      })
+    );
   }, [isActionMenuVisible, fabOpacity]);
 
   const fabStyle = useAnimatedStyle(() => {
     return {
-      transform: [{ scale: fabScale.value }],
-      opacity: fabOpacity.value,
+      transform: [{ scale: fabScale.get() }],
+      opacity: fabOpacity.get(),
     };
   });
 
@@ -118,9 +120,11 @@ export function CustomTabBar({
   }
 
   const handleFabPress = () => {
-    fabScale.value = withSequence(
-      withTiming(0.9, { duration: 100 }),
-      withSpring(1, { damping: 15, stiffness: 200 })
+    fabScale.set(
+      withSequence(
+        withTiming(0.9, { duration: 100 }),
+        withSpring(1, { damping: 15, stiffness: 200 })
+      )
     );
 
     setIsActionMenuVisible(true);

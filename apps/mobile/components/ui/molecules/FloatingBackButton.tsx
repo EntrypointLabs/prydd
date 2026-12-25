@@ -1,5 +1,5 @@
 import { View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { GlassButton } from "@/components/ui/atoms/Glass";

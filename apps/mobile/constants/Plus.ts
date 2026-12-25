@@ -1,6 +1,6 @@
 import { PLUS_SWAP_FEE_BPS, SWAP_FEE_BPS } from "@prydd/smart-account";
 
-export interface PlusPerk {
+interface PlusPerk {
   label: string;
   /** What a member gets. */
   value: string;

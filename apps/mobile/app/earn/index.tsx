@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Image, Platform, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { useFeature } from "@/hooks/useFeature";
 import { usePalette } from "@/hooks/usePalette";
@@ -9,7 +9,7 @@ import { earnDepositLimit } from "@/utils/earn";
 import { SEED_DEMO } from "@/utils/devSeed";
 import BalanceView from "@/components/BalanceView";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import {
   useEarnHeadlineApy,
   useEarnProducts,
@@ -17,7 +17,7 @@ import {
 } from "@/hooks/useEarn";
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { markGuideSeen, useGuideSeen } from "@/utils/guides";
-import { AttentionRing } from "@/components/ui/motion";
+import { AttentionRing } from "@/components/ui/motion/AttentionRing";
 
 import { EarnActionBar } from "@/components/earn/EarnActionBar";
 import { EarnFlow, type EarnFlowState } from "@/components/earn/EarnFlow";

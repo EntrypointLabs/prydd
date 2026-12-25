@@ -17,7 +17,7 @@ const REPLAY_GUARD_MAX = 10_000;
  * Orchestrates a co-sign: replay guard -> caps -> validate -> simulate ->
  * sign LAST -> broadcast -> record. The relayer signs only after validating
  * the fully-assembled bytes and a clean simulation, so nothing can be
- * appended after its checks (ARCHITECTURE.md 5.2).
+ * appended after its checks.
  */
 @Injectable()
 export class CosignService {
@@ -27,10 +27,11 @@ export class CosignService {
    * Relayer-side defense-in-depth ONLY: a bounded LRU of intentId ->
    * broadcast signature. A repeated intentId short-circuits and returns the
    * recorded signature without re-validating, re-signing, or re-broadcasting
-   * (mirrors the submit idempotency posture at transfer.service.ts:293-308).
+   * (mirrors the submit idempotency posture of the backend's TransferService).
    * The AUTHORITATIVE per-intent single-live-attempt guard and ambiguous-
-   * retry resolution are Phase 4's payment_attempts partial unique index and
-   * attempt registry, which also supplies expectedMessageBase64.
+   * retry resolution are the backend's payment_attempts_live_idx partial
+   * unique index and its payment_attempts rows, which also hold the pinned
+   * message that expectedMessageBase64 carries.
    */
   private readonly replayGuard = new Map<string, string>();
 

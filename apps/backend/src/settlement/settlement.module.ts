@@ -22,6 +22,7 @@ import { SettlementConfirmationService } from './settlement-confirmation.service
 import { CapabilityModule } from '../capability/capability.module';
 import { CheckoutGuardModule } from './checkout-guard.module';
 import { CheckoutSwapSettlement } from './checkout-swap-settlement';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 /**
  * Read from the raw environment because module metadata is evaluated at
@@ -35,14 +36,14 @@ const pajEnabled = /^(true|1|yes)$/i.test(process.env.PAJ_ENABLED ?? '');
 
 /**
  * Settlement provider layer (ADR 0015). SETTLEMENT_PROVIDERS is an array of
- * adapters: the direct-USDC pilot adapter plus the Blockradar naira adapter
- * (Phase 8, ADR 0019), appended to this factory (the plug point) — not a new
- * token. The Blockradar off-ramp webhook controller is registered here (rather
- * than in the Blockradar submodule) so it can reach completeDeferredSettlement
- * without a module cycle, and only when the naira leg is enabled: an
- * unmounted receiver cannot be reached with a missing secret.
+ * adapters: the direct-USDC pilot adapter plus the PAJ and Blockradar naira
+ * adapters (Blockradar per ADR 0019), appended to this factory (the plug
+ * point), not a new token. The Blockradar off-ramp webhook controller is
+ * registered here (rather than in the Blockradar submodule) so it can reach
+ * completeDeferredSettlement without a module cycle, and only when the naira
+ * leg is enabled: an unmounted receiver cannot be reached with a missing
+ * secret.
  */
-import { NotificationsModule } from '../notifications/notifications.module';
 @Module({
   imports: [
     NotificationsModule,

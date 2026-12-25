@@ -18,8 +18,8 @@
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "turbo run build --filter=@prydd/checkout-* && changeset publish",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
+    "android": "npm --workspace @prydd/mobile run android",
+    "ios": "npm --workspace @prydd/mobile run ios",
     "prepare": "husky",
     "postinstall": "patch-package",
     "dev:ngrok": "node scripts/dev-ngrok.mjs"
@@ -41,13 +41,5 @@
     "apps/*",
     "packages/*"
   ],
-  "dependencies": {
-    "@bonfida/spl-name-service": "^3.0.16",
-    "@tanstack/react-query": "^5.90.20",
-    "expo": "~57.0.33",
-    "react": "19.2.3",
-    "react-native": "0.86.3",
-    "react-native-worklets": "0.10.1"
-  },
   "version": "1.0.0"
 }

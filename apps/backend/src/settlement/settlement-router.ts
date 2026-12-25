@@ -11,10 +11,11 @@ import { SettlementProviderUnavailableError } from './settlement.errors';
  * currency (at provisioning) or by the recorded provider name (at
  * settlement/confirmation/refund, from settlement_accounts.provider).
  *
- * Only the direct-USDC adapter is registered at pilot; an NGN Merchant
- * routes to the not-yet-registered Blockradar slot and gets a typed
- * SettlementProviderUnavailableError until Phase 8 appends that adapter to
- * the SETTLEMENT_PROVIDERS factory array.
+ * The direct-USDC, PAJ and Blockradar adapters are registered in the
+ * SETTLEMENT_PROVIDERS factory array (SettlementModule), so an NGN Merchant
+ * routes to PAJ while it is enabled and to Blockradar otherwise. A currency
+ * or provider name that no adapter serves gets a typed
+ * SettlementProviderUnavailableError.
  */
 @Injectable()
 export class SettlementRouter {
@@ -45,14 +46,5 @@ export class SettlementRouter {
       );
     }
     return provider;
-  }
-
-  /**
-   * Route by a Merchant's settlement currency. Defaults to NGN when the
-   * Merchant has no explicit currency, so a naira Merchant correctly
-   * fails-unavailable until the Blockradar adapter ships (Phase 8).
-   */
-  forMerchant(settlementCurrency: string | null): SettlementProvider {
-    return this.forCurrency(settlementCurrency ?? 'NGN');
   }
 }

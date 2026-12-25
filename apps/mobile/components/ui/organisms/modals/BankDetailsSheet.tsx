@@ -9,7 +9,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { BlurBackdrop } from "@/components/ui/molecules/BlurBackdrop";
 import { SegmentedToggle } from "@/components/ui/molecules/SegmentedToggle";
 import { Rise } from "@/components/ui/motion/Rise";

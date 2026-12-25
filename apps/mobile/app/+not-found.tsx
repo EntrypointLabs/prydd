@@ -1,7 +1,8 @@
 import React from "react";
 import { Link, Stack } from "expo-router";
 
-import { ThemedText, ThemedView } from "@/components/ui/atoms";
+import { ThemedText } from "@/components/ui/atoms/ThemedText";
+import { ThemedView } from "@/components/ui/atoms/ThemedView";
 import * as Sentry from "@sentry/react-native";
 
 export default function NotFoundScreen() {

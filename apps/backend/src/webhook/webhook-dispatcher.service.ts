@@ -27,12 +27,13 @@ const SUBSCRIBED_TOPICS = [
 
 /**
  * Materializes merchant webhook deliveries ONLY from consumed Kafka
- * lifecycle events (REQ-WEBHOOK-TRUTH): payment.succeeded/failed from Phase
- * 4's settlement confirmation, payment.expired from Phase 2's cron. Never
- * from submission or the merchant API. The snapshot is loaded from Postgres
- * by intent id, so it is decoupled from Phase 4's exact event payload.
- * Idempotent under re-consume via the deterministic event id + the partial
- * unique index.
+ * lifecycle events (the ADR 0017 firing rule): payment.succeeded/failed from
+ * SettlementConfirmationService, payment.expired from PaymentIntentService's
+ * expiry cron or a PaymentAuthorizationService authorize that finds the
+ * intent expired. Never from submission or the merchant API. The snapshot is
+ * loaded from Postgres by intent id, so it is decoupled from
+ * SettlementConfirmationService's exact event payload. Idempotent under
+ * re-consume via the deterministic event id + the partial unique index.
  */
 @Injectable()
 export class WebhookDispatcherService implements OnModuleInit {

@@ -35,19 +35,21 @@ export function Rise({
   const progress = useSharedValue(0);
 
   useEffect(() => {
-    progress.value = reduceMotion
-      ? withTiming(1, { duration: 200 })
-      : withDelay(
-          index * RISE.stagger,
-          withTiming(1, { duration: RISE.duration, easing: EASE_OUT })
-        );
+    progress.set(
+      reduceMotion
+        ? withTiming(1, { duration: 200 })
+        : withDelay(
+            index * RISE.stagger,
+            withTiming(1, { duration: RISE.duration, easing: EASE_OUT })
+          )
+    );
   }, [index, progress, reduceMotion]);
 
   const animated = useAnimatedStyle(() => ({
-    opacity: progress.value,
+    opacity: progress.get(),
     transform: reduceMotion
       ? []
-      : [{ translateY: (1 - progress.value) * RISE.distance }],
+      : [{ translateY: (1 - progress.get()) * RISE.distance }],
   }));
 
   return (

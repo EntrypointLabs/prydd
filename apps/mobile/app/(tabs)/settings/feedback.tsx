@@ -8,12 +8,12 @@ import {
 } from "react-native";
 import Constants from "expo-constants";
 import { router } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import {
   MESSAGE_SCREEN_INSET,
   MessageField,

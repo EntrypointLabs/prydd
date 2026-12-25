@@ -2,8 +2,10 @@
  * Typed errors thrown by the merchant services and guards. Plain Error
  * subclasses with a SCREAMING_SNAKE `code`, kept out of @nestjs/common so the
  * services stay HTTP-framework-agnostic (same posture as transfer.errors.ts).
- * Intent-level cases (MerchantNotFound, IntentNotFound, ...) reuse the Phase 2
- * payment errors and are not redefined here.
+ * Intent-level cases (MerchantNotFoundError, IntentNotFoundError,
+ * MerchantSuspendedError) reuse the payment errors (payment/payment.errors.ts)
+ * and RefundNotSupportedError is the settlement one
+ * (settlement/settlement.errors.ts); none is redefined here.
  */
 
 export class InvalidApiKeyError extends Error {
@@ -27,14 +29,6 @@ export class ApiKeyRotationInProgressError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ApiKeyRotationInProgressError';
-  }
-}
-
-export class MerchantSuspendedError extends Error {
-  readonly code = 'MERCHANT_SUSPENDED';
-  constructor(message: string) {
-    super(message);
-    this.name = 'MerchantSuspendedError';
   }
 }
 
@@ -117,19 +111,6 @@ export class RefundAmountExceedsRefundableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'RefundAmountExceedsRefundableError';
-  }
-}
-
-/**
- * The settlement provider for this Merchant does not advertise reverse
- * support. The Blockradar/naira reverse flow stays capability-gated until
- * Phase 8 confirms it; the direct-USDC path works now.
- */
-export class RefundNotSupportedError extends Error {
-  readonly code = 'REFUND_NOT_SUPPORTED';
-  constructor(message: string) {
-    super(message);
-    this.name = 'RefundNotSupportedError';
   }
 }
 

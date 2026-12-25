@@ -3,11 +3,11 @@ import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { IconSymbol } from "@/components/ui/atoms/IconSymbol";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useEffect, useRef, useState } from "react";
 import * as Haptics from "expo-haptics";
 
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { SendModal } from "@/components/ui/organisms/modals/SendModal";
 import { ReceiveModal } from "@/components/ui/organisms/modals/ReceiveModal";
 import { QRCodeModal } from "@/components/ui/organisms/modals/QRCodeModal";
@@ -50,8 +50,8 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { markGuideSeen, useGuideSeen } from "@/utils/guides";
 import { useNotices } from "@/hooks/useNotices";
-import { useWrapped } from "@/hooks/useWrapped";
-import { hasWrapped, wrappedYearOnOffer } from "@/utils/wrapped";
+import { useWrapped, useWrappedYearOnOffer } from "@/hooks/useWrapped";
+import { hasWrapped } from "@/utils/wrapped";
 import { usePendingInvite } from "@/hooks/usePendingInvite";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { SendFlowModal } from "@/components/ui/organisms/send/SendFlowModal";
@@ -268,7 +268,7 @@ function HomeScreenContent() {
   const plus = usePlus();
   usePlusWelcome(!isSendModalVisible && !isReceiveModalVisible);
   const wrappedEnabled = useFeature("wrapped");
-  const wrappedYear = wrappedEnabled ? wrappedYearOnOffer(new Date()) : null;
+  const wrappedYear = useWrappedYearOnOffer(wrappedEnabled);
   const wrapped = useWrapped(wrappedYear);
   const wrappedSeen = useGuideSeen(`wrapped-${wrappedYear ?? 0}`);
   const notices = useNotices();

@@ -29,15 +29,13 @@ import { trackFlow } from "@/utils/analytics";
 /** Propose, approve, approve, then execute a day later, plus one re-signature. */
 const MAX_STEPS = 6;
 
-export interface SpendingLimitChangeOutcome {
+interface SpendingLimitChangeOutcome {
   /** Set when the change is serving out the time lock. ISO-8601. */
   waitingUntil: string | null;
   finished: boolean;
 }
 
-export type SpendingLimitChangeRequest =
-  | { maxPerPeriod: string }
-  | { remove: true };
+type SpendingLimitChangeRequest = { maxPerPeriod: string } | { remove: true };
 
 type SolanaProvider = {
   request: (args: {
@@ -57,7 +55,7 @@ type SolanaProvider = {
  * so a Consumer who has just tapped Save is not made to wait for a round trip
  * that would return the step they were handed a moment ago.
  */
-export async function runSpendingLimitChange(
+async function runSpendingLimitChange(
   account: AccountResponse,
   provider: SolanaProvider,
   first?: SpendingLimitChangeStep,

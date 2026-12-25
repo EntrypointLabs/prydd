@@ -132,7 +132,7 @@ function group(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-export function formatCount(n: number): string {
+function formatCount(n: number): string {
   return group(String(n));
 }
 

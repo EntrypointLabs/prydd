@@ -15,7 +15,7 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
 
-export interface ActionPillItem {
+interface ActionPillItem {
   icon: React.FC<{
     isActive?: boolean;
     size?: number;
@@ -29,7 +29,7 @@ export interface ActionPillItem {
   testID?: string;
 }
 
-export interface ActionPillProps {
+interface ActionPillProps {
   items: ActionPillItem[];
   containerStyle?: StyleProp<ViewStyle>;
   /**
@@ -209,18 +209,20 @@ function FoldingPill({
   const foldedShift = active * SLOT + (SLOT - FOLDED) / 2;
 
   React.useEffect(() => {
-    progress.value = reduceMotion
-      ? collapsed
-        ? 1
-        : 0
-      : withTiming(collapsed ? 1 : 0, FOLD_TIMING);
+    progress.set(
+      reduceMotion
+        ? collapsed
+          ? 1
+          : 0
+        : withTiming(collapsed ? 1 : 0, FOLD_TIMING)
+    );
   }, [collapsed, reduceMotion, progress]);
 
   const shell = useAnimatedStyle(() => ({
-    width: interpolate(progress.value, [0, 1], [openWidth, FOLDED]),
+    width: interpolate(progress.get(), [0, 1], [openWidth, FOLDED]),
   }));
   const row = useAnimatedStyle(() => ({
-    transform: [{ translateX: -foldedShift * progress.value }],
+    transform: [{ translateX: -foldedShift * progress.get() }],
   }));
 
   return (
@@ -307,7 +309,7 @@ function FoldingItem({
     // ever seen clipped by its edge.
     opacity: item.isActive
       ? 1
-      : interpolate(progress.value, [0, 0.55], [1, 0], "clamp"),
+      : interpolate(progress.get(), [0, 0.55], [1, 0], "clamp"),
   }));
   return (
     <Animated.View style={[{ width: SLOT, height: FOLDED }, fade]}>

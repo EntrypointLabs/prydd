@@ -9,7 +9,7 @@ import {
   renderLayout,
 } from './layout';
 
-export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/V4zsFUk4';
+const TESTFLIGHT_URL = 'https://testflight.apple.com/join/V4zsFUk4';
 
 /**
  * Resend fills this in when the mail goes out as a Broadcast. Sent any other
@@ -30,7 +30,7 @@ const FEATURES: Array<[string, string]> = [
   ],
 ];
 
-export const LAUNCH_SUBJECT = "It's your turn: Prydd is ready on iPhone";
+const LAUNCH_SUBJECT = "It's your turn: Prydd is ready on iPhone";
 
 export function renderLaunchAnnouncement(): { html: string; text: string } {
   const featureRows = FEATURES.map(

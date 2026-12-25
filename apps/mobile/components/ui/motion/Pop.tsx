@@ -40,13 +40,13 @@ export function Pop({
   }, []);
 
   useEffect(() => {
-    opacity.value = withTiming(1, { duration: POP.fadeMs });
-    if (!reduceMotion) scale.value = withSpring(1, POP.spring);
+    opacity.set(withTiming(1, { duration: POP.fadeMs }));
+    if (!reduceMotion) scale.set(withSpring(1, POP.spring));
   }, [opacity, reduceMotion, scale]);
 
   const animated = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ scale: scale.value }],
+    opacity: opacity.get(),
+    transform: [{ scale: scale.get() }],
   }));
 
   return <Animated.View style={animated}>{children}</Animated.View>;

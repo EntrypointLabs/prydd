@@ -63,7 +63,8 @@ export class CosignController {
   @Get("priority-fee")
   async priorityFee(): Promise<{ computeUnitPrice: string }> {
     const { computeUnitPrice } = await this.fees.estimate();
-    // Wire contract (CONTRACTS.md): computeUnitPrice is a decimal string.
+    // computeUnitPrice crosses the wire as a decimal string: JSON cannot
+    // carry a bigint.
     return { computeUnitPrice: computeUnitPrice.toString() };
   }
 

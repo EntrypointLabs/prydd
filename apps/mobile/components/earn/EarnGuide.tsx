@@ -19,7 +19,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
@@ -28,10 +28,10 @@ import {
   Illustration,
   type IllustrationName,
 } from "@/components/ui/feature/Illustration";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { Slider } from "@expo/ui/community/slider";
 import { ProjectionChart } from "@/components/earn/EarnFlow";
-import { RollingText } from "@/components/ui/motion";
+import { RollingText } from "@/components/ui/motion/RollingText";
 import { formatEarnMoney, projectedValue } from "@/utils/earnProjection";
 import { EARN_PRODUCTS } from "@/hooks/useEarn";
 import { usePalette } from "@/hooks/usePalette";
@@ -357,14 +357,15 @@ function ArtStage({
   const size = Math.min(width * 0.62, height * 0.3);
 
   useEffect(() => {
-    float.value =
+    float.set(
       active && !reduceMotion
         ? withRepeat(withTiming(1, { duration: 2600 }), -1, true)
-        : withTiming(0, { duration: 200 });
+        : withTiming(0, { duration: 200 })
+    );
   }, [active, float, reduceMotion]);
 
   const artStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: (float.value - 0.5) * 10 }],
+    transform: [{ translateY: (float.get() - 0.5) * 10 }],
   }));
 
   return (
@@ -447,9 +448,7 @@ function DepositDemo({ active, apy }: { active: boolean; apy: number }) {
   const reduceMotion = useReducedMotion();
   const live = apy > 0;
   const rate = (live ? apy : EXAMPLE_APY) / 100;
-  const [frame, setFrame] = useState<DemoFrame>(() =>
-    reduceMotion ? DEMO_REST : demoFrame(0)
-  );
+  const [frame, setFrame] = useState<DemoFrame>(() => demoFrame(0));
   // Paused, not reset, when the page is swiped away, so it never jumps while
   // it is still sliding in or out of view.
   const played = useRef(0);
@@ -457,11 +456,7 @@ function DepositDemo({ active, apy }: { active: boolean; apy: number }) {
   const [chart, setChart] = useState({ width: 0, height: 0, top: 0 });
 
   useEffect(() => {
-    if (reduceMotion) {
-      setFrame(DEMO_REST);
-      return;
-    }
-    if (!active) return;
+    if (reduceMotion || !active) return;
     let handle = 0;
     const started = Date.now() - played.current;
     const tick = () => {
@@ -480,7 +475,8 @@ function DepositDemo({ active, apy }: { active: boolean; apy: number }) {
     return () => cancelAnimationFrame(handle);
   }, [active, reduceMotion]);
 
-  const { amount, years, touching } = frame;
+  // Held on its resting frame for anyone who asked for less motion.
+  const { amount, years, touching } = reduceMotion ? DEMO_REST : frame;
   const value = projectedValue(amount, rate, years);
 
   // Where ProjectionChart draws its marker, in this view's own points.
@@ -586,11 +582,11 @@ function TouchMark({
 }) {
   const press = useSharedValue(0);
   useEffect(() => {
-    press.value = withTiming(shown ? 1 : 0, { duration: shown ? 140 : 220 });
+    press.set(withTiming(shown ? 1 : 0, { duration: shown ? 140 : 220 }));
   }, [press, shown]);
   const style = useAnimatedStyle(() => ({
-    opacity: press.value,
-    transform: [{ scale: 1.35 - 0.35 * press.value }],
+    opacity: press.get(),
+    transform: [{ scale: 1.35 - 0.35 * press.get() }],
   }));
   return (
     <View

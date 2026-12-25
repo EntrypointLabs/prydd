@@ -11,7 +11,7 @@ import {
   referralAskShown,
 } from "@/utils/referrals";
 
-export const INVITE_STEP = "/welcome/invite";
+const INVITE_STEP = "/welcome/invite";
 
 let offering = false;
 

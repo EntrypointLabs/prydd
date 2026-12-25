@@ -31,7 +31,7 @@ export class PryddApiError extends Error {
   }
 }
 
-export const pryddConfig = {
+const pryddConfig = {
   apiBase: process.env.PRYDD_API_BASE ?? "https://api.prydd.co",
 };
 

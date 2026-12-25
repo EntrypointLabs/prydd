@@ -15,7 +15,7 @@ import {
 } from "@gorhom/bottom-sheet";
 import { BlurBackdrop } from "@/components/ui/molecules/BlurBackdrop";
 import * as Clipboard from "expo-clipboard";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { QRScannerModal } from "@/components/ui/organisms/send/QRScannerModal";

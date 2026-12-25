@@ -18,11 +18,3 @@ export const Height = {
   lineHeightNormal: 1.2,
   lineHeightMedium: 1.3,
 } as const;
-
-export const Weight = {
-  // Font weights
-  regularWeight: "400",
-  mediumWeight: "500",
-  semiBoldWeight: "600",
-  boldWeight: "700",
-} as const;

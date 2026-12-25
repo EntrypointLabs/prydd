@@ -1,6 +1,6 @@
 import React from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Modal, Pressable, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import HapticPressable from "../atoms/HapticPressable";
 import { Typography } from "../atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";
@@ -22,6 +22,13 @@ interface ContactActionsPopoverProps {
 
 const MENU_WIDTH = 180;
 const MENU_OFFSET_Y = 4;
+const MENU_SHADOW = {
+  shadowColor: "#000",
+  shadowOffset: { width: 0, height: 4 },
+  shadowOpacity: 0.12,
+  shadowRadius: 16,
+  elevation: 8,
+};
 
 export function ContactActionsPopover({
   visible,
@@ -45,10 +52,11 @@ export function ContactActionsPopover({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <Pressable className="absolute inset-0" onPress={onClose} />
       <View
-        className="bg-card"
-        style={[styles.menu, { top, left, width: MENU_WIDTH }]}
+        className="absolute rounded-[16px] bg-card py-[4px]"
+        // MEASURED-LAYOUT + PLATFORM-SHADOW (sits under the row that opened it)
+        style={[MENU_SHADOW, { top, left, width: MENU_WIDTH }]}
         pointerEvents="box-none"
       >
         <HapticPressable
@@ -88,16 +96,3 @@ export function ContactActionsPopover({
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  menu: {
-    position: "absolute",
-    borderRadius: 16,
-    paddingVertical: 4,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-});

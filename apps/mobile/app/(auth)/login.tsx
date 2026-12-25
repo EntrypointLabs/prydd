@@ -7,7 +7,7 @@ import Logo from "@/components/Logo";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { AuthAtmosphere } from "@/components/ui/molecules/AuthAtmosphere";
 import { WordWheel } from "@/components/ui/molecules/WordWheel";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   AUTH_BRAND_BLUE,
   AUTH_CANVAS,

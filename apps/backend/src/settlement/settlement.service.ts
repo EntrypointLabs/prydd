@@ -387,8 +387,8 @@ export class SettlementService implements OnModuleInit {
 
     // Record the signature and move the attempt live, then transition the
     // intent. Keep these two writes adjacent with nothing awaited between
-    // them; the window is what the stuck-authorized reaper (task 4.4)
-    // recovers from.
+    // them; the window is what SettlementConfirmationService's
+    // stuck-authorized reaper recovers from.
     const moved = await this.db.client
       .update(paymentAttempts)
       .set({
@@ -431,8 +431,8 @@ export class SettlementService implements OnModuleInit {
   /**
    * Signature-first retry: resolve a live attempt's recorded signature
    * instead of rebuilding. This never builds a new transaction; a brand-new
-   * attempt is only created by re-running Phase 2 authorize AFTER the sweep
-   * force-fails the dead attempt, which is the whole double-settlement guard.
+   * attempt is only created by PaymentAuthorizationService's authorize, never
+   * while another attempt is live, which is the whole double-settlement guard.
    */
   async resolveInFlight(
     intentId: string,

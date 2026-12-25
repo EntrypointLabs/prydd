@@ -232,9 +232,10 @@ export class ConsoleController {
       throw new NotFoundException(`delivery ${id} not found`);
     }
     try {
-      // Reuse Phase 6's redelivery capability: a manual redelivery keeps the
-      // SAME event id so merchant-side dedup is not bypassed, and is exempt
-      // from the auto partial-unique index so a fresh attempt row is created.
+      // Reuse WebhookDeliveryService's redelivery capability: a manual
+      // redelivery keeps the SAME event id so merchant-side dedup is not
+      // bypassed, and is exempt from the auto partial-unique index so a fresh
+      // attempt row is created.
       const created = await this.delivery.createDelivery({
         endpointId: existing.endpointId,
         eventId: existing.eventId,

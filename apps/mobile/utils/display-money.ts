@@ -1,6 +1,6 @@
 import { formatMoney } from "@/utils/money";
 
-export type DisplayCurrency = "NGN" | "USD" | "USDC";
+type DisplayCurrency = "NGN" | "USD" | "USDC";
 
 /**
  * One display rule for every fiat screen: fiat gets its symbol ("₦385,420.50",

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "lint": "eslint .",
     "check-types": "tsc --noEmit",
     "test": "vitest run src",
     "test:webhook": "node --test pilot-webhook.test.mjs"

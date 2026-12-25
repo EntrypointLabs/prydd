@@ -47,7 +47,7 @@ export interface BuildEventPayloadParams {
 }
 
 /** The canonical event object. Callers JSON.stringify once and sign/store
- *  those exact bytes (never re-serialize, PITFALLS 7.2). Full object per
+ *  those exact bytes (never re-serialize). Full object per
  *  event: at-least-once and unordered, the object is the truth. */
 export function buildEventPayload(params: BuildEventPayloadParams): {
   id: string;

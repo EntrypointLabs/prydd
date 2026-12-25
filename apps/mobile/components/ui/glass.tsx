@@ -63,7 +63,7 @@ const RAISED_DARK = {
 };
 
 /** One theme's surface and text values, keyed the same in both themes. */
-export interface Surface {
+interface Surface {
   card: string;
   /** Lift for `card`: a shadow on white, nothing on the photo. */
   raised: object | undefined;
@@ -189,7 +189,7 @@ const SCENES = {
   shore: require("@/assets/images/auth/shore.jpg"),
 } as const;
 
-export type PhotoScene = keyof typeof SCENES;
+type PhotoScene = keyof typeof SCENES;
 
 /**
  * Classes that join consecutive rows into one glass card: rounded ends on the

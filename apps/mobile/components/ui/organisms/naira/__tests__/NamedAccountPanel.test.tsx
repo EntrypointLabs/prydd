@@ -28,8 +28,8 @@ jest.mock("@/components/ui/atoms/Typography", () => ({
 jest.mock("@/components/ui/feature/FeatureIntro", () => ({
   ComingSoonButton: "ComingSoonButton",
 }));
-jest.mock("@/components/ui/kit", () => ({
-  Footnote: "Footnote",
+jest.mock("@/components/ui/kit/Footnote", () => ({ Footnote: "Footnote" }));
+jest.mock("@/components/ui/kit/PillButton", () => ({
   PillButton: "PillButton",
 }));
 jest.mock("@/components/ui/motion/Reveal", () => ({ Reveal: "Reveal" }));

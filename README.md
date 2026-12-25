@@ -16,7 +16,6 @@ What Prydd is, and the vocabulary the code uses, is in [`CONTEXT.md`](./CONTEXT.
 | `packages/checkout-core`     | `@prydd/checkout-core`     | Pay with Prydd button and result relay. Framework-agnostic, zero runtime dependencies, size-gated.                                                              |
 | `packages/checkout-react`    | `@prydd/checkout-react`    | React wrapper for the button.                                                                                                                                   |
 | `packages/checkout-protocol` | `@prydd/checkout-protocol` | The versioned postMessage protocol between button and popup (ADR 0016).                                                                                         |
-| `packages/ui`                | `@prydd/ui`                | Shared React component library.                                                                                                                                 |
 | `packages/eslint-config`     | `@prydd/eslint-config`     | Shared ESLint configs.                                                                                                                                          |
 | `packages/typescript-config` | `@prydd/typescript-config` | Shared tsconfigs.                                                                                                                                               |
 

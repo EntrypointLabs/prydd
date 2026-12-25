@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Animated, View } from "react-native";
+import { Animated, View, useAnimatedValue } from "react-native";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "@/utils/cn";
@@ -57,8 +57,8 @@ export function useToast() {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
-  const translateY = useRef(new Animated.Value(-100)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useAnimatedValue(-100);
+  const opacity = useAnimatedValue(0);
   const [toast, setToast] = useState<ToastState | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(null);
   const visibleId = useRef<string | null>(null);

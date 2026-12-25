@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule as NestConfigModule } from '@nestjs/config';
 import * as Joi from 'joi';
 
-export const USDC_MINT_BY_CLUSTER = {
+const USDC_MINT_BY_CLUSTER = {
   mainnet: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   devnet: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
 } as const;
@@ -300,12 +300,13 @@ export const USDC_MINT_BY_CLUSTER = {
         SOLANA_CLUSTER: Joi.string()
           .valid('devnet', 'mainnet')
           .default('devnet'),
-        // base58 Ed25519 secret key. Owns the direct-USDC pilot settlement
-        // token account, signs refunds (reverse()) out of it, and is the
-        // pilot attribution root. Sensitive: follows the same custody order
+        // base58 Ed25519 secret key of the settlement authority. It is the fee
+        // payer for a Spend (a Send or a Payment, ADR 0026), and it owns any
+        // authority-owned direct-USDC settlement account and signs refunds
+        // (reverse()) out of it. Sensitive: follows the same custody order
         // as the relayer fee-payer key (KMS/Turnkey signer > cloud-KMS-wrapped
         // key > raw env at pilot floor). Never logged. The Blockradar master
-        // wallet + payout credentials are a Phase 8 concern, not added here.
+        // wallet + payout credentials are the BLOCKRADAR_* variables below.
         // Authority custody: env reads the base58 secret; aws-kms reads its
         // KMS ciphertext and decrypts once at boot.
         SETTLEMENT_AUTHORITY_PROVIDER: Joi.string()
@@ -363,8 +364,8 @@ export const USDC_MINT_BY_CLUSTER = {
           .min(1000)
           .default(8000),
         // A naira off-ramp that has heard nothing from the provider for this
-        // long is failed by the reconciler so its Payment does not sit in
-        // settling forever.
+        // long is failed by the reconciler, which publishes payout.failed.
+        // Its Payment stays in settling for ops to settle by hand.
         SETTLEMENT_OFFRAMP_STUCK_MINUTES: Joi.number()
           .integer()
           .min(5)
@@ -451,19 +452,20 @@ export const USDC_MINT_BY_CLUSTER = {
         // 404s when it is unset.
         TEST_DASHBOARD_SECRET: Joi.string().optional().allow(''),
 
-        // Internal ops console (read-only, pilot). Unset = console disabled:
+        // Internal ops console (pilot). Unset = console disabled:
         // the guard denies every request when either value is missing.
         CONSOLE_USER: Joi.string().optional().allow(''),
         CONSOLE_PASSWORD: Joi.string().optional().allow(''),
-        // Blockradar naira settlement adapter (ADR 0019, Phase 8). The three
-        // Solana confirmations are UNCONFIRMED against docs.blockradar.co
-        // (Flag #2), so the leg ships STUBBED OFF: BLOCKRADAR_SOLANA_NATIVE_ENABLED
+        // Blockradar naira settlement adapter (ADR 0019). The three Solana
+        // confirmations are UNCONFIRMED against docs.blockradar.co, so the leg
+        // ships STUBBED OFF: BLOCKRADAR_SOLANA_NATIVE_ENABLED
         // (default false) gates the real off-ramp/reverse calls, and the creds
         // stay OPTIONAL until it is flipped on — the adapter fails loud at boot
         // only when enabled, so requiring them here would break boot for the
         // USDC-only pilot. BLOCKRADAR_REFUND_SUPPORTED defaults false because
-        // confirmation (c) (per-Merchant reverse) is unconfirmed, so Phase 6's
-        // capability gate keeps naira refunds at REFUND_NOT_SUPPORTED (manual-ops).
+        // confirmation (c) (per-Merchant reverse) is unconfirmed, so
+        // RefundService's capability gate keeps naira refunds at
+        // REFUND_NOT_SUPPORTED (manual-ops).
         BLOCKRADAR_API_KEY: Joi.string().optional().allow(''),
         // The webhook receiver is only mounted when the leg is enabled, and
         // then the secret it verifies with is required at boot.

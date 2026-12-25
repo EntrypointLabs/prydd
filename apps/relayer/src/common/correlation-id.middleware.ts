@@ -9,7 +9,7 @@ const logger = new Logger("Http");
 /**
  * The relayer REQUIRES X-Correlation-Id on every request and rejects when
  * it is absent or malformed. This is the deliberate divergence from the
- * Phase 1 backend middleware (which MINTS a cuid2 when the header is
+ * backend's correlationIdMiddleware (which MINTS a cuid2 when the header is
  * missing): per the ADR 0012 correlation contract, the relayer's only
  * legitimate caller (the Identity and Capability API) always sets the
  * header, so a request without one is not from the trusted caller and the

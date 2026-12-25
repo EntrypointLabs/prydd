@@ -110,7 +110,7 @@ import {
  * `ExchangeResponseSchema` in `apps/backend/src/auth/dtos.ts`. Kept in sync
  * by hand; the backend types are not published as a workspace package today.
  */
-export const ExchangeRequestSchema = z.object({
+const ExchangeRequestSchema = z.object({
   privyIdToken: z.string().min(1),
   /**
    * Carried on the exchange that follows sign-up. It is what binds the passkey
@@ -125,7 +125,7 @@ export const ExchangeRequestSchema = z.object({
    */
   expectUserId: z.string().min(1).optional(),
 });
-export type ExchangeRequest = z.infer<typeof ExchangeRequestSchema>;
+type ExchangeRequest = z.infer<typeof ExchangeRequestSchema>;
 
 export const ExchangeResponseSchema = z.object({
   token: z.string(),
@@ -138,19 +138,19 @@ export const ExchangeResponseSchema = z.object({
     isNewUser: z.boolean(),
   }),
 });
-export type ExchangeResponse = z.infer<typeof ExchangeResponseSchema>;
+type ExchangeResponse = z.infer<typeof ExchangeResponseSchema>;
 
 // Mirrors `MirrorPasskeyCredentialSchema` in apps/backend/src/auth/dtos.ts.
-export const MirrorPasskeyCredentialRequestSchema = z.object({
+const MirrorPasskeyCredentialRequestSchema = z.object({
   credentialId: z.string().min(1).max(1024),
   publicKey: z.string().min(1).max(4096).optional(),
 });
-export type MirrorPasskeyCredentialRequest = z.infer<
+type MirrorPasskeyCredentialRequest = z.infer<
   typeof MirrorPasskeyCredentialRequestSchema
 >;
 
 /** Mirrors the sign-up email responses in apps/backend/src/auth/dtos.ts. */
-export const SignupEmailChallengeResponseSchema = z.object({
+const SignupEmailChallengeResponseSchema = z.object({
   sent: z.literal(true),
   expiresAt: z.string(),
 });
@@ -184,10 +184,10 @@ export const EmailProofResponseSchema = z.discriminatedUnion("kind", [
 export type EmailProofResponse = z.infer<typeof EmailProofResponseSchema>;
 export type EntryProof = Extract<EmailProofResponse, { kind: "entry" }>;
 
-export const MirrorPasskeyCredentialResponseSchema = z.object({
+const MirrorPasskeyCredentialResponseSchema = z.object({
   mirrored: z.boolean(),
 });
-export type MirrorPasskeyCredentialResponse = z.infer<
+type MirrorPasskeyCredentialResponse = z.infer<
   typeof MirrorPasskeyCredentialResponseSchema
 >;
 
@@ -247,14 +247,14 @@ export const AccountResponseSchema = z.object({
 });
 export type AccountResponse = z.infer<typeof AccountResponseSchema>;
 
-export const EnrolmentNonceSchema = z.object({ nonce: z.string() });
-export type EnrolmentNonce = z.infer<typeof EnrolmentNonceSchema>;
+const EnrolmentNonceSchema = z.object({ nonce: z.string() });
+type EnrolmentNonce = z.infer<typeof EnrolmentNonceSchema>;
 
-export const EnrolAccountResponseSchema = z.object({
+const EnrolAccountResponseSchema = z.object({
   address: z.string(),
   security: z.enum(["secure_enclave", "strongbox", "tee"]),
 });
-export type EnrolAccountResponse = z.infer<typeof EnrolAccountResponseSchema>;
+type EnrolAccountResponse = z.infer<typeof EnrolAccountResponseSchema>;
 
 /**
  * One step of provisioning, or `done`.
@@ -298,20 +298,20 @@ export const StagedChangeSchema = z.object({
 });
 export type StagedChange = z.infer<typeof StagedChangeSchema>;
 
-export const PendingChangeResponseSchema = z.object({
+const PendingChangeResponseSchema = z.object({
   change: StagedChangeSchema.nullable(),
   /** Every change waiting, oldest first. Absent from a backend that knew of one. */
   changes: z.array(StagedChangeSchema).optional(),
 });
 
-export const PreparedRejectionSchema = z.object({
+const PreparedRejectionSchema = z.object({
   unsignedTxBase64: z.string(),
   blockhash: z.string(),
   lastValidBlockHeight: z.number(),
 });
-export type PreparedRejection = z.infer<typeof PreparedRejectionSchema>;
+type PreparedRejection = z.infer<typeof PreparedRejectionSchema>;
 
-export const RejectionSubmitSchema = z.object({ signature: z.string() });
+const RejectionSubmitSchema = z.object({ signature: z.string() });
 
 export const ProvisioningStepSchema = z.object({
   done: z.boolean(),
@@ -332,8 +332,8 @@ export const ProvisioningStepSchema = z.object({
 });
 export type ProvisioningStep = z.infer<typeof ProvisioningStepSchema>;
 
-export const ProvisioningSubmitSchema = z.object({ signature: z.string() });
-export type ProvisioningSubmit = z.infer<typeof ProvisioningSubmitSchema>;
+const ProvisioningSubmitSchema = z.object({ signature: z.string() });
+type ProvisioningSubmit = z.infer<typeof ProvisioningSubmitSchema>;
 
 export const RecoveryKeySchema = z.object({
   id: z.string(),
@@ -353,7 +353,7 @@ export const RecoveryKeySchema = z.object({
 });
 export type RecoveryKey = z.infer<typeof RecoveryKeySchema>;
 
-export const RecoveryKeysResponseSchema = z.object({
+const RecoveryKeysResponseSchema = z.object({
   keys: z.array(RecoveryKeySchema),
 });
 
@@ -435,7 +435,7 @@ export const DeviceRotationStepSchema = z.object({
 });
 export type DeviceRotationStep = z.infer<typeof DeviceRotationStepSchema>;
 
-export const PrimaryRotationStepSchema = z.object({
+const PrimaryRotationStepSchema = z.object({
   done: z.boolean(),
   step: z
     .enum([
@@ -455,27 +455,26 @@ export const PrimaryRotationStepSchema = z.object({
   newPrimarySigner: z.string().optional(),
   checkoutChangeIndex: z.string().optional(),
 });
-export type PrimaryRotationStep = z.infer<typeof PrimaryRotationStepSchema>;
 
-export const AddRecoveryKeyResponseSchema = z.object({
+const AddRecoveryKeyResponseSchema = z.object({
   key: RecoveryKeySchema,
   plan: RecoveryChangeStepSchema,
 });
 
-export const RemoveRecoveryKeyResponseSchema = z.object({
+const RemoveRecoveryKeyResponseSchema = z.object({
   plan: RecoveryChangeStepSchema,
 });
 
 /** A contact address change: the key coming in, the one it retires, and the first step. */
-export const RotateContactEmailResponseSchema = z.object({
+const RotateContactEmailResponseSchema = z.object({
   key: RecoveryKeySchema,
   retiring: RecoveryKeySchema,
   plan: RecoveryChangeStepSchema,
 });
 
-export const RecoveryChangeSubmitSchema = z.object({ signature: z.string() });
+const RecoveryChangeSubmitSchema = z.object({ signature: z.string() });
 
-export const SweepPlanSchema = z.object({
+const SweepPlanSchema = z.object({
   needed: z.boolean(),
   destination: z.string().optional(),
   balances: z.array(
@@ -486,7 +485,7 @@ export const SweepPlanSchema = z.object({
     })
   ),
 });
-export type SweepPlan = z.infer<typeof SweepPlanSchema>;
+type SweepPlan = z.infer<typeof SweepPlanSchema>;
 
 export const TokenBalanceSchema = z.object({
   mint: z.string(),
@@ -522,26 +521,24 @@ export const BalancesResponseSchema = z.object({
 });
 export type BalancesResponse = z.infer<typeof BalancesResponseSchema>;
 
-export const NotificationPreferenceSchema = z.object({
+const NotificationPreferenceSchema = z.object({
   enabled: z.boolean(),
 });
 
-export const DeleteAccountResponseSchema = z.object({
+const DeleteAccountResponseSchema = z.object({
   deleted: z.literal(true),
 });
-export type DeleteAccountResponse = z.infer<typeof DeleteAccountResponseSchema>;
+type DeleteAccountResponse = z.infer<typeof DeleteAccountResponseSchema>;
 
 // Mirrors apps/backend/src/transfer/dtos.ts.
-export const PrepareTransferRequestSchema = z.object({
+const PrepareTransferRequestSchema = z.object({
   toAddress: z.string(),
   mint: z.string(),
   amountRaw: z.string().regex(/^\d+$/),
   memo: z.string().max(120).optional(),
   acceptsFee: z.boolean().optional(),
 });
-export type PrepareTransferRequest = z.infer<
-  typeof PrepareTransferRequestSchema
->;
+type PrepareTransferRequest = z.infer<typeof PrepareTransferRequestSchema>;
 
 export const PrepareTransferResponseSchema = z.object({
   intentId: z.string(),
@@ -566,11 +563,11 @@ export type PrepareTransferResponse = z.infer<
  * needs a one-time change to its spending rules; `pending` is that change
  * waiting out its security delay.
  */
-export const SwapAccessStatusSchema = z.object({
+const SwapAccessStatusSchema = z.object({
   state: z.enum(["ready", "off", "pending"]),
   executableAt: z.string().optional(),
 });
-export type SwapAccessStatus = z.infer<typeof SwapAccessStatusSchema>;
+type SwapAccessStatus = z.infer<typeof SwapAccessStatusSchema>;
 
 /**
  * Whether this Account can pay a merchant with assets other than Cash.
@@ -626,14 +623,14 @@ export const SwapQuoteResponseSchema = z.object({
 });
 export type SwapQuoteResponse = z.infer<typeof SwapQuoteResponseSchema>;
 
-export const PrepareSwapResponseSchema = z.object({
+const PrepareSwapResponseSchema = z.object({
   unsignedTxBase64: z.string(),
   vaultAddress: z.string(),
   primarySigner: z.string(),
 });
-export type PrepareSwapResponse = z.infer<typeof PrepareSwapResponseSchema>;
+type PrepareSwapResponse = z.infer<typeof PrepareSwapResponseSchema>;
 
-export const SubmitSwapResponseSchema = z.object({ signature: z.string() });
+const SubmitSwapResponseSchema = z.object({ signature: z.string() });
 
 /**
  * A Payment waiting on this phone.
@@ -659,23 +656,21 @@ export const AwaitingPaymentSchema = z.object({
 });
 export type AwaitingPayment = z.infer<typeof AwaitingPaymentSchema>;
 
-export const AwaitingPaymentsResponseSchema = z.object({
+const AwaitingPaymentsResponseSchema = z.object({
   payments: z.array(AwaitingPaymentSchema),
 });
 
-export const PreparePaymentResponseSchema = z.object({
+const PreparePaymentResponseSchema = z.object({
   unsignedTxBase64: z.string(),
   needsApprovalSignature: z.boolean(),
 });
-export type PreparePaymentResponse = z.infer<
-  typeof PreparePaymentResponseSchema
->;
+type PreparePaymentResponse = z.infer<typeof PreparePaymentResponseSchema>;
 
-export const SubmitPaymentResponseSchema = z.object({
+const SubmitPaymentResponseSchema = z.object({
   signature: z.string(),
 });
 
-export const SubmitTransferRequestSchema = z.object({
+const SubmitTransferRequestSchema = z.object({
   intentId: z.string(),
   signedTxBase64: z.string(),
   /**
@@ -685,7 +680,7 @@ export const SubmitTransferRequestSchema = z.object({
    */
   presenceProof: z.string().optional(),
 });
-export type SubmitTransferRequest = z.infer<typeof SubmitTransferRequestSchema>;
+type SubmitTransferRequest = z.infer<typeof SubmitTransferRequestSchema>;
 
 export const SubmitTransferResponseSchema = z.object({
   transferId: z.string(),
@@ -723,7 +718,7 @@ export const TransferRowSchema = z.object({
   signature: z.string().nullable(),
   memo: z.string().nullable(),
   // Mirrors apps/backend/src/transfer/dtos.ts TransferRowSchema field-for-field.
-  // Lowercase literals bind to Phase 4's transfer_kind enum; the wire literal
+  // Lowercase literals match the backend's transfer_kind enum; the wire literal
   // is the presentation literal (never uppercased).
   kind: z.enum(["transfer", "payment"]),
   merchantName: z.string().nullable(),
@@ -884,10 +879,10 @@ export const ListSessionsResponseSchema = z.object({
 });
 export type ListSessionsResponse = z.infer<typeof ListSessionsResponseSchema>;
 
-export const RevokeSessionResponseSchema = z.object({
+const RevokeSessionResponseSchema = z.object({
   revoked: z.literal(true),
 });
-export type RevokeSessionResponse = z.infer<typeof RevokeSessionResponseSchema>;
+type RevokeSessionResponse = z.infer<typeof RevokeSessionResponseSchema>;
 
 const BeneficiarySchema = z.object({
   bankCode: z.string(),

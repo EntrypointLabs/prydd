@@ -18,12 +18,11 @@ tiles. Nothing shouts except the single black call to action.
 
 ### Canvas and theme
 
-- Light only. `app.json` pins `userInterfaceStyle: "light"`; `ScreenLayout` and
-  `ThemedScreen` paint `bg-white` with a dark status bar.
+- Light only. `app.json` pins `userInterfaceStyle: "light"`; `ScreenLayout`
+  paints `bg-white` with a dark status bar.
 - Dark canvases are deliberate exceptions, not a theme: auth and onboarding
-  (`login`, `recover`, `add-email`), `success`, and feature previews
-  (`FeaturePreviewScreen`, `#0A0A0B`). Everything a signed-in user works in is
-  white.
+  (`login`, `recover`, `add-email`) and feature previews (`card`, `#0A0A0B`).
+  Everything a signed-in user works in is white.
 
 ### Colour
 
@@ -107,10 +106,6 @@ Reach for these before writing a class string.
 | Progress and outcome of a send  | `showToast(label, icon, { id, tone })` from `utils/toast`   |
 | Copy to clipboard               | `copyToClipboard(value, label)` from `utils/clipboard`      |
 | Money                           | `displayMoney(currency, minor)` from `utils/display-money`  |
-
-`ThemedButton` is named against a dark canvas (its `primary` is a white pill).
-On white screens use `PillButton`, or `ThemedButton variant="secondary"` in old
-code. A white-on-white `primary` is invisible.
 
 ---
 

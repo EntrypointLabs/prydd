@@ -6,7 +6,8 @@
 
 /**
  * The Merchant is not KYB-verified. KYB proper gates live keys at onboarding
- * (Phase 6); this is a defense-in-depth re-check before any convert-payout.
+ * (assertLiveKeyEligible); this is a defense-in-depth re-check before any
+ * convert-payout.
  */
 export class MerchantKybRequiredError extends Error {
   readonly code = 'MERCHANT_KYB_REQUIRED';
@@ -25,23 +26,5 @@ export class DestinationUnverifiedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'DestinationUnverifiedError';
-  }
-}
-
-/** No off-ramp row exists for the given key. */
-export class OfframpNotFoundError extends Error {
-  readonly code = 'OFFRAMP_NOT_FOUND';
-  constructor(message: string) {
-    super(message);
-    this.name = 'OfframpNotFoundError';
-  }
-}
-
-/** The off-ramp row is not in the state a transition expects. */
-export class OfframpStateConflictError extends Error {
-  readonly code = 'OFFRAMP_STATE_CONFLICT';
-  constructor(message: string) {
-    super(message);
-    this.name = 'OfframpStateConflictError';
   }
 }

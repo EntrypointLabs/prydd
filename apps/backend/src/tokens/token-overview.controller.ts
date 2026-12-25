@@ -10,11 +10,11 @@ import {
   type TokenOverviewRange,
 } from './token-overview.service';
 
-export const MintParamSchema = z
+const MintParamSchema = z
   .string()
   .refine((value) => isAddress(value), { message: 'Invalid mint address' });
 
-export const TokenOverviewQuerySchema = z
+const TokenOverviewQuerySchema = z
   .object({ range: z.enum(TOKEN_OVERVIEW_RANGES).default('1d') })
   .strict();
 

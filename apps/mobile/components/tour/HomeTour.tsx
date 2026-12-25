@@ -17,8 +17,8 @@ import { usePathname } from "expo-router";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton } from "@/components/ui/kit";
-import { Rise } from "@/components/ui/motion";
+import { PillButton } from "@/components/ui/kit/PillButton";
+import { Rise } from "@/components/ui/motion/Rise";
 import { EASE_OUT, SHEET } from "@/components/ui/motion/tokens";
 import { useFeature } from "@/hooks/useFeature";
 import { markGuideSeen } from "@/utils/guides";
@@ -193,16 +193,16 @@ function Spotlight({
   const shade = useSharedValue(0);
 
   useEffect(() => {
-    shade.value = withTiming(1, { duration: SHEET.backdropInMs });
+    shade.set(withTiming(1, { duration: SHEET.backdropInMs }));
   }, [shade]);
 
   useEffect(() => {
     const move = { duration: MOVE_MS, easing: EASE_OUT };
-    x.value = withTiming(hole.x, move);
-    y.value = withTiming(hole.y, move);
-    w.value = withTiming(hole.width, move);
-    h.value = withTiming(hole.height, move);
-    r.value = withTiming(radius, move);
+    x.set(withTiming(hole.x, move));
+    y.set(withTiming(hole.y, move));
+    w.set(withTiming(hole.width, move));
+    h.set(withTiming(hole.height, move));
+    r.set(withTiming(radius, move));
   }, [hole, radius, x, y, w, h, r]);
 
   useEffect(() => {
@@ -222,11 +222,11 @@ function Spotlight({
 
   // The whole screen with the lit area cut out of it, as one even-odd path.
   const dim = useAnimatedProps(() => {
-    const left = x.value;
-    const top = y.value;
-    const right = left + w.value;
-    const bottom = top + h.value;
-    const c = r.value;
+    const left = x.get();
+    const top = y.get();
+    const right = left + w.get();
+    const bottom = top + h.get();
+    const c = r.get();
     return {
       d:
         `M0 0H${width}V${height}H0Z` +
@@ -236,7 +236,7 @@ function Spotlight({
         `V${top + c}A${c} ${c} 0 0 1 ${left + c} ${top}Z`,
     };
   });
-  const shadeStyle = useAnimatedStyle(() => ({ opacity: shade.value }));
+  const shadeStyle = useAnimatedStyle(() => ({ opacity: shade.get() }));
 
   const below = hole.y + hole.height / 2 < height / 2;
   const lastStop = step === stops.length - 1;

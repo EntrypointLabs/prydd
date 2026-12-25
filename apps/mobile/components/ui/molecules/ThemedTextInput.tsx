@@ -8,11 +8,12 @@ import {
 } from "react-native";
 import { useScreenTheme } from "@/contexts/ScreenThemeContext";
 import { usePalette } from "@/hooks/usePalette";
+import type Ionicons from "@expo/vector-icons/Ionicons";
 import { CircleButton } from "./CircleButton";
 
 interface ThemedTextInputProps extends Omit<TextInputProps, "style"> {
   onButtonPress?: () => void;
-  buttonIcon?: keyof typeof import("@expo/vector-icons").Ionicons.glyphMap;
+  buttonIcon?: keyof typeof Ionicons.glyphMap;
   buttonDisabled?: boolean;
   buttonSize?: number;
   withButtonBackground?: boolean;

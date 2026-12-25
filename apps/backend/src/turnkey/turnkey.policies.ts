@@ -21,7 +21,7 @@ export interface TurnkeyPolicyBody {
  * never takes that shape. Writing them onto an older sub-organization would
  * stop its Account swapping.
  */
-export const APPROVAL_SIGNER_PROGRAM_ALLOWLIST: readonly string[] = [
+const APPROVAL_SIGNER_PROGRAM_ALLOWLIST: readonly string[] = [
   PROGRAM_ID.toBase58(),
   '11111111111111111111111111111111',
   'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',

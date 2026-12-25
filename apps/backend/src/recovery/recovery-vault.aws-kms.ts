@@ -5,7 +5,7 @@ import { EnvRecoveryVault } from './recovery-vault.env';
 import type { RecoveryVault, SealedKey } from './recovery-vault.interface';
 import { aesGcmOpen, aesGcmSeal } from './recovery-vault.keys';
 
-export const KMS_KEY_ID_PREFIX = 'aws-kms:';
+const KMS_KEY_ID_PREFIX = 'aws-kms:';
 
 /**
  * Envelope custody. Every seal asks KMS for a fresh AES-256 data key, seals

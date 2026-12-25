@@ -4,7 +4,8 @@ import { router } from "expo-router";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import { Footnote, PillButton } from "@/components/ui/kit";
+import { Footnote } from "@/components/ui/kit/Footnote";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import {
   describeChangeError,

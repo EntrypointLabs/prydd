@@ -7,8 +7,8 @@ import { Typography } from "@/components/ui/atoms/Typography";
 import { cn } from "@/utils/cn";
 import { useOnPhoto } from "@/components/ui/glass";
 
-export const CHART_RANGES = ["1D", "1W", "1M", "6M", "1Y"] as const;
-export type ChartRange = (typeof CHART_RANGES)[number];
+const CHART_RANGES = ["1D", "1W", "1M", "6M", "1Y"] as const;
+type ChartRange = (typeof CHART_RANGES)[number];
 
 const BAR_COUNT = 44;
 const MIN_BAR_HEIGHT = 0.32;

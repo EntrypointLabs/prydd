@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import {
-  RefundNotSupportedError as SettlementRefundNotSupportedError,
+  RefundNotSupportedError,
   SettlementProviderUnavailableError,
 } from '../settlement/settlement.errors';
 import { InternalGuard } from './internal.guard';
@@ -25,7 +25,6 @@ import {
   PaymentNotRefundableError,
   RefundAmountExceedsRefundableError,
   RefundNotFoundError,
-  RefundNotSupportedError,
   RefundUnconfirmedError,
 } from './merchant.errors';
 import { PayWithPryddEnabledGuard } from '../config/pay-with-prydd.guard';
@@ -79,7 +78,6 @@ export class RefundController {
     }
     if (
       err instanceof RefundNotSupportedError ||
-      err instanceof SettlementRefundNotSupportedError ||
       err instanceof PaymentNotRefundableError ||
       err instanceof SettlementProviderUnavailableError ||
       err instanceof IdempotencyKeyReuseError

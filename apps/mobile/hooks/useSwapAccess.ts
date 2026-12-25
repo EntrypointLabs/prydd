@@ -14,7 +14,7 @@ import {
 } from "@/utils/policyUpgrade";
 import { checkSwapAccess } from "@/utils/verifyTransaction";
 
-export const SWAP_ACCESS_KEY = ["account", "swap-access"] as const;
+const SWAP_ACCESS_KEY = ["account", "swap-access"] as const;
 
 const SWAP_UPGRADE: PolicyUpgrade = {
   name: "Swap",
@@ -29,7 +29,7 @@ const SWAP_UPGRADE: PolicyUpgrade = {
  * waiting. Nothing depends on it to swap any more, and no new one is started:
  * this is only read so a change already under way is seen through.
  */
-export function useSwapAccess() {
+function useSwapAccess() {
   const { user } = useAuth();
 
   return useQuery({

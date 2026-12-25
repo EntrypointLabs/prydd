@@ -6,7 +6,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import { StatusBar } from "expo-status-bar";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -100,7 +100,7 @@ function Segment({
   color: string;
 }) {
   const fill = useAnimatedStyle(() => ({
-    width: `${(place < index ? 1 : place > index ? 0 : progress.value) * 100}%`,
+    width: `${(place < index ? 1 : place > index ? 0 : progress.get()) * 100}%`,
   }));
   return (
     <View className="h-[3px] flex-1 overflow-hidden rounded-full">
@@ -165,22 +165,24 @@ export function WrappedStory({
   useEffect(() => {
     cancelAnimation(progress);
     if (last) {
-      progress.value = 1;
+      progress.set(1);
       return;
     }
-    progress.value = 0;
-    progress.value = withTiming(
-      1,
-      // A timer, not decoration: with Reduce Motion on it would otherwise
-      // finish at once and run the story straight through to its last page.
-      {
-        duration: PAGE_MS,
-        easing: Easing.linear,
-        reduceMotion: ReduceMotion.Never,
-      },
-      (finished) => {
-        if (finished) runOnJS(advance)();
-      }
+    progress.set(0);
+    progress.set(
+      withTiming(
+        1,
+        // A timer, not decoration: with Reduce Motion on it would otherwise
+        // finish at once and run the story straight through to its last page.
+        {
+          duration: PAGE_MS,
+          easing: Easing.linear,
+          reduceMotion: ReduceMotion.Never,
+        },
+        (finished) => {
+          if (finished) runOnJS(advance)();
+        }
+      )
     );
     return () => cancelAnimation(progress);
     // `advance` is rebuilt every render and reads the page it was built for.
@@ -194,23 +196,25 @@ export function WrappedStory({
     if (last) return;
     paused.current = true;
     cancelAnimation(progress);
-    held.value = withTiming(1, { duration: 160 });
+    held.set(withTiming(1, { duration: 160 }));
   };
   const resume = () => {
     if (!paused.current) return;
     paused.current = false;
-    held.value = withTiming(0, { duration: 160 });
+    held.set(withTiming(0, { duration: 160 }));
     if (last) return;
-    progress.value = withTiming(
-      1,
-      {
-        duration: PAGE_MS * (1 - progress.value),
-        easing: Easing.linear,
-        reduceMotion: ReduceMotion.Never,
-      },
-      (finished) => {
-        if (finished) runOnJS(advance)();
-      }
+    progress.set(
+      withTiming(
+        1,
+        {
+          duration: PAGE_MS * (1 - progress.get()),
+          easing: Easing.linear,
+          reduceMotion: ReduceMotion.Never,
+        },
+        (finished) => {
+          if (finished) runOnJS(advance)();
+        }
+      )
     );
   };
 
@@ -223,25 +227,25 @@ export function WrappedStory({
     .activeOffsetY(14)
     .failOffsetX([-24, 24])
     .onUpdate((event) => {
-      drag.value = Math.max(0, event.translationY);
+      drag.set(Math.max(0, event.translationY));
     })
     .onEnd((event) => {
-      if (drag.value > CLOSE_DRAG || event.velocityY > 900) {
+      if (drag.get() > CLOSE_DRAG || event.velocityY > 900) {
         runOnJS(close)();
         return;
       }
-      drag.value = withTiming(0, { duration: 260, easing: EASE_OUT });
+      drag.set(withTiming(0, { duration: 260, easing: EASE_OUT }));
     });
 
   const page = useAnimatedStyle(() => ({
-    borderRadius: interpolate(drag.value, [0, CLOSE_DRAG], [0, 36], "clamp"),
+    borderRadius: interpolate(drag.get(), [0, CLOSE_DRAG], [0, 36], "clamp"),
     transform: [
-      { translateY: drag.value * 0.9 },
-      { scale: interpolate(drag.value, [0, 400], [1, 0.88], "clamp") },
+      { translateY: drag.get() * 0.9 },
+      { scale: interpolate(drag.get(), [0, 400], [1, 0.88], "clamp") },
     ],
   }));
   // Holding a page clears everything that is not the page.
-  const chrome = useAnimatedStyle(() => ({ opacity: 1 - held.value }));
+  const chrome = useAnimatedStyle(() => ({ opacity: 1 - held.get() }));
 
   const share = async () => {
     setSharing(true);

@@ -31,8 +31,6 @@ module.exports = {
       },
       fontFamily: {
         sans: ["Inter_400Regular"],
-        "inter-thin": ["Inter_100Thin"],
-        "inter-extralight": ["Inter_200ExtraLight"],
         "inter-light": ["Inter_300Light"],
         "inter-regular": ["Inter_400Regular"],
         "inter-medium": ["Inter_500Medium"],

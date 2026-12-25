@@ -1,6 +1,7 @@
 import { homeNudges } from "@/utils/homeNudges";
 import {
   runningNotices,
+  lastEndBy,
   loadNotices,
   NOTICES_STORE,
   parseNotices,
@@ -51,6 +52,37 @@ describe("runningNotices", () => {
     const after = Date.parse("2026-12-27T00:00:00Z");
     expect(runningNotices([notice, open], before)).toEqual([notice, open]);
     expect(runningNotices([notice, open], after)).toEqual([open]);
+  });
+});
+
+describe("lastEndBy", () => {
+  const first = { ...notice, id: "first", until: "2026-12-25T00:00:00.000Z" };
+  const open = { ...notice, id: "open", until: null };
+  const all = [notice, open, first];
+  const at = (iso: string) => Date.parse(iso);
+
+  it("picks out the same notices as the clock itself", () => {
+    for (const now of [
+      at("2026-12-24T23:59:59.999Z"),
+      at("2026-12-25T00:00:00Z"),
+      at("2026-12-26T12:00:00Z"),
+      at("2026-12-27T00:00:00Z"),
+      at("2027-06-01T00:00:00Z"),
+    ]) {
+      expect(runningNotices(all, lastEndBy(all, now))).toEqual(
+        runningNotices(all, now)
+      );
+    }
+  });
+
+  it("stays the same from one end to the next", () => {
+    expect(lastEndBy(all, at("2026-12-24T00:00:00Z"))).toBe(0);
+    expect(lastEndBy(all, at("2026-12-25T00:00:01Z"))).toBe(
+      lastEndBy(all, at("2026-12-26T23:59:59Z"))
+    );
+    expect(lastEndBy(all, at("2026-12-27T00:00:00Z"))).toBe(
+      at("2026-12-27T00:00:00Z")
+    );
   });
 });
 

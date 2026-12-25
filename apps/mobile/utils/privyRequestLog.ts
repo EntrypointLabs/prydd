@@ -13,8 +13,8 @@
  * the only copy of the latter.
  *
  * Bodies are logged with token-like fields redacted. `register/init` is the
- * important path for XEN-29, but authenticate responses can include a Privy
- * token in the JSON body.
+ * path that matters for a passkey registration, but authenticate responses
+ * can include a Privy token in the JSON body.
  */
 const BODY_LIMIT = 4000;
 

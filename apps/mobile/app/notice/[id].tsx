@@ -5,8 +5,9 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { PillButton } from "@/components/ui/kit";
-import { Pop, Rise } from "@/components/ui/motion";
+import { PillButton } from "@/components/ui/kit/PillButton";
+import { Pop } from "@/components/ui/motion/Pop";
+import { Rise } from "@/components/ui/motion/Rise";
 import { useNotices } from "@/hooks/useNotices";
 
 const ART = { security: "risk", info: "error" } as const;

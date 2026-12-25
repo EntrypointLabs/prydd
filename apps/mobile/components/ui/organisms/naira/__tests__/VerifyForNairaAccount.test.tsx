@@ -10,7 +10,7 @@ const forNaira = { for: "naira-account", autoConvert: "1" };
 let mockParams: Record<string, string> = forNaira;
 
 jest.mock("react-native", () => ({ TextInput: "TextInput", View: "View" }));
-jest.mock("@expo/vector-icons", () => ({ Ionicons: "Ionicons" }));
+jest.mock("@expo/vector-icons/Ionicons", () => "Ionicons");
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   useNavigation: () => ({ setOptions: jest.fn() }),
@@ -32,11 +32,11 @@ jest.mock("@/components/ui/feature/FeatureScreen", () => ({
 jest.mock("@/components/ui/feature/Illustration", () => ({
   Illustration: "Illustration",
 }));
-jest.mock("@/components/ui/kit", () => ({
-  Footnote: "Footnote",
+jest.mock("@/components/ui/kit/Footnote", () => ({ Footnote: "Footnote" }));
+jest.mock("@/components/ui/kit/PillButton", () => ({
   PillButton: "PillButton",
 }));
-jest.mock("@/components/ui/organisms", () => ({
+jest.mock("@/components/ui/organisms/ScreenVerificationCodeInput", () => ({
   ScreenVerificationCodeInput: "ScreenVerificationCodeInput",
 }));
 jest.mock("@/contexts/AuthContext", () => ({

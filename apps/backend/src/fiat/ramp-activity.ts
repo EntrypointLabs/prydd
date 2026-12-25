@@ -135,7 +135,7 @@ function feeOf(order: FiatOrder): string | null {
   return fee > 0n ? fee.toString() : null;
 }
 
-export function rampDetails(order: FiatOrder): RampDetails | null {
+function rampDetails(order: FiatOrder): RampDetails | null {
   const fiat = fiatLeg(order);
   const usdc = usdcLeg(order);
   if (!fiat || !usdc) return null;

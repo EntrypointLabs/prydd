@@ -32,14 +32,6 @@ export function formatUsd(amount: number): string {
   });
 }
 
-export function formatMemberSince(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
-}
-
 /** As a card writes a date: "Dec 2026". */
 export function formatMemberMonth(iso: string): string {
   return new Date(iso).toLocaleDateString("en-GB", {

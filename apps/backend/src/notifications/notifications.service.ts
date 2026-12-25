@@ -312,7 +312,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
 };
 
 /** The glyph a card-spend notice leads with, so a glance says what kind of place it was. */
-export function categoryEmoji(category: string | null): string {
+function categoryEmoji(category: string | null): string {
   return (category && CATEGORY_EMOJI[category]) || '💳';
 }
 

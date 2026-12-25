@@ -45,7 +45,7 @@ const FILL = {
   backgroundColor: INK,
 } as const;
 
-export type PlusCardEntrance = keyof typeof MOVE_MS;
+type PlusCardEntrance = keyof typeof MOVE_MS;
 
 /**
  * Prydd Plus as a thing you hold: a brushed silver card. Every Plus surface
@@ -91,32 +91,38 @@ export function PlusCard({
 
   useEffect(() => {
     if (entrance === "none") return;
-    arrive.value = withDelay(
-      delay,
-      withTiming(1, {
-        duration: reduceMotion ? 220 : move,
-        easing: EASE_OUT,
-      })
+    arrive.set(
+      withDelay(
+        delay,
+        withTiming(1, {
+          duration: reduceMotion ? 220 : move,
+          easing: EASE_OUT,
+        })
+      )
     );
     if (reduceMotion) return;
-    sheen.value = withDelay(
-      delay + move * 0.5,
-      withTiming(1, { duration: 1300, easing: Easing.inOut(Easing.cubic) })
+    sheen.set(
+      withDelay(
+        delay + move * 0.5,
+        withTiming(1, { duration: 1300, easing: Easing.inOut(Easing.cubic) })
+      )
     );
   }, [arrive, delay, entrance, move, reduceMotion, sheen]);
 
   useEffect(() => {
-    fill.value = reduceMotion
-      ? filled
-      : withDelay(
-          delay + move,
-          withTiming(filled, { duration: 800, easing: EASE_OUT })
-        );
+    fill.set(
+      reduceMotion
+        ? filled
+        : withDelay(
+            delay + move,
+            withTiming(filled, { duration: 800, easing: EASE_OUT })
+          )
+    );
   }, [delay, fill, filled, move, reduceMotion]);
 
   const cardStyle = useAnimatedStyle(() => {
-    const rest = 1 - arrive.value;
-    const opacity = Math.min(1, arrive.value * 1.6);
+    const rest = 1 - arrive.get();
+    const opacity = Math.min(1, arrive.get() * 1.6);
     if (reduceMotion || entrance === "none") return { opacity };
     if (entrance === "flip") {
       return {
@@ -124,7 +130,7 @@ export function PlusCard({
         transform: [
           { perspective: 900 },
           { rotateY: `${rest * -80}deg` },
-          { scale: 0.84 + 0.16 * arrive.value },
+          { scale: 0.84 + 0.16 * arrive.get() },
         ],
       };
     }
@@ -139,14 +145,14 @@ export function PlusCard({
   });
 
   const sheenStyle = useAnimatedStyle(() => ({
-    opacity: sheen.value > 0 && sheen.value < 1 ? 1 : 0,
+    opacity: sheen.get() > 0 && sheen.get() < 1 ? 1 : 0,
     transform: [
-      { translateX: -width * 0.6 + sheen.value * width * 1.8 },
+      { translateX: -width * 0.6 + sheen.get() * width * 1.8 },
       { rotate: "18deg" },
     ],
   }));
 
-  const fillStyle = useAnimatedStyle(() => ({ width: fill.value }));
+  const fillStyle = useAnimatedStyle(() => ({ width: fill.get() }));
 
   const label = !status
     ? "Prydd Plus"

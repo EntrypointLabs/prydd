@@ -1,8 +1,8 @@
 import React from "react";
 import { TouchableOpacity, View } from "react-native";
 import { Typography } from "../atoms/Typography";
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor } from "@/hooks/useThemeColor";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { usePalette } from "@/hooks/usePalette";
 
 interface CircleButtonProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -25,14 +25,9 @@ export function CircleButton({
   disabled = false,
   customTextColor,
 }: CircleButtonProps) {
-  const themeBackgroundColor = useThemeColor({}, "primary");
-  const themeIconColor = useThemeColor({}, "background");
-
-  const backgroundColor = customBackgroundColor || themeBackgroundColor;
-  const buttonTextColor = customIconColor || themeIconColor;
-
-  const textColor = useThemeColor({}, "text");
-  const shadowColor = useThemeColor({}, "border");
+  const palette = usePalette();
+  const backgroundColor = customBackgroundColor || palette.primary;
+  const buttonTextColor = customIconColor || palette.background;
 
   return (
     <View className="items-center text-center">
@@ -45,7 +40,7 @@ export function CircleButton({
           width: size,
           height: size,
           backgroundColor,
-          shadowColor,
+          shadowColor: palette.border,
           shadowOffset: { width: 0, height: 2 },
           shadowOpacity: 0.1,
           shadowRadius: 4,
@@ -60,7 +55,7 @@ export function CircleButton({
           weight="500"
           className="mt-1 text-xs"
           // DYNAMIC-COLOR
-          style={{ color: customTextColor || textColor }}
+          style={{ color: customTextColor || palette.foreground }}
         >
           {label}
         </Typography>

@@ -5,8 +5,8 @@ import type { PayoutBank } from './providers/bank-logos';
 import { PajPayoutBanksService } from './providers/paj-payout-banks.service';
 import { PaycrestPayoutBanksService } from './providers/paycrest/paycrest-payout-banks.service';
 
-export const PAJ_SEND_ROUTE = 'paj:usdc-ngn';
-export const PAYCREST_SEND_ROUTE = 'paycrest:usdc-ngn';
+const PAJ_SEND_ROUTE = 'paj:usdc-ngn';
+const PAYCREST_SEND_ROUTE = 'paycrest:usdc-ngn';
 
 interface PayoutBanks {
   list(): Promise<{ banks: PayoutBank[] }>;

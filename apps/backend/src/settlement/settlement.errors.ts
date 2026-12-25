@@ -1,13 +1,11 @@
 /**
  * Typed errors thrown by the settlement services and providers, mapped to
- * HTTP codes by the consuming controllers (Phase 5/6). Kept out of
- * @nestjs/common so the services stay framework-agnostic (a worker or CLI
- * can consume them without dragging in Nest exception shapes). Wire shape
- * is `{ code, message }` per the repo convention.
+ * HTTP codes by the consuming controllers. Kept out of @nestjs/common so the
+ * services stay framework-agnostic (a worker or CLI can consume them without
+ * dragging in Nest exception shapes). Wire shape is `{ code, message }` per
+ * the repo convention.
  */
 
-/** No registered adapter serves the requested currency/provider (e.g. an
- *  NGN Merchant before the Blockradar adapter ships in Phase 8). */
 export class FiatSettlementDisabledError extends Error {
   readonly code = 'FIAT_SETTLEMENT_DISABLED';
   constructor() {
@@ -18,6 +16,7 @@ export class FiatSettlementDisabledError extends Error {
   }
 }
 
+/** No registered adapter serves the requested currency/provider. */
 export class SettlementProviderUnavailableError extends Error {
   readonly code = 'SETTLEMENT_PROVIDER_UNAVAILABLE';
   constructor(message: string) {
@@ -82,14 +81,5 @@ export class AttemptAlreadyLiveError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'AttemptAlreadyLiveError';
-  }
-}
-
-/** The active confirmation poll exhausted its budget without a verdict. */
-export class ConfirmationTimeoutError extends Error {
-  readonly code = 'CONFIRMATION_TIMEOUT';
-  constructor(message: string) {
-    super(message);
-    this.name = 'ConfirmationTimeoutError';
   }
 }

@@ -18,11 +18,11 @@ import { SEED_DEMO } from "@/utils/devSeed";
 import { demoPhones } from "@/utils/devSeedPhones";
 
 export const PHONES_KEY = ["devices"] as const;
-export const LINK_REQUESTS_KEY = ["devices", "link-requests"] as const;
+const LINK_REQUESTS_KEY = ["devices", "link-requests"] as const;
 const THIS_PHONE_KEY = ["devices", "this-key"] as const;
 
 /** The name this phone shows to the Consumer's other phones. */
-export function thisPhoneName(): string {
+function thisPhoneName(): string {
   const model =
     Device.modelName ??
     (devicePlatform() === "ios" ? "iPhone" : "Android phone");

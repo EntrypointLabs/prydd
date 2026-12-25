@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { useToast } from "@/contexts/ToastContext";
 import { useDisplayRates } from "@/hooks/useDisplayRates";
 import { useExecuteSwap } from "@/hooks/useExecuteSwap";

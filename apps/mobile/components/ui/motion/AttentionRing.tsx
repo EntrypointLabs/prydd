@@ -66,10 +66,9 @@ export function AttentionRing({
       cancelAnimation(lap);
       return;
     }
-    lap.value = 0;
-    lap.value = withRepeat(
-      withTiming(1, { duration: LAP_MS, easing: Easing.linear }),
-      -1
+    lap.set(0);
+    lap.set(
+      withRepeat(withTiming(1, { duration: LAP_MS, easing: Easing.linear }), -1)
     );
     return () => cancelAnimation(lap);
   }, [lap, running]);
@@ -177,7 +176,7 @@ function Stretch({
   strokeOpacity: number;
 }) {
   const travel = useAnimatedProps(() => ({
-    strokeDashoffset: (share - lap.value) * perimeter,
+    strokeDashoffset: (share - lap.get()) * perimeter,
   }));
   return (
     <AnimatedRect

@@ -7,7 +7,7 @@ import { z } from 'zod';
  *
  * Served with `Access-Control-Allow-Origin: *` so this page can read it.
  */
-export const PAYOUT_WALLET_PATH = '/.well-known/prydd.json';
+const PAYOUT_WALLET_PATH = '/.well-known/prydd.json';
 
 const PayoutFileSchema = z.object({
   payoutWallets: z.record(z.string(), z.string()),

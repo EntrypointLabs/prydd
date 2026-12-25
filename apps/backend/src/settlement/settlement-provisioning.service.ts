@@ -208,6 +208,6 @@ export class SettlementProvisioningService {
     return { address: row.address, owner, provider: row.provider };
   }
 
-  // Refund orchestration (resolving an endpoint for a payment's reverse) is
-  // a Phase 6/8 concern and is intentionally not built here.
+  // Refund orchestration (resolving an endpoint for a payment's reverse)
+  // lives in RefundService and is intentionally not built here.
 }

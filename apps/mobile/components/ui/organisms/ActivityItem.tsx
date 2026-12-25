@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Image, View, type ImageSourcePropType } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -54,7 +54,7 @@ import {
   rampOutcome,
 } from "@/utils/ramp";
 
-export type ActivityItemProps = ActivityEntry & {
+type ActivityItemProps = ActivityEntry & {
   onPress?: () => void;
 };
 
@@ -668,10 +668,10 @@ function AmountPlaceholder({ className }: { className: string }) {
 
   useEffect(() => {
     if (reduceMotion) return;
-    shown.value = withRepeat(withTiming(0.4, { duration: 800 }), -1, true);
+    shown.set(withRepeat(withTiming(0.4, { duration: 800 }), -1, true));
   }, [reduceMotion, shown]);
 
-  const pulse = useAnimatedStyle(() => ({ opacity: shown.value }));
+  const pulse = useAnimatedStyle(() => ({ opacity: shown.get() }));
 
   return (
     <Animated.View style={pulse}>

@@ -12,7 +12,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { AdminAuditService } from './admin-audit.service';
 
 /** Request augmented with the authenticated console operator. */
-export type ConsoleRequest = Request & { consoleUser?: string };
+type ConsoleRequest = Request & { consoleUser?: string };
 
 export function consoleActor(req: Request): string {
   return (req as ConsoleRequest).consoleUser ?? 'unknown';

@@ -503,8 +503,8 @@ export const webhookDeliveryStatusEnum = pgEnum('webhook_delivery_status', [
   'exhausted',
 ]);
 
-// Settlement provider names (ADR 0015). 'blockradar' is pre-allocated; the
-// Blockradar adapter ships in Phase 8 behind the same seam.
+// Settlement provider names (ADR 0015). Each has an adapter behind the
+// SettlementProvider seam (Blockradar's is ADR 0019).
 export const settlementProviderEnum = pgEnum('settlement_provider', [
   'direct_usdc',
   'blockradar',
@@ -537,7 +537,7 @@ export const refundStatusEnum = pgEnum('refund_status', [
   'failed',
 ]);
 
-// Off-ramp settlement lifecycle (Phase 8). A settlement row moves
+// Off-ramp settlement lifecycle (settlement_offramps). A settlement row moves
 // pending -> swept -> converting -> paid (fiat landed) | failed; a reverse
 // (refund) row moves reversing -> reversed | failed.
 export const offrampStatusEnum = pgEnum('offramp_status', [
@@ -1758,11 +1758,11 @@ export const webhookDeliveries = pgTable(
  * SettlementProvider layer (ADR 0015). This table is a READ MODEL: the
  * chain is the source of truth and a Merchant's owed balance is their
  * on-chain USDC balance (no pooled ledger). `address` is the classic-SPL
- * USDC token account settlements land in (the TransferChecked destination,
- * REQ-PLAIN-SPL). `provider`/`currency`/`provider_reference`/`payout_config`
+ * USDC token account settlements land in (the TransferChecked destination).
+ * `provider`/`currency`/`provider_reference`/`payout_config`
  * are the polymorphic settlement reference; `authority_address` is the
  * attribution root the address is enumerable from (the Prydd authority for
- * direct-USDC, the Blockradar master wallet in Phase 8, null for a recorded
+ * direct-USDC, the master wallet for Blockradar, null for a recorded
  * merchant-own address). Columns are nullable until provisioning completes.
  */
 export const settlementAccounts = pgTable(
@@ -1830,7 +1830,7 @@ export const idempotencyKeys = pgTable(
 
 /**
  * refunds — an ops-initiated, partial-capable reversal of a succeeded
- * Payment. The reversal runs through Phase 4's SettlementProvider.reverse()
+ * Payment. The reversal runs through SettlementProvider.reverse()
  * at the provider's live rate at refund time; provider_reference is the
  * reverse() signature. The payment<->refund linkage is preserved via
  * payment_id, and the durable row is written before the provider call so a
@@ -1871,7 +1871,7 @@ export const refunds = pgTable(
 
 /**
  * settlement_offramps — the settlement adapter's own off-ramp lifecycle read
- * model (Phase 8). The provider column records which adapter owns the row (the
+ * model. The provider column records which adapter owns the row (the
  * settlement provider layer has no off-ramp table to write through, so this
  * stays local to the adapter). `signature` is the Consumer->endpoint
  * settlement tx signature and the money-safety idempotency key for a

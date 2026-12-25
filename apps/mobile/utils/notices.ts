@@ -50,6 +50,21 @@ export function runningNotices(
 }
 
 /**
+ * The latest end among `notices` that has passed by `now`, or 0 while none
+ * has. `runningNotices` gives the same answer for it as for `now`, and it
+ * changes only when a notice ends, so a screen can read it on every render.
+ */
+export function lastEndBy(notices: HomeNotice[], now: number): number {
+  let last = 0;
+  for (const notice of notices) {
+    if (notice.until === null) continue;
+    const end = Date.parse(notice.until);
+    if (end <= now && end > last) last = end;
+  }
+  return last;
+}
+
+/**
  * What the server wants on Home right now, or what this device last heard
  * when the server cannot be reached: a warning should outlast a launch with
  * no network. Never throws.

@@ -48,7 +48,7 @@ type FailureReason = string | { code: string; [key: string]: unknown };
 type IntentRow = typeof paymentIntents.$inferSelect;
 
 /** Every simulated settlement signature starts with this; none can be looked up on any cluster. */
-export const TEST_SIGNATURE_PREFIX = 'test_';
+const TEST_SIGNATURE_PREFIX = 'test_';
 
 /** The blockhash-expiry window: an attempt older than this is definitively
  *  dead (its pinned blockhash can no longer land), mirroring the activity
@@ -250,8 +250,8 @@ export class SettlementConfirmationService implements OnModuleInit {
       await this.finalizeIntentSucceeded(intentId, payment.id, completion);
     } else {
       // Deferred: USDC confirmed, awaiting the off-ramp payout. Leave the
-      // intent in settling; Phase 8's Blockradar webhook later calls
-      // completeDeferredSettlement when naira lands. No new enum state.
+      // intent in settling; the Blockradar or PAJ webhook controller later
+      // calls completeDeferredSettlement when naira lands. No new enum state.
       this.logger.log(
         `settlement.confirm intent_id=${intentId} outcome=usdc_confirmed_awaiting_payout`,
       );
@@ -292,7 +292,7 @@ export class SettlementConfirmationService implements OnModuleInit {
   }
 
   /**
-   * The Phase-4-owned naira seam. Phase 8's Blockradar webhook calls this
+   * The naira seam. The Blockradar and PAJ webhook controllers call this
    * when naira lands for a previously-pending payment. Idempotent by
    * construction (the rowCount-guarded settling->succeeded transition means a
    * second delivery no-ops). The direct-USDC pilot never reaches this path.

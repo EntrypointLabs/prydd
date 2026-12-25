@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-export const LEGACY_ENV_KEY_ID = 'env-v1';
+const LEGACY_ENV_KEY_ID = 'env-v1';
 
 export interface VaultKey {
   id: string;

@@ -10,12 +10,3 @@ export class EntrySessionInvalidError extends Error {
     this.name = 'EntrySessionInvalidError';
   }
 }
-
-/** A live entry session reached a route that needs the passkey behind it. */
-export class EntrySessionForbiddenError extends Error {
-  readonly code = 'ENTRY_SESSION_FORBIDDEN';
-  constructor(message: string) {
-    super(message);
-    this.name = 'EntrySessionForbiddenError';
-  }
-}

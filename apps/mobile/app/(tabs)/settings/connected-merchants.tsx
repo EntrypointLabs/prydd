@@ -1,12 +1,12 @@
 import React from "react";
 import { ActivityIndicator, Alert, Image, View } from "react-native";
 import { router } from "expo-router";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { GlassButton } from "@/components/ui/atoms/Glass";
 import { MerchantAvatar } from "@/components/ui/atoms/MerchantAvatar";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSessions, useRevokeSession } from "@/hooks/useSessions";
 import type { SessionSummary } from "@/utils/apiClient";
 import { usePalette } from "@/hooks/usePalette";

@@ -12,7 +12,7 @@ import {
   Illustration,
   type IllustrationName,
 } from "@/components/ui/feature/Illustration";
-import { RollingText } from "@/components/ui/motion";
+import { RollingText } from "@/components/ui/motion/RollingText";
 import { Wash } from "@/components/ui/organisms/home/StatusCard";
 import { Enter } from "@/components/wrapped/motion";
 import { PryddMark } from "@/components/wrapped/PryddMark";

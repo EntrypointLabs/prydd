@@ -1,4 +1,4 @@
-import { format } from "date-fns";
+import { formatReceiptDateTime } from "@/utils/dateFormat";
 
 import {
   activityDetailTimestamp,
@@ -55,7 +55,7 @@ export interface ReceiptContent {
   year: string;
 }
 
-export interface ReceiptPeople {
+interface ReceiptPeople {
   /** What the Consumer has saved an address as, if anything. */
   nameOf: (address: string) => string | null;
   /** The Consumer's own Prydd name, when they have claimed one. */
@@ -100,14 +100,11 @@ export function receiptContent(
   const settled = entry.status === "confirmed";
   const date = row(
     "Date",
-    format(
-      new Date(activityDetailTimestamp(entry)),
-      "EEE, MMM d, yyyy 'at' h:mm a"
-    )
+    formatReceiptDateTime(new Date(activityDetailTimestamp(entry)))
   );
   const mine = me ?? "Prydd Account";
   const base = {
-    year: format(new Date(activityDetailTimestamp(entry)), "yyyy"),
+    year: String(new Date(activityDetailTimestamp(entry)).getFullYear()),
     status: TRANSFER_STATUS[entry.status],
     reference: entry.signature ? shorten(entry.signature) : null,
   };

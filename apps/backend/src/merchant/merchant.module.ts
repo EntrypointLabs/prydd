@@ -21,15 +21,15 @@ import { MerchantPortalPaymentsController } from './merchant-portal-payments.con
 import { MerchantPortalAuditController } from './merchant-portal-audit.controller';
 import { MerchantPortalNairaController } from './merchant-portal-naira.controller';
 
-/**
- * The Merchant API surface. Consumes Phase 2's PaymentIntentService, the FX
- * quote seam, and Phase 4's SettlementRouter (for refund-in-reverse); owns the
- * API-key guard, the internal ops guard, the Stripe-semantics idempotency
- * layer, the KYB-gated key-issuance service, and the ops refund surface.
- */
 import { MerchantLogoService } from './merchant-logo.service';
 import { MerchantLogoController } from './merchant-logo.controller';
 
+/**
+ * The Merchant API surface. Consumes PaymentIntentService, the FX quote seam,
+ * and SettlementRouter (for refund-in-reverse); owns the API-key guard, the
+ * internal ops guard, the Stripe-semantics idempotency layer, the KYB-gated
+ * key-issuance service, and the ops refund surface.
+ */
 @Module({
   imports: [
     SolanaModule,

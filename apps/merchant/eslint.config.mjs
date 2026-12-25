@@ -8,4 +8,9 @@ export default [
       'turbo/no-undeclared-env-vars': 'off',
     },
   },
+  {
+    // The local pilot receiver runs under Node, not in the browser.
+    files: ['pilot-webhook.mjs'],
+    languageOptions: { globals: { Buffer: 'readonly', process: 'readonly' } },
+  },
 ];

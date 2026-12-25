@@ -42,7 +42,7 @@ export const MODE_LABELS: Record<AppMode, string> = {
   dark: "Dark",
 };
 
-export interface Appearance {
+interface Appearance {
   theme: AppTheme;
   icon: AppIconChoice;
   mode: AppMode;

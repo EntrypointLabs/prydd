@@ -11,7 +11,6 @@
  * phone" is a claim with nothing behind it.
  */
 
-export const ATTESTATION_VERIFIER = Symbol('ATTESTATION_VERIFIER');
 export const ATTESTATION_NONCE_STORE = Symbol('ATTESTATION_NONCE_STORE');
 
 export type DevicePlatform = 'ios' | 'android';
@@ -44,10 +43,6 @@ export interface VerifiedAttestation {
   hardwarePublicKey: string;
   /** `strongbox` only appears on Android; iOS reports `secure_enclave`. */
   security: 'secure_enclave' | 'strongbox' | 'tee';
-}
-
-export interface AttestationVerifier {
-  verify(request: AttestationRequest): Promise<VerifiedAttestation>;
 }
 
 /**

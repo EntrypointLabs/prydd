@@ -17,8 +17,9 @@ import {
 import { useColorfulTheme } from "@/contexts/AppearanceContext";
 import { cn } from "@/utils/cn";
 import { analytics } from "@/utils/analytics";
-import { SettingsItem } from "@/components/ui/molecules";
-import { FontAwesome6, Ionicons } from "@expo/vector-icons";
+import { SettingsItem } from "@/components/ui/molecules/SettingsItem";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { Spacing } from "@/constants/Spacing";
 import { useAuth } from "@/contexts/AuthContext";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";

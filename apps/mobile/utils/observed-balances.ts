@@ -1,6 +1,6 @@
 import { z } from "zod";
 const units = z.string().regex(/^(0|[1-9]\d*)$/);
-export const ObservedHoldingSchema = z
+const ObservedHoldingSchema = z
   .object({
     currency: z.enum(["NGN", "USDC"]),
     decimals: z.union([z.literal(2), z.literal(6)]),

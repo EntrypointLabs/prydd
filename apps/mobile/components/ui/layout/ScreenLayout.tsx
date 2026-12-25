@@ -2,12 +2,12 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import { ThemedView } from "@/components/ui/atoms";
+import { ThemedView } from "@/components/ui/atoms/ThemedView";
 import { View, ViewProps } from "react-native";
 import { useInOverlayPane } from "@/contexts/OverlayPaneContext";
 import { cn } from "@/utils/cn";
 
-export type ScreenLayoutProps = ViewProps & {
+type ScreenLayoutProps = ViewProps & {
   children: React.ReactNode;
   className?: string;
   lightColor?: string;

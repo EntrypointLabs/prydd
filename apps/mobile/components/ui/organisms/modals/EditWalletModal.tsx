@@ -6,12 +6,11 @@ import {
   Modal,
   Platform,
   Pressable,
-  StyleSheet,
   TextInput,
   View,
 } from "react-native";
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";
@@ -78,9 +77,9 @@ export function EditWalletModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <FrostBlurView style={StyleSheet.absoluteFill}>
+      <FrostBlurView className="absolute inset-0">
         <Pressable
-          style={StyleSheet.absoluteFill}
+          className="absolute inset-0"
           onPress={() => {
             Keyboard.dismiss();
             onClose();
@@ -88,10 +87,10 @@ export function EditWalletModal({
         />
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.center}
+          className="flex-1 justify-center"
           pointerEvents="box-none"
         >
-          <Pressable onPress={() => {}} style={styles.cardWrapper}>
+          <Pressable onPress={() => {}} className="w-full">
             <View className="w-[88%] self-center rounded-3xl bg-card p-6">
               <View className="mb-4 flex-row items-start justify-between">
                 <View className="h-12 w-12 items-center justify-center rounded-2xl bg-primary">
@@ -149,13 +148,3 @@ export function EditWalletModal({
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    justifyContent: "center",
-  },
-  cardWrapper: {
-    width: "100%",
-  },
-});

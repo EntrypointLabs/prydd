@@ -8,11 +8,6 @@ export const RegisterEndpointBodySchema = z.object({
 });
 export type RegisterEndpointBody = z.infer<typeof RegisterEndpointBodySchema>;
 
-export const RedeliverParamsSchema = z.object({
-  id: z.string().min(1),
-});
-export type RedeliverParams = z.infer<typeof RedeliverParamsSchema>;
-
 /** POST /v1/webhook_endpoints body. The mode comes from the key, never the body. */
 export const CreateMerchantEndpointBodySchema = z.object({
   url: z.string().url(),

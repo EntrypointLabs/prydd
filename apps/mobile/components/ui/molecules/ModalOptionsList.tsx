@@ -5,7 +5,7 @@ import {
   Image,
   ImageSourcePropType,
 } from "react-native";
-import { ThemedText } from "@/components/ui/atoms";
+import { ThemedText } from "@/components/ui/atoms/ThemedText";
 import { CircleButton } from "./CircleButton";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";

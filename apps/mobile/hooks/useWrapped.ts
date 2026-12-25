@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useAuth } from "@/contexts/AuthContext";
@@ -7,11 +8,28 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { mapTransferRowsToActivityEntries } from "@/utils/activity";
 import { apiClient, type TransferRow } from "@/utils/apiClient";
 import { SEED_DEMO, seedWrapped } from "@/utils/devSeed";
-import { buildWrapped, type WrappedStats } from "@/utils/wrapped";
+import {
+  buildWrapped,
+  wrappedYearOnOffer,
+  type WrappedStats,
+} from "@/utils/wrapped";
 
 const PAGE_SIZE = 100;
 /** A ceiling on one read of the year, far above any Account seen so far. */
 const MAX_PAGES = 60;
+
+const neverChanges = () => () => undefined;
+const yearOnOffer = () => wrappedYearOnOffer(new Date());
+
+/**
+ * The year whose Wrapped is on offer today. The clock is read as a store so
+ * that every render reads it again: a date built in a component's body is
+ * kept from its first render, and Home stays mounted across midnight.
+ */
+export function useWrappedYearOnOffer(enabled: boolean): number | null {
+  const year = useSyncExternalStore(neverChanges, yearOnOffer);
+  return enabled ? year : null;
+}
 
 /**
  * The Consumer's year, read once from their own Activity. The feed is newest

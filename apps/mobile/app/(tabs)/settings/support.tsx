@@ -2,11 +2,11 @@ import { GlassButton } from "@/components/ui/atoms/Glass";
 import React from "react";
 import { ScrollView, View } from "react-native";
 import { router } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { ScreenLayout } from "@/components/ui/layout";
+import { ScreenLayout } from "@/components/ui/layout/ScreenLayout";
 import {
   SUPPORT_TOPICS,
   SUPPORT_TOPIC_COPY,

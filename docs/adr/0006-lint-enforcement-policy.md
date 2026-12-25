@@ -84,3 +84,9 @@ The reachable glob set is derived from the manual reachability sweep in `apps/mo
 ## Update 2026-09-07
 
 `apps/mobile/DEAD-CODE.md` was deleted on 2026-09-07. Every file it listed has since been removed or made reachable (the email login, `restore-account.tsx`, the Grid-backed BFF routes and their clients are gone), so the sweep it recorded no longer describes the tree. The reachable glob set in the mobile ESLint config is now the only list, and it is kept in step with the routes under `apps/mobile/app/` directly.
+
+## Update 2026-12-23
+
+L1 and L3 are on in `apps/mobile/eslint.config.mjs`, at `error` for every file in the app. There is no `warn` tier because no file needs one. `ThemedText` and `AuthAtmosphere` are exempt from L1: they still build their styles in a style sheet.
+
+L2 is not on. About 130 inline `style={{...}}` objects carry no marker, most of them run-time values, and the marker check described above was never written (`no-restricted-syntax` cannot see a comment on the preceding line, so it needs a small local rule). Some of those call sites also fall outside the five markers in [ADR-0004](./0004-inline-style-exceptions.md): components that take no `className` (`GestureHandlerRootView`, `BlurTargetView`) and font families passed through `style`.

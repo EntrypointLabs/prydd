@@ -7,15 +7,15 @@ import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { WrappedStory } from "@/components/wrapped/WrappedStory";
 import { useFeature } from "@/hooks/useFeature";
-import { useWrapped } from "@/hooks/useWrapped";
-import { hasWrapped, wrappedYearOnOffer } from "@/utils/wrapped";
+import { useWrapped, useWrappedYearOnOffer } from "@/hooks/useWrapped";
+import { hasWrapped } from "@/utils/wrapped";
 
 /** The year-end story, full screen and black or white by design in either theme. */
 export default function WrappedScreen() {
   const router = useRouter();
   // A link straight to this page must not outlive the switch that hides it.
   const enabled = useFeature("wrapped");
-  const year = enabled ? wrappedYearOnOffer(new Date()) : null;
+  const year = useWrappedYearOnOffer(enabled);
   const wrapped = useWrapped(year);
 
   const close = () => {

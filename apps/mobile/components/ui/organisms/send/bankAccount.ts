@@ -31,17 +31,6 @@ export type BankRecipient = {
   logoKey?: string | null;
 };
 
-/**
- * The payout destination sent to the backend. The bank code travels with the
- * number because a NUBAN is only unique within its bank.
- */
-export function encodeBankDestination(recipient: {
-  bankCode: string;
-  accountNumber: string;
-}): string {
-  return `${recipient.bankCode}:${recipient.accountNumber}`;
-}
-
 export function decodeBankDestination(
   destination: string
 ): { bankCode: string | null; accountNumber: string } | null {

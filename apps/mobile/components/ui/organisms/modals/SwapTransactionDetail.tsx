@@ -1,7 +1,8 @@
 import React from "react";
 import { TouchableOpacity, View } from "react-native";
-import { FontAwesome6, Ionicons } from "@expo/vector-icons";
-import { format } from "date-fns";
+import FontAwesome6 from "@expo/vector-icons/FontAwesome6";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { formatDayTime } from "@/utils/dateFormat";
 
 import { ActionModal } from "../ActionModal";
 import { Typography } from "../../atoms/Typography";
@@ -46,7 +47,7 @@ export function SwapTransactionDetail({
 }) {
   const palette = usePalette();
   const muted = palette.fg(0.3);
-  const date = format(new Date(activityDetailTimestamp(item)), "MMM d, h:mma");
+  const date = formatDayTime(new Date(activityDetailTimestamp(item)));
   const received = swapAmountLabel(swap.receive);
   const paid = swapAmountLabel(swap.pay);
   const unknown = swap.receiving

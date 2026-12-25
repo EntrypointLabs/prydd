@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Image, Platform, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
 import { ActionModal } from "../ActionModal";
 import {

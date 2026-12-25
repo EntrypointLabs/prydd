@@ -265,7 +265,7 @@ export function ErrorCard({
 
 const API = "https://api.prydd.co";
 
-export const SNIPPETS = {
+const SNIPPETS = {
   server: {
     label: "Server",
     language: "Node",

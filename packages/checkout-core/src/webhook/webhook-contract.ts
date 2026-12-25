@@ -1,5 +1,5 @@
-// SEAM owned by Phase 6 (merchant API + webhooks). Phase 6 FROZE the
-// outbound signing scheme in ADR 0017 (Stripe-style t/v1); its
+// SEAM owned by the backend (merchant API + webhooks). The outbound
+// signing scheme is FROZEN in ADR 0017 (Stripe-style t/v1); the backend's
 // webhook-signer.ts is the byte-level oracle. This file is the ONLY
 // place that encodes it:
 //   - single header `Prydd-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`
@@ -12,8 +12,8 @@
 //     parsed from the header
 //   - `Prydd-Event-Id` is an UNSIGNED convenience header; merchants dedup
 //     on the event id inside the SIGNED body, never on the header
-// RECONCILE: verified against ADR 0017 + Phase 6's webhook-signer.ts
-// (FINDINGS round 1b/2); any future change lands here and nowhere else.
+// Verified against ADR 0017 and the backend's webhook-signer.ts; any
+// future change lands here and nowhere else.
 export const WEBHOOK = {
   signatureHeader: "prydd-signature",
   eventIdHeader: "prydd-event-id",

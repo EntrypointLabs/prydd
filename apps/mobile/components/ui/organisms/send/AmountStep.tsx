@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { Keypad } from "@/components/ui/molecules";
+import { Keypad } from "@/components/ui/molecules/Keypad";
 import { Image } from "expo-image";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { TokenMark } from "@/components/ui/atoms/TokenMark";
@@ -19,7 +19,7 @@ import { getUsdcMint } from "@/utils/cluster";
 import { formatRawAmountShort, toAmountInput, toRawAmount } from "@/utils/swap";
 import { heldSwapTokens, type HeldSwapToken } from "@/utils/swapTokens";
 import { formatUsdFromString } from "@/utils/balances";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { formatAmount, truncateAddress } from "@/utils/helper";
 import { useBalances } from "@/hooks/useBalances";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -44,7 +44,8 @@ import {
   nairaLimitState,
   type FiatOrder,
 } from "@/utils/fiat";
-import { Footnote, PillButton } from "@/components/ui/kit";
+import { Footnote } from "@/components/ui/kit/Footnote";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { useSendExecutor, type SendStart } from "@/hooks/useSendExecutor";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
 import { groupAccountNumber, type BankRecipient } from "./bankAccount";

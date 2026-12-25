@@ -1,6 +1,6 @@
 import React from "react";
 import { ActivityIndicator, Linking, Share, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { Typography } from "@/components/ui/atoms/Typography";
 import { ErrorState } from "@/components/ui/feature/ErrorState";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { useToast } from "@/contexts/ToastContext";
 import { usePalette } from "@/hooks/usePalette";
 import { apiClient } from "@/utils/apiClient";

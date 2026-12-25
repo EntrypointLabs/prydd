@@ -14,7 +14,7 @@ import {
 } from "expo-camera";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { isPublicKey } from "@/utils/solana";
 import { usePalette } from "@/hooks/usePalette";
 import {

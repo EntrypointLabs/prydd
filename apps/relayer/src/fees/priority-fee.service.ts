@@ -8,10 +8,11 @@ export const PRIORITY_FEE_FLOOR_MICRO_LAMPORTS = 1000n;
 /**
  * Dynamic priority-fee estimation clamped to [floor, ceiling]. The estimate
  * comes from Helius getPriorityFeeEstimate; the hard ceiling is the same
- * cfg.maxComputeUnitPrice the co-sign path enforces (PITFALLS.md 4.3). This
- * is consumed by the Phase 4 build layer via GET /internal/priority-fee. If
- * the estimate call fails, the floor is used so a payment is never blocked
- * on a fee-oracle hiccup.
+ * cfg.maxComputeUnitPrice the co-sign path enforces, so a congestion spike
+ * cannot run up the fee payer's spend. It is served on GET
+ * /internal/priority-fee for the backend's RelayerClient. If the estimate
+ * call fails, the floor is used so a payment is never blocked on a
+ * fee-oracle hiccup.
  */
 @Injectable()
 export class PriorityFeeService {

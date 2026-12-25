@@ -2,12 +2,13 @@ import React from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { Pop, Rise } from "@/components/ui/motion";
+import { Pop } from "@/components/ui/motion/Pop";
+import { Rise } from "@/components/ui/motion/Rise";
 import { usePalette } from "@/hooks/usePalette";
 import { useInitiatedChanges } from "@/hooks/useInitiatedChange";
 import { usePendingAccountChanges } from "@/hooks/usePendingAccountChange";
@@ -125,7 +126,7 @@ export function PendingNote({ title, body }: { title: string; body: string }) {
   );
 }
 
-export interface WaitingChange {
+interface WaitingChange {
   title: string;
   body: string;
   /** Said in the footer in place of an action. */

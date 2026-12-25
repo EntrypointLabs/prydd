@@ -144,9 +144,6 @@ export const PayoutBankSchema = z.object({
 });
 export type FiatLimits = z.infer<typeof FiatLimitsSchema>;
 export type Verification = z.infer<typeof VerificationSchema>;
-export type PayoutBank = z.infer<typeof PayoutBankSchema>;
-export type FiatMoney = z.infer<typeof money>;
-export type TokenMoney = z.infer<typeof tokenMoney>;
 export type FiatRoute = z.infer<typeof FiatRouteSchema>;
 export type FiatQuote = z.infer<typeof FiatQuoteSchema>;
 export type FiatOrder = z.infer<typeof FiatOrderSchema>;
@@ -195,7 +192,7 @@ export function nairaAllowanceKnown(
     : nairaAllowanceLeft(limits, direction);
 }
 
-export type NairaLimitState = "ok" | "verify" | "reached";
+type NairaLimitState = "ok" | "verify" | "reached";
 
 /**
  * Where an amount sits against the limits: within them, over the unverified
@@ -238,19 +235,6 @@ export function minorToPlain(amountMinor: string, decimals: number): string {
 export function fiatMoneyLabel(value: z.infer<typeof money>): string {
   const digits = value.amountMinor.padStart(value.decimals + 1, "0");
   return `${digits.slice(0, -value.decimals)}.${digits.slice(-value.decimals)} ${value.currency}`;
-}
-export function fiatFieldsValid(
-  quote: FiatQuote,
-  values: Record<string, string>
-): boolean {
-  return quote.fields.every((f) => {
-    const value = values[f.key]?.trim() || "";
-    return (
-      (!f.required && !value) ||
-      (Boolean(value) &&
-        (f.type !== "select" || f.options.some((o) => o.value === value)))
-    );
-  });
 }
 
 type CodedError = { data?: { code?: unknown; message?: unknown } };

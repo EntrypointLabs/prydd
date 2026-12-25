@@ -6,14 +6,14 @@ import { merchantLogos, merchants } from '../db/schema';
 import { assertPublicHttpsUrl } from '../common/url-safety';
 import { merchantLogoUrl } from './merchant-logo.url';
 
-export const MAX_LOGO_BYTES = 256 * 1024;
+const MAX_LOGO_BYTES = 256 * 1024;
 
-export const UPLOADABLE_LOGO_TYPES = [
+const UPLOADABLE_LOGO_TYPES = [
   'image/png',
   'image/jpeg',
   'image/webp',
 ] as const;
-export type UploadableLogoType = (typeof UPLOADABLE_LOGO_TYPES)[number];
+type UploadableLogoType = (typeof UPLOADABLE_LOGO_TYPES)[number];
 
 /** Image types the phone can draw. SVG is left out: React Native's Image cannot. */
 const DRAWABLE_TYPES = new Set<string>([

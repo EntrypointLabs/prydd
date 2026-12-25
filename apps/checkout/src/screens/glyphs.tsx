@@ -32,22 +32,6 @@ export function FaceGlyph({ className }: { className?: string }) {
   );
 }
 
-export function LockGlyph({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect x="5" y="11" width="14" height="9" rx="2.2" />
-      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-    </svg>
-  );
-}
-
 export function InfoGlyph() {
   return (
     <svg viewBox="0 0 20 20" className="asset-note-mark" aria-hidden="true">

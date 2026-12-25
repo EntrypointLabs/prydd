@@ -34,7 +34,7 @@ const CLAIM_TTL_SECONDS = 7 * 24 * 60 * 60;
  * database with real tokens in it never greets anyone. `false` in production
  * stops every campaign without a deploy.
  */
-export function pushCampaignsEnabled(config: ConfigService): boolean {
+function pushCampaignsEnabled(config: ConfigService): boolean {
   const value = config.get<boolean>('PUSH_CAMPAIGNS_ENABLED');
   return value ?? config.get<string>('NODE_ENV') === 'production';
 }

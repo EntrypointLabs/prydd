@@ -1,7 +1,13 @@
 import React, { useRef, useState } from "react";
-import { Animated, Easing, Pressable, View } from "react-native";
+import {
+  Animated,
+  Easing,
+  Pressable,
+  View,
+  useAnimatedValue,
+} from "react-native";
 import * as Haptics from "expo-haptics";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";
@@ -30,7 +36,7 @@ export function HoldToApprove({
   disabled?: boolean;
 }) {
   const palette = usePalette();
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useAnimatedValue(0);
   const [width, setWidth] = useState(0);
   const ticked = useRef(new Set<number>());
   const listener = useRef<string | null>(null);

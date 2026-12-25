@@ -18,7 +18,7 @@ export const MONO =
  * most clients block data URIs and CID attachments render as a paperclip in
  * some of them.
  */
-export const LOGO_URL = 'https://prydd.co/prydd/email-logo.png?v=2';
+const LOGO_URL = 'https://prydd.co/prydd/email-logo.png?v=2';
 export const SITE_URL = 'https://prydd.co';
 
 export function escapeHtml(value: string): string {

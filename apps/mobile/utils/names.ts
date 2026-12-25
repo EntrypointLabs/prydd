@@ -38,7 +38,7 @@ export const NameAvailabilitySchema = z.union([
 export type NameAvailability = z.infer<typeof NameAvailabilitySchema>;
 
 export const NAME_MIN_LENGTH = 3;
-export const NAME_MAX_LENGTH = 20;
+const NAME_MAX_LENGTH = 20;
 
 /** What the field keeps of what was typed: the characters a name may hold. */
 export function sanitizeNameInput(text: string): string {

@@ -1,5 +1,5 @@
-import { Modal, Pressable, StyleSheet, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Modal, Pressable, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import HapticPressable from "../atoms/HapticPressable";
 import { Typography } from "../atoms/Typography";
@@ -37,6 +37,13 @@ interface KeyActionsPopoverProps {
 
 const MENU_WIDTH = 220;
 const MENU_OFFSET_Y = 4;
+const MENU_SHADOW = {
+  shadowColor: "#000",
+  shadowOffset: { width: 0, height: 4 },
+  shadowOpacity: 0.12,
+  shadowRadius: 16,
+  elevation: 8,
+};
 
 export function KeyActionsPopover({
   visible,
@@ -69,10 +76,11 @@ export function KeyActionsPopover({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <Pressable className="absolute inset-0" onPress={onClose} />
       <View
-        className="bg-[#F9F9F9] dark:bg-card"
-        style={[styles.menu, { top, left, width: MENU_WIDTH }]}
+        className="absolute rounded-[16px] bg-[#F9F9F9] py-[4px] dark:bg-card"
+        // MEASURED-LAYOUT + PLATFORM-SHADOW (sits under the row that opened it)
+        style={[MENU_SHADOW, { top, left, width: MENU_WIDTH }]}
         pointerEvents="box-none"
       >
         <Row
@@ -148,16 +156,3 @@ function Row({
     </HapticPressable>
   );
 }
-
-const styles = StyleSheet.create({
-  menu: {
-    position: "absolute",
-    borderRadius: 16,
-    paddingVertical: 4,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-});

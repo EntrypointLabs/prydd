@@ -24,7 +24,7 @@ import {
   checkoutSwapConfig,
 } from "@/utils/verifyTransaction";
 
-export const OTHER_ASSETS_KEY = ["account", "other-assets"] as const;
+const OTHER_ASSETS_KEY = ["account", "other-assets"] as const;
 
 const OTHER_ASSETS_UPGRADE: PolicyUpgrade = {
   name: "paying with other assets",

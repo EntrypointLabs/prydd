@@ -73,7 +73,7 @@ export function selectDecimalsByMint(
   return map;
 }
 
-export interface Portfolio {
+interface Portfolio {
   /** Spendable stablecoins, at face value. What the Cash screen holds. */
   cashUsd: number;
   /** Everything else the Consumer holds, at its priced value. */

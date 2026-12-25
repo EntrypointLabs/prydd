@@ -41,7 +41,7 @@ export function isNubanValid(bankCode: string, accountNumber: string): boolean {
  * first. Roughly one bank in ten passes any given check digit by chance, so
  * suggestions are limited to these rather than every passing institution.
  */
-export const POPULAR_BANK_CODES = [
+const POPULAR_BANK_CODES = [
   '305', // Opay
   '090405', // Moniepoint
   '100033', // Palmpay

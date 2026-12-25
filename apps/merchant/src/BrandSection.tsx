@@ -7,11 +7,11 @@ import {
   type MerchantCategory,
 } from "./merchantCategory";
 
-export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 export type LogoType = (typeof LOGO_TYPES)[number];
 export type LogoUpload = { contentType: LogoType; dataBase64: string };
 
-export const LOGO_MAX_BYTES = 256 * 1024;
+const LOGO_MAX_BYTES = 256 * 1024;
 const LOGO_EDGE = 256;
 const LOGO_MIN_EDGE = 128;
 // Originals are resized before upload, so this only guards against decoding
@@ -26,9 +26,9 @@ export type BrandMerchant = {
   logoSource?: "upload" | "site" | null;
 };
 
-export class LogoRejected extends Error {}
+class LogoRejected extends Error {}
 
-export function checkLogoFile(file: File): string | null {
+function checkLogoFile(file: File): string | null {
   if (!(LOGO_TYPES as readonly string[]).includes(file.type))
     return "Use a PNG, JPG or WebP image.";
   if (file.size > SOURCE_MAX_BYTES)
@@ -68,7 +68,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
 }
 
 /** Center-crops to a square and scales down to at most 256 × 256. */
-export async function prepareLogo(file: File): Promise<LogoUpload> {
+async function prepareLogo(file: File): Promise<LogoUpload> {
   const image = await loadImage(file);
   const side = Math.min(image.naturalWidth, image.naturalHeight);
   if (side < LOGO_MIN_EDGE)
@@ -120,7 +120,7 @@ function uploadMessage(failure: unknown): string {
     : "We couldn’t update your logo. Try again.";
 }
 
-export function MerchantAvatar({
+function MerchantAvatar({
   logoUrl,
   category,
   size,

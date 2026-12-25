@@ -71,7 +71,7 @@ export const IDLE_DOLLARS_MIN_MICRO = 10_000_000n;
  * How late a send may still go out, for a tick missed to a deploy or restart.
  * A Christmas morning greeting that lands in the afternoon is worse than none.
  */
-export const LATE_LIMIT_MS = 3 * 60 * 60_000;
+const LATE_LIMIT_MS = 3 * 60 * 60_000;
 
 /** Covers a cron tick that fires a moment before the hour it is for. */
 const EARLY_TOLERANCE_MS = 60_000;

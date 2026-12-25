@@ -6,9 +6,10 @@ import {
   BackHandler,
   Easing,
   View,
+  useAnimatedValue,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import { useReducedMotion } from "react-native-reanimated";
 
@@ -25,7 +26,8 @@ import { formatMoney } from "@/utils/money";
 import { cn } from "@/utils/cn";
 import { useNow } from "@/hooks/useNow";
 import { usePalette } from "@/hooks/usePalette";
-import { Pop, Rise } from "@/components/ui/motion";
+import { Pop } from "@/components/ui/motion/Pop";
+import { Rise } from "@/components/ui/motion/Rise";
 
 const DISPLAY = { fontFamily: "Montserrat_900Black" } as const;
 /** Under a minute, the countdown is the most important thing on the screen. */
@@ -51,7 +53,7 @@ function useCountdown(expiresAt: string) {
 
 /** Rises in on mount; the settled states spring their mark in. */
 function useEntrance(reduceMotion: boolean) {
-  const value = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const value = useAnimatedValue(reduceMotion ? 1 : 0);
   useEffect(() => {
     if (reduceMotion) return;
     Animated.timing(value, {

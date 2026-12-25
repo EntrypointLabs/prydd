@@ -30,7 +30,7 @@ export type RecoverySignerStatus = 'pending_add' | 'active' | 'pending_remove';
  * Each one adds pairs that meet the Settings threshold, so this is a cap on
  * blast radius rather than an arbitrary product limit.
  */
-export const MAX_RECOVERY_SIGNERS = 3;
+const MAX_RECOVERY_SIGNERS = 3;
 
 export interface RecoverySignerSummary {
   id: string;
@@ -596,10 +596,6 @@ export class RecoveryService {
         'recovery through email is paused on this Account while a report is open; contact support',
       );
     }
-  }
-
-  releaseFreeze(userId: string): Promise<Date | null> {
-    return this.store.findReleaseFreeze(userId);
   }
 
   /**

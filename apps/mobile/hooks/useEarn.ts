@@ -232,7 +232,7 @@ export function useEarnHeadlineApy(): number {
     0
   );
 }
-export interface EarnPosition {
+interface EarnPosition {
   /** USDC each product's canonical receipt accounts can withdraw, in dollars. */
   withdrawableBalances: Record<string, number>;
   /** Whether each product has any token, USDC or not, that can be withdrawn. */

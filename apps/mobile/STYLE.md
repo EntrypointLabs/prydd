@@ -8,7 +8,7 @@
 2. **Tokens come from Tailwind config**, sourced from CSS variables in [`global.css`](./global.css). Don't write hardcoded hex colors.
 3. **Dark mode is class-driven** ([`darkMode: "class"`](./tailwind.config.js)). Tokens and `dark:` variants follow the mode on their own; see [Dark mode](#dark-mode).
 4. **Conditional classes go through `cn()`** from [`@/utils/cn`](./utils/cn.ts).
-5. **Pre-existing call sites** that use `useThemeColor`, `StyleSheet.create`, or inline `style={{}}` are being migrated; new code must follow the rules above.
+5. **Pre-existing call sites** that use inline `style={{}}` are being migrated, and two files still call `StyleSheet.create` (`ThemedText`, `AuthAtmosphere`); new code must follow the rules above.
 
 ## Quick reference
 
@@ -99,9 +99,9 @@ const { theme, setTheme, toggleTheme } = useTheme();
 ## Components
 
 - **Text:** prefer `Typography` from [`@/components/ui/atoms/Typography`](./components/ui/atoms/Typography.tsx). `ThemedText` is being phased out (see [ADR-0005](../../docs/adr/0005-typography-canonical-text-api.md)).
-- **Pressables:** use `Pressable` with the render-prop pattern for pressed states; pre-compute classNames with `cn()` outside JSX when used inside Navigation context (see PITFALL C5).
+- **Pressables:** use `Pressable` with the render-prop pattern for pressed states; pre-compute classNames with `cn()` outside JSX when used inside Navigation context, where a dynamic `className` has crashed at run time.
 - **Modals / animated views:** apply static classes to the outer non-animated `View`; keep `useAnimatedStyle` style on the inner `Animated.View`.
 
 ## Lint enforcement
 
-The lint rule is `error` for files under `app/`, `components/`, `contexts/`, `hooks/`, `utils/`. CI will fail if a `StyleSheet.create`, raw `style={{}}`, or `useThemeColor` import is added. Unreachable / deferred files are not in scope — see [ADR-0006](../../docs/adr/0006-lint-enforcement-policy.md) and `DEAD-CODE.md` (when generated).
+Lint fails on a new `StyleSheet.create` call or a `useThemeColor` import anywhere in the app. `ThemedText` and `AuthAtmosphere` are the two files exempt from the first rule. The rule for raw `style={{}}` is not on yet: about 130 call sites still pass an object literal without a marker. See [ADR-0006](../../docs/adr/0006-lint-enforcement-policy.md).

@@ -13,9 +13,8 @@
 export const SETTLEMENT_PROVIDERS = Symbol('SettlementProviders');
 
 /**
- * Closed union of provider names. 'blockradar' is PRE-ALLOCATED: Phase 8
- * ships the Blockradar adapter by APPENDING it to the SETTLEMENT_PROVIDERS
- * factory array, not by extending this type.
+ * Closed union of provider names. Each one has an adapter registered in the
+ * SETTLEMENT_PROVIDERS factory array (SettlementModule).
  */
 export type SettlementProviderName = 'direct_usdc' | 'blockradar' | 'paj';
 
@@ -55,9 +54,8 @@ export interface ProvisionedSettlementEndpoint {
 
 /**
  * Settlement completion verdict. direct-USDC: complete on USDC confirmation.
- * Blockradar (Phase 8): pending until naira lands, then the deferred fields
- * carry the payout result. The optionals are undefined for the direct-USDC
- * adapter.
+ * Blockradar: pending until naira lands, then the deferred fields carry the
+ * payout result. The optionals are undefined for the direct-USDC adapter.
  */
 export interface SettlementCompletion {
   status: 'complete' | 'pending';
@@ -67,8 +65,9 @@ export interface SettlementCompletion {
 }
 
 /**
- * A pluggable settlement destination. Exactly one adapter ships at pilot
- * (direct-USDC); Blockradar is added in Phase 8 behind this same seam.
+ * A pluggable settlement destination. Only the direct-USDC adapter settles
+ * Payments at pilot; the PAJ and Blockradar naira adapters sit behind this
+ * same seam.
  */
 export interface SettlementProvider {
   readonly capabilities: SettlementProviderCapabilities;
@@ -82,7 +81,7 @@ export interface SettlementProvider {
 
   /**
    * Handle an incoming settlement after on-chain USDC confirmation.
-   * direct-USDC: USDC landed -> complete. Blockradar (Phase 8): trigger
+   * direct-USDC: USDC landed -> complete. Blockradar: trigger
    * convert-and-payout -> pending until naira lands.
    *
    * MUST be idempotent per signature: this is called on the poll/webhook/cron
@@ -106,7 +105,7 @@ export interface SettlementProvider {
 
   /**
    * Refund in reverse. direct-USDC: authority-signed USDC transfer back to
-   * the Consumer. Blockradar (Phase 8): naira -> USDC reverse.
+   * the Consumer. Blockradar: naira -> USDC reverse.
    */
   reverse(params: {
     endpointAddress: string;

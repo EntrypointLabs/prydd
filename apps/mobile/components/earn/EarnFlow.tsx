@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Slider } from "@expo/ui/community/slider";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Svg, {
   Circle,
   Defs,
@@ -239,7 +239,7 @@ function CloseButton({ onPress }: { onPress: () => void }) {
     </HapticPressable>
   );
 }
-export function ProviderIcon({ product }: { product: EarnProduct }) {
+function ProviderIcon({ product }: { product: EarnProduct }) {
   return product.icon ? (
     <Image source={product.icon} className="h-11 w-11 rounded-xl" />
   ) : (

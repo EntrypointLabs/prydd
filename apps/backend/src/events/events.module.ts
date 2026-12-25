@@ -10,7 +10,7 @@ import { AnalyticsEventPublisher } from '../analytics/analytics-event-publisher'
 import { AnalyticsModule } from '../analytics/analytics.module';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 
-export function brokerConfigured(config: ConfigService): boolean {
+function brokerConfigured(config: ConfigService): boolean {
   return Boolean(config.get<string>('KAFKA_BROKERS')?.trim());
 }
 

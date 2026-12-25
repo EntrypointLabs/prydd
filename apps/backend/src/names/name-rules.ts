@@ -6,8 +6,8 @@
  * single hyphens, never at either end.
  */
 
-export const NAME_MIN_LENGTH = 3;
-export const NAME_MAX_LENGTH = 20;
+const NAME_MIN_LENGTH = 3;
+const NAME_MAX_LENGTH = 20;
 
 const LABEL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -15,7 +15,7 @@ const LABEL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
  * Labels the website, the product or the team already uses or may use, so a
  * Consumer can never hold `pay.prydd.co` or `support.prydd.sns`.
  */
-export const RESERVED_NAMES: ReadonlySet<string> = new Set([
+const RESERVED_NAMES: ReadonlySet<string> = new Set([
   'about',
   'account',
   'accounts',

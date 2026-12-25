@@ -60,51 +60,56 @@ function RollingChar({
 }: Omit<TypographyProps, "children"> & { char: string; order: number }) {
   const reduceMotion = useReducedMotion();
   const [shown, setShown] = useState(char);
+  // With less motion asked for there is no roll to wait for, so the figure
+  // changes in the render that brings it.
+  if (reduceMotion && shown !== char) setShown(char);
   const height = useSharedValue(24);
   // -1 waiting below, 0 in place, 1 gone above.
   const offset = useSharedValue(reduceMotion ? 0 : -1);
 
   useEffect(() => {
     if (reduceMotion) return;
-    offset.value = withDelay(
-      order * ROLL.stagger,
-      withTiming(0, { duration: ROLL.duration, easing: EASE_OUT })
+    offset.set(
+      withDelay(
+        order * ROLL.stagger,
+        withTiming(0, { duration: ROLL.duration, easing: EASE_OUT })
+      )
     );
     // Only the arrival is staggered; `order` is fixed for a mounted character.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (char === shown) return;
-    if (reduceMotion) {
-      setShown(char);
-      return;
-    }
-    offset.value = withTiming(
-      1,
-      { duration: ROLL.duration / 2, easing: EASE_OUT },
-      (finished) => {
-        if (!finished) return;
-        runOnJS(setShown)(char);
-        offset.value = -1;
-        offset.value = withTiming(0, {
-          duration: ROLL.duration,
-          easing: EASE_OUT,
-        });
-      }
+    if (reduceMotion || char === shown) return;
+    offset.set(
+      withTiming(
+        1,
+        { duration: ROLL.duration / 2, easing: EASE_OUT },
+        (finished) => {
+          if (!finished) return;
+          runOnJS(setShown)(char);
+          offset.set(-1);
+          offset.set(
+            withTiming(0, {
+              duration: ROLL.duration,
+              easing: EASE_OUT,
+            })
+          );
+        }
+      )
     );
   }, [char, shown, offset, reduceMotion]);
 
   const animated = useAnimatedStyle(() => ({
-    opacity: 1 - Math.abs(offset.value),
-    transform: [{ translateY: -offset.value * height.value * ROLL.travel }],
+    opacity: 1 - Math.abs(offset.get()),
+    transform: [{ translateY: -offset.get() * height.get() * ROLL.travel }],
   }));
 
   return (
     <Animated.View
       style={animated}
       onLayout={(event) => {
-        height.value = event.nativeEvent.layout.height;
+        height.set(event.nativeEvent.layout.height);
       }}
     >
       <Typography {...typography}>{shown}</Typography>

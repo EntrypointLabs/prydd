@@ -87,7 +87,7 @@ describe('DirectUsdcProvider', () => {
     expect(a.attributionRef).toBe(AUTHORITY);
     expect(a.payoutConfig).toBeNull();
     expect(a.address).toBe(a.providerReference);
-    // Distinct addresses per Merchant (REQ-ATTRIBUTABLE truth #4).
+    // Distinct addresses per Merchant (REQ-ATTRIBUTABLE).
     expect(a.address).not.toBe(b.address);
     expect(rentMock).toHaveBeenCalledWith(165n);
     // The authority co-signs and broadcasts the create-account tx.

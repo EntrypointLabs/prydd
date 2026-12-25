@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import { Image } from "expo-image";
 import { BlurView } from "expo-blur";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Svg, {
   Circle,
   Defs,

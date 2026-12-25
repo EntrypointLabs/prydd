@@ -143,6 +143,6 @@ function withinWindow(createdAt: Date, now: Date): boolean {
   return now.getTime() - createdAt.getTime() <= CLAIM_WINDOW_MS;
 }
 
-export function shareLink(code: string): string {
+function shareLink(code: string): string {
   return `${SHARE_LINK_BASE}/${encodeURIComponent(code)}`;
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Keyboard, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   BottomSheetModal,
   BottomSheetScrollView,
@@ -11,7 +11,7 @@ import { TextInput } from "react-native-gesture-handler";
 import { useQuery } from "@tanstack/react-query";
 import { Typography } from "@/components/ui/atoms/Typography";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { Illustration } from "@/components/ui/feature/Illustration";
 import { accountKey, useBeneficiaries } from "@/hooks/useBeneficiaries";
 import { useUnifiedFiat } from "@/hooks/useUnifiedFiat";

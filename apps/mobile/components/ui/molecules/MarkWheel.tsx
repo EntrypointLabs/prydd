@@ -87,7 +87,7 @@ function Slot({
   position: SharedValue<number>;
 }) {
   const placement = useAnimatedStyle(() => {
-    const d = slot - position.value;
+    const d = slot - position.get();
     const angle = d * SLOT_ANGLE;
     return {
       opacity: interpolate(
@@ -107,7 +107,7 @@ function Slot({
   // in almost at once, so the pair never thins out mid-turn.
   const sharp = useAnimatedStyle(() => ({
     opacity: interpolate(
-      Math.abs(slot - position.value),
+      Math.abs(slot - position.get()),
       [0, 1],
       [1, 0],
       "clamp"
@@ -115,7 +115,7 @@ function Slot({
   }));
   const soft = useAnimatedStyle(() => ({
     opacity: interpolate(
-      Math.abs(slot - position.value),
+      Math.abs(slot - position.get()),
       [0, 0.15],
       [0, 1],
       "clamp"
@@ -162,10 +162,12 @@ export function MarkWheel({
     const timer = setInterval(() => {
       turnRef.current += 1;
       setTurn(turnRef.current);
-      position.value = withTiming(turnRef.current, {
-        duration: TURN_MS,
-        easing: TURN_EASING,
-      });
+      position.set(
+        withTiming(turnRef.current, {
+          duration: TURN_MS,
+          easing: TURN_EASING,
+        })
+      );
     }, TURN_EVERY_MS);
     return () => clearInterval(timer);
   }, [turning, focused, position]);

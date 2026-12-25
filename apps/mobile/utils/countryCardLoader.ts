@@ -14,7 +14,7 @@ const REQUEST_TIMEOUT_MS = 6_000;
 /** Lets a tester preview another country's card, e.g. "NG". */
 const COUNTRY_OVERRIDE = process.env.EXPO_PUBLIC_COUNTRY_OVERRIDE;
 
-export interface CardStore {
+interface CardStore {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
 }

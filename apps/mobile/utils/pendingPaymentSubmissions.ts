@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { AwaitingPaymentSchema, type AwaitingPayment } from "@/utils/apiClient";
 import { userScopedKey } from "@/utils/storage";
 
-export type PendingPaymentSubmission = {
+type PendingPaymentSubmission = {
   payment: AwaitingPayment;
   signedTransactionBase64: string;
 };

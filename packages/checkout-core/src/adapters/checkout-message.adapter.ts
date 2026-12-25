@@ -1,6 +1,6 @@
 import type { CheckoutResult, CheckoutUnresolved } from "../types";
-// Types-only imports from Phase 5's protocol package, via the zod-free
-// `/types` subpath (Phase 5's recorded consumption model): erased at
+// Types-only imports from the checkout protocol package, via the zod-free
+// `/types` subpath (the consumption model recorded in ADR 0016): erased at
 // build, so checkout-core stays zero-runtime-dependency while the
 // compiler catches any future envelope drift. These names are BOUND
 // below (envelope cast, type/status narrowing), not decorative.
@@ -12,10 +12,9 @@ import type {
   CheckoutUnresolvedReason,
 } from "@prydd/checkout-protocol/types";
 
-// SEAM owned by Phase 5 (checkout surface). RECONCILED against the
-// CANONICAL envelope contract (coordinator decision, recorded in Phase 5
-// and Phase 7 FINDINGS rounds 1b + 2) and typed against
-// @prydd/checkout-protocol/types:
+// SEAM owned by the checkout surface (apps/checkout). Mirrors the
+// CANONICAL envelope contract (packages/checkout-protocol, ADR 0016) and
+// is typed against @prydd/checkout-protocol/types:
 //   - discriminants: prydd === 'checkout' and v === 1 (unknown versions are
 //     IGNORED, never errors, so future protocol bumps fail soft)
 //   - type values are NAMESPACED: 'prydd.checkout.result' |
@@ -30,7 +29,7 @@ import type {
 // else consumes CheckoutResult.
 
 // `satisfies` binds these literals to the protocol package's types, so a
-// Phase 5 rename breaks this compile instead of silently never matching.
+// rename there breaks this compile instead of silently never matching.
 const RESULT_TYPES = [
   "prydd.checkout.result",
   "prydd.checkout.cancel",

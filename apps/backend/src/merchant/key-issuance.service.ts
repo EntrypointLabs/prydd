@@ -34,8 +34,8 @@ export interface LiveKeySettlementAccount {
  * provider_reference is present. Checking provider-reference-complete (not a
  * bare row) closes the window where a crash between row upsert and provider
  * confirmation would otherwise let a live key issue against an unprovisioned
- * endpoint. Merchants have no wallet or signer under HANDOFF v3; Phase 4 owns
- * provisioning and this function only reads the row.
+ * endpoint. SettlementProvisioningService owns provisioning and this function
+ * only reads the row.
  *
  * Refusals: KYB_NOT_VERIFIED (KYB not verified),
  * SETTLEMENT_DESTINATION_MISSING (no provider_reference present).

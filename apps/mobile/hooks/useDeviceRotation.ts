@@ -30,7 +30,7 @@ import { trackFlow } from "@/utils/analytics";
 /** Propose, approve, then execute a day later. Slack for a re-signed step. */
 const MAX_STEPS = 5;
 
-export interface DeviceRotationOutcome {
+interface DeviceRotationOutcome {
   /** Set when the swap is serving out the time lock. ISO-8601. */
   waitingUntil: string | null;
   finished: boolean;
@@ -51,7 +51,7 @@ type SolanaProvider = {
  * vault. The backend produces S3's approval itself, which is what the emailed
  * code bought, and it never reaches this loop.
  */
-export async function runDeviceRotation(
+async function runDeviceRotation(
   account: AccountResponse,
   provider: SolanaProvider,
   grantId?: string

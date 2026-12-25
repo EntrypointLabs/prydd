@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery } from "@tanstack/react-query";
 
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
 import { Illustration } from "@/components/ui/feature/Illustration";
-import { Pop, Rise } from "@/components/ui/motion";
+import { Pop } from "@/components/ui/motion/Pop";
+import { Rise } from "@/components/ui/motion/Rise";
 import { useNow } from "@/hooks/useNow";
 import { usePalette } from "@/hooks/usePalette";
 import { bucketAmount, trackFlow } from "@/utils/analytics";
@@ -35,7 +36,7 @@ function tidyAccountName(name: string) {
 }
 
 /** What the deposit buys: dollars for USDC, the token's own units otherwise. */
-export function receivedLabel(order: FiatOrder): string {
+function receivedLabel(order: FiatOrder): string {
   const credit = order.quote.credit;
   if (credit.currency === "USDC" && !("mint" in credit))
     return usdcAsDollars(credit.amountMinor, "down");

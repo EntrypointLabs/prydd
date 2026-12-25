@@ -38,11 +38,11 @@ export function Toggle({
   const knobOn = palette.dark ? palette.background : "#FFFFFF";
 
   const track = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(on.value, [0, 1], [trackOff, trackOn]),
+    backgroundColor: interpolateColor(on.get(), [0, 1], [trackOff, trackOn]),
   }));
   const knob = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(on.value, [0, 1], ["#FFFFFF", knobOn]),
-    transform: [{ translateX: on.value * TRAVEL * scale }],
+    backgroundColor: interpolateColor(on.get(), [0, 1], ["#FFFFFF", knobOn]),
+    transform: [{ translateX: on.get() * TRAVEL * scale }],
   }));
 
   const handlePress = () => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { Typography } from "@/components/ui/atoms/Typography";
 import { FeatureScreen } from "@/components/ui/feature/FeatureScreen";
-import { PillButton } from "@/components/ui/kit";
+import { PillButton } from "@/components/ui/kit/PillButton";
 import { NairaOrderStage } from "@/components/ui/organisms/naira/NairaOrderStages";
 import { usePalette } from "@/hooks/usePalette";
 import { apiClient } from "@/utils/apiClient";
@@ -33,7 +33,7 @@ export default function DepositNairaSwap() {
   const naira = Number(nairaParam) || 0;
   const { receive } = useSwapPair();
   // Read once: the order is for the token chosen when this screen opened.
-  const receiveMint = useRef(receive.mint).current;
+  const [receiveMint] = useState(receive.mint);
   const [state, setState] = useState<State>({ kind: "opening" });
 
   const open = useCallback(async () => {
@@ -80,6 +80,7 @@ export default function DepositNairaSwap() {
   }, [naira, receiveMint, router, queryClient]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- past the first line, state only changes once the request settles
     void open();
   }, [open]);
 

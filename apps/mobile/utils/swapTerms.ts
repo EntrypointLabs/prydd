@@ -11,7 +11,7 @@ import type { SwapQuote } from "@/utils/swap";
 export const PRYDD_FEE_WALLET = "7i4dwLUBPuNsetEqvfoNgpfgaiJa7X1adBAZZNG7can7";
 
 /** A fee rate as it is told to the Consumer, such as "0.5%". */
-export function feeRateLabel(bps: bigint): string {
+function feeRateLabel(bps: bigint): string {
   return `${Number(bps) / 100}%`;
 }
 
@@ -20,17 +20,17 @@ export function feeRateLabel(bps: bigint): string {
  * quote cannot loosen it: the floor is the only thing standing between the
  * price shown and whatever the venue pays out.
  */
-export const MAX_SLIPPAGE_BPS = 100;
+const MAX_SLIPPAGE_BPS = 100;
 
 /**
  * How far past the amount asked for a quote sized to receive it may reach.
  * What it pays is the server's figure, so one sized well over what was asked
  * is refused instead of shown.
  */
-export const MAX_OVERSHOOT_BPS = 200n;
+const MAX_OVERSHOOT_BPS = 200n;
 
 /** Exactly one of `amountRaw` and `receiveRaw` is set. */
-export interface SwapRequest {
+interface SwapRequest {
   inputMint: string;
   outputMint: string;
   /** What to pay, to the smallest unit. */

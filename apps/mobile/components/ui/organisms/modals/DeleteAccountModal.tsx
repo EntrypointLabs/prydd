@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Image, Modal, Pressable, StyleSheet, View } from "react-native";
 import { FrostBlurView } from "@/components/ui/atoms/FrostBlurView";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import HapticPressable from "@/components/ui/atoms/HapticPressable";
 import { Typography } from "@/components/ui/atoms/Typography";
 import { usePalette } from "@/hooks/usePalette";

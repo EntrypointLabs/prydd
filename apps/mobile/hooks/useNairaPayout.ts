@@ -39,12 +39,12 @@ export interface PayoutPlan {
   depositRaw: string;
 }
 
-export type PayoutPrepared =
+type PayoutPrepared =
   | { status: "review"; plan: PayoutPlan }
   | { status: "verify" }
   | { status: "failed"; reason: string };
 
-export type PayoutStart =
+type PayoutStart =
   | { status: "sending" }
   | { status: "canceled" }
   | { status: "failed"; reason: string };

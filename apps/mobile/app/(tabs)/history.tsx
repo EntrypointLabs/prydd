@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import { useCallback, useState } from "react";
 import { usePendingSwaps } from "@/utils/pendingSwaps";
 import { ActivityIndicator, View } from "react-native";
 import { useIsFocused } from "expo-router";
@@ -8,10 +8,8 @@ import { formatMoney } from "@/utils/balances";
 import { cn } from "@/utils/cn";
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- MonthHero is hidden for now
 import { summariseMonthlyFlow, type MonthlyFlow } from "@/utils/spentThisMonth";
-import {
-  ActivityList,
-  TransactionDetailModal,
-} from "@/components/ui/organisms";
+import { ActivityList } from "@/components/ui/organisms/ActivityList";
+import { TransactionDetailModal } from "@/components/ui/organisms/modals/TransactionDetailModal";
 import TabHeaderText from "@/components/ui/atoms/TabHeaderText";
 import { useTransfersInfinite, usePendingWatch } from "@/hooks/useTransfers";
 import { useWalletAddress } from "@/hooks/useWalletAddress";

@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Animated, {
   Easing,
   type SharedValue,
@@ -54,7 +54,7 @@ function Row({
   const word = WORDS[index];
 
   const rowStyle = useAnimatedStyle(() => {
-    const d = distance(index, progress.value);
+    const d = distance(index, progress.get());
     return {
       transform: [{ translateY: d * ROW_HEIGHT }],
       // Three words at a time: the active one, and one ghost on each side.
@@ -68,7 +68,7 @@ function Row({
   // leaves the centre and the text slides left to close the space.
   const iconStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
-      Math.abs(distance(index, progress.value)),
+      Math.abs(distance(index, progress.get())),
       [0, 0.5],
       [1, 0],
       "clamp"
@@ -79,7 +79,7 @@ function Row({
     transform: [
       {
         translateX: interpolate(
-          Math.abs(distance(index, progress.value)),
+          Math.abs(distance(index, progress.get())),
           [0, 0.6],
           [ICON_SPACE, 0],
           "clamp"
@@ -117,10 +117,12 @@ export function WordWheel() {
   useEffect(() => {
     if (reduceMotion) return;
     const advance = setInterval(() => {
-      progress.value = withTiming(progress.value + 1, {
-        duration: MOVE_MS,
-        easing: MOVE_EASING,
-      });
+      progress.set(
+        withTiming(progress.get() + 1, {
+          duration: MOVE_MS,
+          easing: MOVE_EASING,
+        })
+      );
     }, HOLD_MS + MOVE_MS);
     return () => clearInterval(advance);
   }, [reduceMotion, progress]);

@@ -29,7 +29,4 @@ export const AUTH_STORAGE_KEYS = {
   HAS_PASSKEY: "auth_has_passkey",
   WALLET_NAME: "wallet_name",
   ADDRESS_BOOK: "address_book",
-  // Local-only store for fiat off-ramp external account IDs (used by
-  // (send)/fiatamount.tsx).
-  EXTERNAL_ACCOUNTS: "auth_external_accounts",
 };

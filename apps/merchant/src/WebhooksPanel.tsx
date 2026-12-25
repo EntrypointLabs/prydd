@@ -12,7 +12,7 @@ import {
   StatusChip,
 } from "./ui";
 
-export type WebhookEndpoint = {
+type WebhookEndpoint = {
   id: string;
   url: string;
   mode: "test" | "live";

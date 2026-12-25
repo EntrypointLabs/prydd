@@ -23,7 +23,7 @@ export const MIN_NAIRA = 100;
 /** The smallest bank payout the payout partner takes. */
 export const MIN_PAYOUT_NAIRA = 1_000;
 
-export type NairaSwapMode = "buy" | "sell";
+type NairaSwapMode = "buy" | "sell";
 
 export function nairaSwapMode(pair: {
   pay: SwapToken;
