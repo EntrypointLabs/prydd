@@ -1,0 +1,6 @@
+Skipped 2026-12-24 (Africa/Lagos): fewer than 4 cards' worth.
+
+Candidates:
+- PR #310 feat(mobile): seasonal app icon (Santa icon on every home screen, 24 Dec to 10 Jan). Real feature, would be the only card.
+
+Only one merge landed on main that day (d971357, PR #310). Nothing else to group or add.
