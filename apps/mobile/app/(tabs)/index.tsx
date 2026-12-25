@@ -50,7 +50,10 @@ import {
   useTourTarget,
 } from "@/components/tour/targets";
 import { useAuth } from "@/contexts/AuthContext";
-import { useGuideSeen } from "@/utils/guides";
+import { markGuideSeen, useGuideSeen } from "@/utils/guides";
+import { useNotices } from "@/hooks/useNotices";
+import { useWrapped } from "@/hooks/useWrapped";
+import { hasWrapped, wrappedYearOnOffer } from "@/utils/wrapped";
 import { usePendingInvite } from "@/hooks/usePendingInvite";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { SendFlowModal } from "@/components/ui/organisms/send/SendFlowModal";
@@ -96,6 +99,8 @@ const SECTION_GAP = 21;
 const CARD_DROP = 12;
 
 const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
+  notice: { art: "error" },
+  wrapped: { art: "wrapped" },
   tour: { art: "phone" },
   plus: { art: "plus" },
   "prydd-name": { art: "name" },
@@ -104,6 +109,11 @@ const NUDGE_ART: Record<NudgeKey, Pick<StatusItem, "art">> = {
   earn: { art: "earn" },
   "bank-payout": { art: "bank" },
 };
+
+const NOTICE_ART = {
+  security: "risk",
+  info: "error",
+} as const;
 
 const CARD_ACTION_ROUTES = {
   atm: "/find-atm",
@@ -262,7 +272,23 @@ function HomeScreenContent() {
   const earnHeadlineApy = useEarnHeadlineApy();
   const plus = usePlus();
   usePlusWelcome(!isSendModalVisible && !isReceiveModalVisible);
+  const wrappedEnabled = useFeature("wrapped");
+  const wrappedYear = wrappedEnabled ? wrappedYearOnOffer(new Date()) : null;
+  const wrapped = useWrapped(wrappedYear);
+  const wrappedSeen = useGuideSeen(`wrapped-${wrappedYear ?? 0}`);
+  const notices = useNotices();
+  const urgentKeys = new Set(
+    notices
+      .filter((notice) => notice.kind === "security")
+      .map((notice) => `notice:${notice.id}`)
+  );
   const nudges: StatusItem[] = homeNudges({
+    notices,
+    wrappedYear:
+      wrapped.data && hasWrapped(wrapped.data) && wrappedSeen !== null
+        ? wrappedYear
+        : null,
+    wrappedSeen: wrappedSeen === true,
     tourPending:
       guideNudgesEnabled && tourSeen === false && sessionTier === "full",
     plus: hasFullAccount && plus.isSuccess ? plus.data : null,
@@ -287,12 +313,26 @@ function HomeScreenContent() {
     perUsd: countryCard?.currency
       ? rates?.perUsd[countryCard.currency]
       : undefined,
-  }).map((nudge) => ({
+  }).map(({ notice, ...nudge }) => ({
     ...nudge,
-    ...NUDGE_ART[nudge.key],
+    ...(notice
+      ? { key: `notice:${notice.id}`, art: NOTICE_ART[notice.kind] }
+      : NUDGE_ART[nudge.key]),
     onPress: () => {
       analytics.track("nudge_tapped", { nudge: nudge.key });
       switch (nudge.key) {
+        case "notice":
+          if (notice) {
+            router.push({
+              pathname: "/notice/[id]",
+              params: { id: notice.id },
+            } as never);
+          }
+          return;
+        case "wrapped":
+          if (wrappedYear) void markGuideSeen(`wrapped-${wrappedYear}`);
+          router.push("/wrapped" as never);
+          return;
         case "tour":
           requestHomeTour();
           return;
@@ -306,7 +346,7 @@ function HomeScreenContent() {
           router.push("/invite");
           return;
         case "pay-with-any-token":
-          router.push("/settings/other-assets");
+          router.push("/other-assets");
           return;
         case "earn":
           router.push("/earn");
@@ -570,7 +610,8 @@ function HomeScreenContent() {
                     }
                   : null
               }
-              nudges={nudges}
+              urgent={nudges.filter((nudge) => urgentKeys.has(nudge.key))}
+              nudges={nudges.filter((nudge) => !urgentKeys.has(nudge.key))}
               style={{ marginBottom: size(SECTION_GAP) }}
             />
 

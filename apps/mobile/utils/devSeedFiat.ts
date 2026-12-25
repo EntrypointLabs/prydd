@@ -62,7 +62,8 @@ const NAMED_PAYMENTS: {
     logoKey: "kuda",
   },
 ];
-const NAMED_FEE_MINOR = 5_000n;
+const NAMED_WITHDRAWAL_FEE_MINOR = 2_500n;
+const NAMED_LEAST_CONVERT_MINOR = 10_000n;
 const NAMED_CONVERT_MS = 6_000;
 
 const KNOWN_RECIPIENTS: Record<string, string> = {
@@ -136,24 +137,40 @@ function advanceNamed() {
       direction: "credit",
       status: "successful",
       amountMinor: payment.amountMinor.toString(),
-      feeMinor: NAMED_FEE_MINOR.toString(),
+      feeMinor: "0",
+      conversion: false,
       counterpartyName: payment.name,
       counterpartyBank: payment.bank,
       logoKey: payment.logoKey,
       usdcMinor: null,
+      signature: null,
       occurredAt: iso(at),
       convertsAt: named.autoConvert ? at + NAMED_CONVERT_MS : undefined,
     });
-    named.heldMinor += payment.amountMinor - NAMED_FEE_MINOR;
+    named.heldMinor += payment.amountMinor;
   }
   for (const entry of named.entries) {
     if (!entry.convertsAt || Date.now() < entry.convertsAt) continue;
-    const net = BigInt(entry.amountMinor) - BigInt(entry.feeMinor);
+    const amount = BigInt(entry.amountMinor);
     entry.convertsAt = undefined;
-    if (named.heldMinor < net) continue;
-    entry.usdcMinor = nairaToUsdcMinor(net).toString();
-    named.heldMinor -= net;
+    entry.status = "successful";
+    entry.usdcMinor = nairaToUsdcMinor(amount).toString();
+    if (!entry.conversion) named.heldMinor -= amount;
   }
+}
+
+const sumMinor = (entries: { amountMinor: string }[]) =>
+  entries.reduce((sum, entry) => sum + BigInt(entry.amountMinor), 0n);
+
+/** Whole naira after the bank's fee, leaving out payments already converting. */
+function namedConvertible(): bigint | null {
+  const { named } = state;
+  if (!named) return null;
+  const converting = sumMinor(
+    named.entries.filter((entry) => entry.convertsAt && !entry.conversion)
+  );
+  const most = named.heldMinor - converting - NAMED_WITHDRAWAL_FEE_MINOR;
+  return most < NAMED_LEAST_CONVERT_MINOR ? null : (most / 100n) * 100n;
 }
 
 function namedView(): NamedAccountView {
@@ -161,6 +178,9 @@ function namedView(): NamedAccountView {
   const { named } = state;
   const opening =
     named !== null && Date.now() - named.openedAt < NAMED_OPENING_MS;
+  const moving = sumMinor(
+    (named?.entries ?? []).filter((entry) => entry.convertsAt)
+  );
   return {
     available: true,
     convertAvailable: true,
@@ -171,6 +191,8 @@ function namedView(): NamedAccountView {
       accountName: opening ? null : "JIT/ADA OBI",
       bankName: opening ? null : "Nombank MFB",
       availableMinor: opening ? null : named.heldMinor.toString(),
+      convertibleMinor: namedConvertible()?.toString() ?? null,
+      movingMinor: moving > 0n ? moving.toString() : null,
       autoConvert: named.autoConvert,
     },
     entries: (named?.entries ?? []).map(({ convertsAt: _, ...entry }) => entry),
@@ -696,20 +718,24 @@ export const demoFiat = {
     await latency();
     advanceNamed();
     const { named } = state;
-    if (named && named.heldMinor > 0n) {
+    const amount = namedConvertible();
+    if (named && amount !== null) {
       named.entries.unshift({
         id: uuid(),
         direction: "debit",
-        status: "successful",
-        amountMinor: named.heldMinor.toString(),
-        feeMinor: "0",
+        status: "pending",
+        conversion: true,
+        amountMinor: amount.toString(),
+        feeMinor: NAMED_WITHDRAWAL_FEE_MINOR.toString(),
         counterpartyName: null,
         counterpartyBank: null,
         logoKey: null,
-        usdcMinor: nairaToUsdcMinor(named.heldMinor).toString(),
+        usdcMinor: null,
+        signature: null,
         occurredAt: iso(),
+        convertsAt: Date.now() + NAMED_CONVERT_MS,
       });
-      named.heldMinor = 0n;
+      named.heldMinor -= amount + NAMED_WITHDRAWAL_FEE_MINOR;
     }
     return namedView();
   },

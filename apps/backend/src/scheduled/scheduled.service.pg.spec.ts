@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createAssociatedTokenAccountIdempotentInstruction } from '@solana/spl-token';
 import {
   Keypair,
   PublicKey,
@@ -18,7 +19,11 @@ import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
-import type { SendLimitsService } from '../transfer/send-limits';
+import {
+  SendRefusedError,
+  type SendLimitsService,
+} from '../transfer/send-limits';
+import { TransferService } from '../transfer/transfer.service';
 import type {
   BroadcastResult,
   OpenedNonce,
@@ -49,6 +54,8 @@ class FakeChain implements ScheduledChain {
   onBroadcast: () => Promise<void> = () => Promise.resolve();
   fate: RunOutcome = 'landed';
   closes = true;
+  recipientClosed = false;
+  accountsOpened = 0;
 
   async openNonces(
     count: number,
@@ -143,12 +150,18 @@ class FakeChain implements ScheduledChain {
     return Promise.resolve(this.fate);
   }
 
-  close(): Promise<boolean> {
-    return Promise.resolve(this.closes);
+  async openTokenAccount(
+    _mint: string,
+    owner: string,
+    reserve: () => Promise<void>,
+  ): Promise<void> {
+    if (owner === this.feePayer || !this.recipientClosed) return;
+    await reserve();
+    this.accountsOpened++;
   }
 
-  ensureFeeAccount(): Promise<void> {
-    return Promise.resolve();
+  close(): Promise<boolean> {
+    return Promise.resolve(this.closes);
   }
 }
 
@@ -159,10 +172,14 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let service: ScheduledTransfersService;
   let primary: Keypair;
   let approval: Keypair;
-  let pushes: { title: string }[];
+  let pushes: { title: string; body?: string }[];
   let reserved: { opensAccount: boolean; nonces?: number }[];
   let onReserve: () => void;
   let refuseReserve: boolean;
+  let openings: { intentId: string; setupIntentId: string }[];
+  let refuseOpening: Error | null;
+  let lacksAccount: boolean;
+  let spendFees: (string | undefined)[];
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
 
@@ -191,7 +208,7 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       `CREATE TABLE fiat_orders (id text PRIMARY KEY, user_id text, payload jsonb)`,
     );
     const migration = readFileSync(
-      join(__dirname, '../../drizzle/0087_scheduled_transfers.sql'),
+      join(__dirname, '../../drizzle/0088_scheduled_transfers.sql'),
       'utf8',
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
@@ -217,6 +234,10 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     reserved = [];
     onReserve = () => undefined;
     refuseReserve = false;
+    openings = [];
+    refuseOpening = null;
+    lacksAccount = false;
+    spendFees = [];
     chain = new FakeChain();
 
     const accounts = {
@@ -230,9 +251,17 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     } as unknown as SquadsAccountStore;
     const spends = {
       mintDecimals: () => Promise.resolve(6),
-      buildInstructions: () =>
-        Promise.resolve({
+      lacksTokenAccount: () => Promise.resolve(lacksAccount),
+      buildInstructions: (params: { feeRaw?: string }) => {
+        spendFees.push(params.feeRaw);
+        return Promise.resolve({
           instructions: [
+            createAssociatedTokenAccountIdempotentInstruction(
+              Keypair.generate().publicKey,
+              Keypair.generate().publicKey,
+              new PublicKey(recipient),
+              new PublicKey(USDC),
+            ),
             new TransactionInstruction({
               programId: Keypair.generate().publicKey,
               keys: [
@@ -252,8 +281,9 @@ describePg('ScheduledTransfersService (Postgres)', () => {
           ],
           primarySigner: primary.publicKey.toBase58(),
           approvalSigner: approval.publicKey.toBase58(),
-          opensAccount: false,
-        }),
+          opensAccount: lacksAccount,
+        });
+      },
     } as unknown as SpendService;
     const notifications = {
       notifyScheduled: (_: string, notice: { title: string }) => {
@@ -280,6 +310,11 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         if (refuseReserve) return Promise.reject(new Error('SEND_RATE_LIMIT'));
         reserved.push(send);
         onReserve();
+        return Promise.resolve();
+      },
+      reserveOpening: (_: string, opening: (typeof openings)[number]) => {
+        if (refuseOpening) return Promise.reject(refuseOpening);
+        openings.push(opening);
         return Promise.resolve();
       },
     } as unknown as SendLimitsService;
@@ -738,6 +773,118 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       expect(reserved).toEqual([
         expect.objectContaining({ opensAccount: false, nonces: 1 }),
       ]);
+    });
+  });
+
+  describe('a recipient with no token account', () => {
+    const instructionCounts = (prepared: { unsignedTxBase64: string }[]) =>
+      prepared.map(
+        ({ unsignedTxBase64 }) =>
+          VersionedTransaction.deserialize(
+            Buffer.from(unsignedTxBase64, 'base64'),
+          ).message.compiledInstructions.length,
+      );
+
+    it('is opened one by the first payment, which pays for it, and is never limited', async () => {
+      lacksAccount = true;
+      refuseOpening = new SendRefusedError('NEW_RECIPIENT_LIMIT', 'Too many');
+      await expect(
+        service.quote({
+          mint: USDC,
+          amountRaw: '100000000',
+          toAddress: recipient,
+        }),
+      ).resolves.toEqual({ feeRaw: '500000', openingFeeRaw: '100000' });
+
+      const created = await create('weekly');
+      expect(reserved[0]).toMatchObject({ opensAccount: true, feePaid: true });
+      expect(created.runs.map((r) => r.openingFeeRaw)).toEqual([
+        '100000',
+        ...Array<null>(11).fill(null),
+      ]);
+      expect(instructionCounts(created.runs)).toEqual([
+        2,
+        ...Array<number>(11).fill(1),
+      ]);
+      const plain = Number(spendFees[0]);
+      expect(Number(spendFees[1])).toBe(plain + 100_000);
+
+      await approveAll(created);
+      chain.recipientClosed = true;
+      await makeDue(0);
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(1);
+      expect(chain.accountsOpened).toBe(0);
+    });
+
+    it('shows its fee in Activity as a fee, and other money sent there as a send', async () => {
+      const wallet = Keypair.generate().publicKey.toBase58();
+      const created = await create('once');
+      await approveAll(created);
+      await pool.query(`UPDATE scheduled_transfer_runs SET signature = 'paid'`);
+      await pool.query(
+        `INSERT INTO transfers (id, smart_account_id, signature, direction, mint, amount_raw, from_address, to_address, status)
+         SELECT v.sig, (SELECT smart_account_id FROM scheduled_transfers LIMIT 1), v.sig, 'SEND', $1, '1350000', $2, $3, 'CONFIRMED'
+         FROM (VALUES ('paid'), ('other')) v(sig)`,
+        [USDC, vault, wallet],
+      );
+      const activity = Object.assign(
+        Object.create(TransferService.prototype) as {
+          feesAmong(
+            account: string,
+            signatures: string[],
+          ): Promise<Map<string, string>>;
+        },
+        {
+          db: { client: drizzle(pool, { schema }) },
+          spends: { feePayer: wallet },
+        },
+      );
+      const { rows } = await pool.query<{ id: string }>(
+        'SELECT smart_account_id AS id FROM scheduled_transfers LIMIT 1',
+      );
+      await expect(
+        activity.feesAmong(rows[0].id, ['paid', 'other']),
+      ).resolves.toEqual(new Map([['paid', '1350000']]));
+    });
+
+    it('costs nothing more when there is one already', async () => {
+      const created = await create('daily');
+      expect(created.runs.every((r) => r.openingFeeRaw === null)).toBe(true);
+      expect(new Set(instructionCounts(created.runs))).toEqual(new Set([1]));
+    });
+
+    it('is opened one again, counted every time, when they closed it later', async () => {
+      const created = await create('daily');
+      await approveAll(created);
+      chain.recipientClosed = true;
+      await makeDue(0);
+      await makeDue(1);
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(2);
+      expect(chain.accountsOpened).toBe(2);
+      expect(new Set(openings.map((o) => o.intentId)).size).toBe(2);
+      expect(openings[0].setupIntentId).toBe(`scheduled:${created.scheduleId}`);
+    });
+
+    it('past what Prydd covers, is approved again with the fee in it', async () => {
+      const created = await create('daily');
+      await approveAll(created);
+      chain.recipientClosed = true;
+      chain.fate = 'unlanded';
+      refuseOpening = new SendRefusedError('NEW_RECIPIENT_LIMIT', 'Too many');
+      await makeDue(1);
+      await service.tick();
+      expect(chain.broadcasts).toEqual([]);
+      expect((await runs())[1]).toMatchObject({
+        status: 'needs_reapproval',
+        signature: null,
+      });
+      expect(pushes[0].body).toMatch(/Approve it again/);
+
+      lacksAccount = true;
+      const again = await service.extend('ada', created.scheduleId);
+      expect(again.runs.map((r) => r.openingFeeRaw)).toEqual(['100000']);
     });
   });
 

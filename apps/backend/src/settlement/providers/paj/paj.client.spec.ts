@@ -1,6 +1,11 @@
 import type { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
-import { PajClient, PajRequestError } from './paj.client';
+import {
+  PajClient,
+  PajRequestError,
+  isPajRefusal,
+  usdcConversion,
+} from './paj.client';
 
 const SECRET = 'whsec_test';
 
@@ -159,6 +164,94 @@ describe('PajClient', () => {
         'https://api.paj.test/pub/v2/customers/ext%2Fada/virtual-account',
       );
       expect(init.method).toBe('POST');
+      expect(init.body).toBe('{}');
+    });
+
+    it('opens and changes an account with the vault its dollars go to', async () => {
+      const conversion = usdcConversion('VaultAda111');
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ ...account, conversion }),
+      });
+      const client = makeClient();
+
+      await expect(
+        client.openVirtualAccount('ext_ada', conversion),
+      ).resolves.toMatchObject({ conversion });
+      await client.setVirtualAccountConversion('ext_ada', conversion);
+      await client.setVirtualAccountConversion('ext_ada', { enabled: false });
+
+      const sent = (
+        fetchMock.mock.calls as [string, { method: string; body: string }][]
+      ).map(([url, { method, body }]) => [
+        method,
+        url.replace('https://api.paj.test', ''),
+        JSON.parse(body) as unknown,
+      ]);
+      const path = '/pub/v2/customers/ext_ada/virtual-account';
+      const on = {
+        conversion: {
+          enabled: true,
+          chain: 'SOLANA',
+          mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          recipient: 'VaultAda111',
+        },
+      };
+      expect(sent).toEqual([
+        ['POST', path, on],
+        ['PUT', path, on],
+        ['PUT', path, { conversion: { enabled: false } }],
+      ]);
+    });
+
+    it('withdraws to a bank account under the key it was given', async () => {
+      const withdrawal = {
+        id: 'tx_9',
+        type: 'DEBIT',
+        status: 'PENDING',
+        amount: 4925,
+        fee: 25,
+        currency: 'NGN',
+        time: '2026-12-25T10:00:00.000Z',
+      };
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(withdrawal),
+      });
+      const input = {
+        amount: 4925,
+        bankCode: '000013',
+        accountNumber: '0123456789',
+        narration: 'Prydd naira to dollars',
+        idempotencyKey: 'conv_1',
+      };
+
+      await expect(
+        makeClient().withdrawFromVirtualAccount('ext_ada', input),
+      ).resolves.toMatchObject({ id: 'tx_9', status: 'PENDING' });
+      const [url, init] = fetchMock.mock.calls[0] as [
+        string,
+        { method: string; body: string },
+      ];
+      expect(url).toBe(
+        'https://api.paj.test/pub/v2/customers/ext_ada/virtual-account/withdrawals',
+      );
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(init.body)).toEqual(input);
+    });
+
+    it.each([
+      [400, true],
+      [403, true],
+      [404, true],
+      [408, false],
+      [409, false],
+      [429, false],
+      [500, false],
+      [503, false],
+    ])('reads a %i as a final refusal: %s', (status, refused) => {
+      expect(isPajRefusal(new PajRequestError(status, 'x'))).toBe(refused);
+      expect(isPajRefusal(new Error('timeout'))).toBe(false);
     });
 
     it('keeps a 409 as an error the caller can tell apart', async () => {
@@ -197,6 +290,8 @@ describe('PajClient', () => {
             currency: 'NGN',
             counterparty: { accountName: 'JOHN DOE', bankName: 'GTBank' },
             narration: 'rent',
+            conversionStatus: 'COMPLETED',
+            onrampOrderId: 'onramp_1',
             time: '2026-12-14T11:02:31.000Z',
           },
         ],
@@ -219,7 +314,12 @@ describe('PajClient', () => {
         },
       );
 
-      expect(list.data[0]).toMatchObject({ id: 'tx_1', amount: 5000 });
+      expect(list.data[0]).toMatchObject({
+        id: 'tx_1',
+        amount: 5000,
+        conversionStatus: 'COMPLETED',
+        onrampOrderId: 'onramp_1',
+      });
       const [listUrl] = fetchMock.mock.calls[0] as [string];
       expect(listUrl).toBe(
         'https://api.paj.test/pub/v2/customers/ext_ada/virtual-account/transactions?page=2&size=30&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-22T10%3A00%3A00.000Z',

@@ -14,8 +14,12 @@ const NamedAccountEntrySchema = z.object({
   counterpartyName: z.string().nullable(),
   counterpartyBank: z.string().nullable(),
   logoKey: z.string().nullable(),
+  /** Naira the Consumer turned into dollars themselves, rather than a payment. */
+  conversion: z.boolean().default(false),
   /** The USDC this payment became, in micro-dollars, once it has. */
   usdcMinor: minor.nullable(),
+  /** The transfer that brought those dollars. */
+  signature: z.string().nullable().default(null),
   occurredAt: z.string(),
 });
 
@@ -33,6 +37,10 @@ export const NamedAccountViewSchema = z.object({
       accountName: z.string().nullable(),
       bankName: z.string().nullable(),
       availableMinor: minor.nullable(),
+      /** What a convert would move now, or null when there is too little. */
+      convertibleMinor: minor.nullable().default(null),
+      /** Naira already on its way to dollars. */
+      movingMinor: minor.nullable().default(null),
       autoConvert: z.boolean().default(false),
     })
     .nullable(),
@@ -52,11 +60,26 @@ export function namedAccountOffered(
   return view?.available === true && view.convertAvailable;
 }
 
-/** Naira still in the account, or null when there is none to show. */
-export function heldNaira(account: NamedAccount): string | null {
-  return account.availableMinor && BigInt(account.availableMinor) > 0n
-    ? account.availableMinor
-    : null;
+export interface HeldNaira {
+  amountMinor: string;
+  state: "ready" | "moving" | "too_little";
+}
+
+const ONE_NAIRA = 100n;
+
+/**
+ * The naira to show in the account and whether it can be moved to dollars, or
+ * null when there is none. Naira that can be moved is shown ahead of any
+ * already moving, so a new payment converting never hides it. Kobo left behind
+ * by a convert is not worth showing.
+ */
+export function heldNaira(account: NamedAccount): HeldNaira | null {
+  const { availableMinor, convertibleMinor, movingMinor } = account;
+  if (availableMinor && convertibleMinor)
+    return { amountMinor: availableMinor, state: "ready" };
+  if (movingMinor) return { amountMinor: movingMinor, state: "moving" };
+  if (!availableMinor || BigInt(availableMinor) < ONE_NAIRA) return null;
+  return { amountMinor: availableMinor, state: "too_little" };
 }
 
 /** Kobo as dollars at a reference rate, rounded down: "$33.20". */
@@ -70,11 +93,6 @@ export function nairaAsDollars(
   );
 }
 
-/** Naira the Consumer turned into dollars themselves, rather than a payment. */
-export function isConversion(entry: NamedAccountEntry): boolean {
-  return entry.direction === "debit" && entry.usdcMinor !== null;
-}
-
 export function paymentNaira(entry: NamedAccountEntry): string {
   return displayMoney("NGN", entry.amountMinor);
 }
@@ -86,8 +104,9 @@ export function paymentFee(entry: NamedAccountEntry): string | null {
     : null;
 }
 
-/** What was left of an incoming payment once the bank took its fee. */
+/** What the bank passed on: its fee comes out of money in, and on top of money out. */
 export function paymentNet(entry: NamedAccountEntry): string {
+  if (entry.direction === "debit") return paymentNaira(entry);
   const net = BigInt(entry.amountMinor) - BigInt(entry.feeMinor);
   return displayMoney("NGN", (net > 0n ? net : 0n).toString());
 }

@@ -1,4 +1,6 @@
 import {
+  nairaCovering,
+  usdcCovering,
   NAIRA_TOKEN,
   nairaForUsdc,
   nairaSwapMode,
@@ -50,5 +52,19 @@ describe("payoutRetryAmount", () => {
   });
   it("gives up when the fee is as large as the sale", () => {
     expect(payoutRetryAmount(100n, 200n)).toBeNull();
+  });
+});
+
+describe("pricing from the amount to receive", () => {
+  it.each([1412.37, 1500, 1623.91])("never lands short at %d", (rate) => {
+    for (const amount of [1, 777, 1_000, 49_999]) {
+      expect(
+        nairaForUsdc(usdcCovering(amount, rate), rate)
+      ).toBeGreaterThanOrEqual(amount);
+      const usdc = String(amount * 10_000 + 1);
+      expect(
+        Number(usdcForNaira(nairaCovering(usdc, rate), rate))
+      ).toBeGreaterThanOrEqual(Number(usdc));
+    }
   });
 });

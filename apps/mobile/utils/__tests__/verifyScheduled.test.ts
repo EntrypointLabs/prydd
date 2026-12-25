@@ -1,3 +1,4 @@
+import { UnsignedRunsSchema } from "@/utils/scheduled";
 import {
   Keypair,
   PublicKey,
@@ -5,6 +6,7 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import {
   associatedTokenAddress,
   buildCloseNonce,
@@ -15,6 +17,7 @@ import {
   wrapWithNonce,
 } from "@prydd/smart-account";
 
+import { getUsdcMint } from "@/utils/cluster";
 import {
   checkNonceClose,
   checkPayment,
@@ -23,7 +26,7 @@ import {
   checkSpend,
 } from "@/utils/verifyTransaction";
 
-const USDC = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const USDC = new PublicKey(getUsdcMint());
 const addresses = deriveAccountAddresses(11n);
 const vault = addresses.vault.toBase58();
 const feePayer = Keypair.generate().publicKey;
@@ -34,9 +37,12 @@ const destination = Keypair.generate().publicKey;
 const nonce = Keypair.generate().publicKey;
 const NONCE_VALUE = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
 
-function compile(instructions: TransactionInstruction[]): string {
+function compile(
+  instructions: TransactionInstruction[],
+  payer = feePayer
+): string {
   const message = new TransactionMessage({
-    payerKey: feePayer,
+    payerKey: payer,
     recentBlockhash: NONCE_VALUE,
     instructions,
   }).compileToV0Message();
@@ -138,6 +144,105 @@ describe("checkScheduledRun", () => {
   });
 });
 
+describe("a new recipient fee", () => {
+  const token = associatedTokenAddress(destination, USDC, TOKEN_PROGRAM_ID);
+  const opening = (fee: bigint, on = nonce) =>
+    compile(
+      wrapWithNonce({
+        nonce: on,
+        authority: primary,
+        reclaimer: feePayer,
+        inner: [
+          createAssociatedTokenAccountIdempotentInstruction(
+            feePayer,
+            token,
+            destination,
+            USDC
+          ),
+          spend(100_000_000n, fee),
+        ],
+      })
+    );
+
+  it("is accepted on the payment that opens the account", () => {
+    expect(
+      checkScheduledRun(opening(600_000n), {
+        ...expected,
+        openingFeeRaw: "100000",
+      })
+    ).toBeNull();
+  });
+
+  it("is refused above the fixed price, or when it was not shown", () => {
+    expect(
+      checkScheduledRun(opening(700_000n), {
+        ...expected,
+        openingFeeRaw: "200000",
+      })
+    ).toBe("it charges too much for a new recipient");
+    expect(checkScheduledRun(opening(600_000n), expected)).not.toBeNull();
+  });
+
+  it("is charged once in a batch", () => {
+    const other = Keypair.generate().publicKey;
+    const first = {
+      id: "a",
+      unsignedTxBase64: opening(600_000n),
+      openingFeeRaw: "100000",
+    };
+    const second = {
+      id: "b",
+      unsignedTxBase64: scheduledRun(undefined, undefined, undefined, other),
+    };
+    expect(checkScheduledBatch([first, second], 2, expected)).toBeNull();
+    expect(
+      checkScheduledBatch(
+        [
+          first,
+          {
+            id: "b",
+            unsignedTxBase64: opening(600_000n, other),
+            openingFeeRaw: "100000",
+          },
+        ],
+        2,
+        expected
+      )
+    ).toBe("it charges for a new recipient more than once");
+  });
+
+  it("cannot be hidden behind a negative one on another payment", () => {
+    const other = Keypair.generate().publicKey;
+    const offset = {
+      id: "b",
+      unsignedTxBase64: scheduledRun(100_000_000n, 400_000n, undefined, other),
+      openingFeeRaw: "-100000",
+    };
+    const inflated = {
+      id: "a",
+      unsignedTxBase64: opening(600_000n),
+      openingFeeRaw: "100000",
+    };
+    expect(checkScheduledBatch([inflated, offset], 2, expected)).toBe(
+      "it charges for a new recipient more than once"
+    );
+    expect(checkScheduledBatch([offset], 1, expected)).toBe(
+      "its new recipient fee is negative"
+    );
+    const run = { sequence: 0, dueAt: "2026-12-24T09:00:00.000Z" };
+    expect(
+      UnsignedRunsSchema.safeParse({
+        scheduleId: "s",
+        feeRaw: "500000",
+        runs: [
+          { ...inflated, ...run },
+          { ...offset, ...run },
+        ],
+      }).success
+    ).toBe(false);
+  });
+});
+
 describe("checkSpend", () => {
   it("refuses a send that could be broadcast at any later time", () => {
     expect(
@@ -198,25 +303,38 @@ describe("checkPayment", () => {
 });
 
 describe("checkNonceClose", () => {
-  const close = (to: PublicKey, authority = primary) =>
-    compile([buildCloseNonce({ nonce, authority, to, lamports: 1_447_680 })]);
+  const closing = {
+    primarySigner: primary.toBase58(),
+    feePayer: feePayer.toBase58(),
+  };
+  const close = (to: PublicKey, authority = primary, payer = feePayer) =>
+    compile(
+      [buildCloseNonce({ nonce, authority, to, lamports: 1_447_680 })],
+      payer
+    );
 
   it("accepts the primary closing a nonce into Prydd's fee payer", () => {
-    expect(checkNonceClose(close(feePayer), vault, primary.toBase58())).toBe(
-      null
-    );
+    expect(checkNonceClose(close(feePayer), vault, closing)).toBe(null);
   });
 
   it("refuses a close that pays anyone else", () => {
+    expect(checkNonceClose(close(stranger), vault, closing)).not.toBeNull();
+  });
+
+  it("refuses a stranger who pays for the close and keeps the rent", () => {
+    const theirs = close(stranger, primary, stranger);
+    expect(checkNonceClose(theirs, vault, closing)).toBe(
+      "it returns the rent to someone else"
+    );
     expect(
-      checkNonceClose(close(stranger), vault, primary.toBase58())
-    ).not.toBeNull();
+      checkNonceClose(theirs, vault, { ...closing, feePayer: null })
+    ).toBeNull();
   });
 
   it("refuses a close signed for another key", () => {
-    expect(
-      checkNonceClose(close(feePayer, stranger), vault, primary.toBase58())
-    ).toBe("it is signed for someone else");
+    expect(checkNonceClose(close(feePayer, stranger), vault, closing)).toBe(
+      "it is signed for someone else"
+    );
   });
 });
 

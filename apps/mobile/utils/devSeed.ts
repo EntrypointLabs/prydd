@@ -13,7 +13,13 @@ import type {
   WalletResponse,
 } from "@/utils/apiClient";
 import type { PlusStatus } from "@/utils/plus";
-import { PLUS_SWAP_FEE_BPS, SWAP_FEE_BPS, swapFee } from "@prydd/smart-account";
+import type { WrappedStats } from "@/utils/wrapped";
+import {
+  PLUS_SWAP_FEE_BPS,
+  quoteCovering,
+  SWAP_FEE_BPS,
+  swapFee,
+} from "@prydd/smart-account";
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
@@ -673,6 +679,136 @@ export function seedPendingChange(): StagedChange | null {
  * the demo shows the app as it is while the feature is switched off.
  */
 /**
+ * What `GET /notices` answers in demo mode: nothing, or one notice of the
+ * kind `EXPO_PUBLIC_SEED_NOTICE` names (`security` or `info`).
+ */
+export function seedNotices(): unknown {
+  const kind = process.env.EXPO_PUBLIC_SEED_NOTICE;
+  if (kind === "security") {
+    return [
+      {
+        id: "demo-security",
+        kind,
+        title: "Watch out for fake support",
+        subtitle: "Prydd never asks for your keys",
+        body: [
+          "People are posing as Prydd support on Telegram and WhatsApp and asking for recovery keys.",
+          "Nobody at Prydd will ever ask for a key, a code or a screen share. Anyone who does is not us.",
+          "If you shared anything, move your money to a new Account and tell us from Settings.",
+        ],
+        link: { label: "Read more", url: "https://prydd.co" },
+        until: null,
+      },
+    ];
+  }
+  if (kind === "info") {
+    return [
+      {
+        id: "demo-info",
+        kind,
+        title: "Bank sends pause tonight",
+        subtitle: "11pm to 1am, for maintenance",
+        body: [
+          "Sends to Nigerian banks pause from 11pm to 1am tonight while our partner does maintenance.",
+          "Everything else works as usual, and your money stays where it is.",
+        ],
+        link: null,
+        until: null,
+      },
+    ];
+  }
+  return [];
+}
+
+/**
+ * The seeded Consumer's Wrapped. By default it is what a beta user has: a few
+ * weeks of December. `EXPO_PUBLIC_SEED_WRAPPED` picks another case: `thin` is
+ * someone who has only ever been paid, and `year` is a full twelve months.
+ */
+export function seedWrapped(year: number): WrappedStats {
+  const kuda = { name: "Kuda", logoKey: "kuda" };
+  const blueBottle = {
+    name: "Blue Bottle Coffee",
+    logoUrl: siteIcon("bluebottlecoffee.com"),
+  };
+  const sol = {
+    mint: WRAPPED_SOL_MINT,
+    symbol: "SOL",
+    name: "Solana",
+    iconUrl: null,
+  };
+  const variant = process.env.EXPO_PUBLIC_SEED_WRAPPED;
+
+  if (variant === "thin") {
+    return {
+      year,
+      transactions: 4,
+      activeDays: 3,
+      months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4],
+      busiestMonth: 11,
+      weekdays: [0, 1, 0, 2, 0, 1, 0],
+      night: 0,
+      movedUsd: 120,
+      sent: { count: 0, usd: 0, people: 0, biggestUsd: 0 },
+      received: { count: 4, usd: 120 },
+      bank: { count: 0, naira: 0, top: null },
+      payments: { count: 0, usd: 0, merchants: 0, top: null },
+      swaps: { count: 0, top: null },
+      earn: { deposits: 0, depositedUsd: 0 },
+      firstAt: new Date(year, 11, 14, 16, 5).toISOString(),
+    };
+  }
+
+  if (variant === "year") {
+    return {
+      year,
+      transactions: 214,
+      activeDays: 96,
+      months: [6, 9, 12, 8, 14, 17, 15, 21, 24, 38, 29, 21],
+      busiestMonth: 9,
+      weekdays: [24, 28, 27, 31, 52, 33, 19],
+      night: 22,
+      movedUsd: 19_254.9,
+      sent: { count: 71, usd: 9_480.2, people: 14, biggestUsd: 1_200 },
+      received: { count: 48, usd: 9_162.3 },
+      bank: { count: 31, naira: 2_430_000, top: { ...kuda, count: 12 } },
+      payments: {
+        count: 26,
+        usd: 612.4,
+        merchants: 7,
+        top: { ...blueBottle, count: 9, usd: 58.5 },
+      },
+      swaps: { count: 19, top: { ...sol, count: 7 } },
+      earn: { deposits: 6, depositedUsd: 1_850 },
+      firstAt: new Date(year, 0, 4, 9, 30).toISOString(),
+    };
+  }
+
+  return {
+    year,
+    transactions: 58,
+    activeDays: 17,
+    months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 58],
+    busiestMonth: 11,
+    weekdays: [6, 8, 7, 9, 15, 8, 5],
+    night: 6,
+    movedUsd: 4_286.4,
+    sent: { count: 22, usd: 1_940.2, people: 9, biggestUsd: 400 },
+    received: { count: 14, usd: 2_161.8 },
+    bank: { count: 8, naira: 612_000, top: { ...kuda, count: 4 } },
+    payments: {
+      count: 9,
+      usd: 184.4,
+      merchants: 4,
+      top: { ...blueBottle, count: 4, usd: 26 },
+    },
+    swaps: { count: 7, top: { ...sol, count: 3 } },
+    earn: { deposits: 4, depositedUsd: 650 },
+    firstAt: new Date(year, 11, 4, 9, 30).toISOString(),
+  };
+}
+
+/**
  * Prydd Plus as the seeded Consumer holds it: `member` once they have crossed
  * $100, otherwise part of the way there.
  */
@@ -917,24 +1053,40 @@ function seedToken(mint: string): SeedToken | undefined {
 export function seedSwapQuote(body: {
   inputMint: string;
   outputMint: string;
-  amountRaw: string;
+  amountRaw?: string;
+  receiveRaw?: string;
   fee?: boolean;
   plusFee?: boolean;
 }) {
   const pay = seedToken(body.inputMint);
   const receive = seedToken(body.outputMint);
   if (!pay || !receive) throw new Error("No seeded price for this pair");
-  const usd = (Number(body.amountRaw) / 10 ** pay.decimals) * pay.usdPrice;
-  const out = BigInt(
-    Math.floor((usd / receive.usdPrice) * 10 ** receive.decimals)
-  );
   const slippageBps = 50;
-  const floor = (out * BigInt(10_000 - slippageBps)) / 10_000n;
   const charged = body.fee === true && receive.symbol !== "SOL";
   const bps =
     body.plusFee === true && seedPlus().member
       ? PLUS_SWAP_FEE_BPS
       : SWAP_FEE_BPS;
+  const wanted =
+    body.receiveRaw === undefined
+      ? null
+      : quoteCovering(BigInt(body.receiveRaw), slippageBps, charged ? bps : 0n);
+  const amountInRaw =
+    wanted === null
+      ? (body.amountRaw ?? "0")
+      : String(
+          Math.ceil(
+            ((Number(wanted) / 10 ** receive.decimals) *
+              receive.usdPrice *
+              10 ** pay.decimals) /
+              pay.usdPrice
+          )
+        );
+  const usd = (Number(amountInRaw) / 10 ** pay.decimals) * pay.usdPrice;
+  const out =
+    wanted ??
+    BigInt(Math.floor((usd / receive.usdPrice) * 10 ** receive.decimals));
+  const floor = (out * BigInt(10_000 - slippageBps)) / 10_000n;
   return {
     ...(charged
       ? { feeRaw: swapFee(floor, bps).toString(), feeTo: PRYDD_FEE_WALLET }
@@ -942,7 +1094,7 @@ export function seedSwapQuote(body: {
     quoteId: `demo-quote-${Date.now()}`,
     inputMint: body.inputMint,
     outputMint: body.outputMint,
-    amountInRaw: body.amountRaw,
+    amountInRaw,
     amountOutRaw: out.toString(),
     minAmountOutRaw: (
       (out * BigInt(10_000 - slippageBps)) /

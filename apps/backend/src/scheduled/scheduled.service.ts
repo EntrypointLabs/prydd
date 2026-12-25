@@ -7,7 +7,9 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import {
   PublicKey,
   SystemProgram,
@@ -53,10 +55,11 @@ import {
   type TokenPriceProvider,
 } from '../prices/token-price.interface';
 import { usdValueOf } from '../prices/usd-value';
-import { SendLimitsService } from '../transfer/send-limits';
+import { SendLimitsService, SendRefusedError } from '../transfer/send-limits';
 import { isValidTimeZone, runDueAt, type Repeat } from './schedule-dates';
 import {
   SCHEDULED_CHAIN,
+  type BroadcastResult,
   type OpenedNonce,
   type ScheduledChain,
 } from './scheduled.interface';
@@ -85,6 +88,12 @@ const BANK_RUNS_AHEAD = 3;
 
 /** The scheduling fee never exceeds this, in dollars. */
 const FEE_CAP_USD = 5;
+
+/** What opening a new recipient's token account costs, in dollars. */
+const OPENING_FEE_USD = 0.1;
+
+/** How far the price may move between the quote on screen and the setup. */
+const QUOTE_DRIFT_PERCENT = 10n;
 
 /** A prepared run nobody signed within this long is abandoned. */
 const UNAPPROVED_TTL_MS = 60 * 60 * 1000;
@@ -123,6 +132,8 @@ export interface CreateWalletSchedule {
   repeat: Repeat;
   startsAt: string;
   timeZone: string;
+  /** The opening fee the Consumer was shown. */
+  openingFeeRaw?: string;
 }
 
 export interface CreateBankSchedule {
@@ -146,6 +157,8 @@ export interface UnsignedRun {
   sequence: number;
   dueAt: string;
   unsignedTxBase64: string;
+  /** Paid on top of the scheduling fee, by the run that opens the account. */
+  openingFeeRaw: string | null;
 }
 
 type ScheduleRow = typeof scheduledTransfers.$inferSelect;
@@ -197,6 +210,52 @@ export class ScheduledTransfersService {
     return scheduledTransferFee(amount, cap).toString();
   }
 
+  /** What a schedule to this recipient would charge. */
+  async quote(req: {
+    mint: string;
+    amountRaw: string;
+    toAddress?: string;
+  }): Promise<{ feeRaw: string; openingFeeRaw: string }> {
+    const feeRaw = await this.fee(req.mint, req.amountRaw);
+    const opens =
+      req.toAddress !== undefined &&
+      req.mint !== WRAPPED_SOL_MINT.toBase58() &&
+      (await this.spends.lacksTokenAccount(
+        req.mint,
+        parseAddress(req.toAddress),
+      ));
+    return {
+      feeRaw,
+      openingFeeRaw: opens
+        ? await this.openingFee(req.mint, await this.decimalsOf(req.mint))
+        : '0',
+    };
+  }
+
+  /**
+   * Charged by the payment that opens the recipient's account, so Prydd never
+   * fronts the rent and no payment is held back by a daily limit.
+   */
+  private async openingFee(
+    mint: string,
+    decimals: number,
+    agreedRaw?: string,
+  ): Promise<string> {
+    const price = (await this.prices.getUsdPrices([mint])).get(mint)?.usdPrice;
+    if (!price || price <= 0) {
+      throw new ServiceUnavailableException({
+        code: 'PRICE_UNAVAILABLE',
+        message: 'We could not get a price for this token. Try again shortly.',
+      });
+    }
+    const usd = Math.abs(price - 1) < 0.02 ? 1 : price;
+    const fee = BigInt(Math.ceil((OPENING_FEE_USD / usd) * 10 ** decimals));
+    const agreed = agreedRaw === undefined ? fee : BigInt(agreedRaw);
+    const near =
+      agreed * 100n >= fee * (100n - QUOTE_DRIFT_PERCENT) && agreed <= fee;
+    return (near ? agreed : fee).toString();
+  }
+
   // ── create ─────────────────────────────────────────────────────────
 
   async createWallet(
@@ -204,14 +263,7 @@ export class ScheduledTransfersService {
     req: CreateWalletSchedule,
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
     const startsAt = this.validStart(req.startsAt, req.timeZone);
-    try {
-      new PublicKey(req.toAddress);
-    } catch {
-      throw new BadRequestException({
-        code: 'INVALID_RECIPIENT',
-        message: 'toAddress is not a valid Solana address',
-      });
-    }
+    parseAddress(req.toAddress);
     assertSchedulable(req.mint);
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
@@ -233,16 +285,25 @@ export class ScheduledTransfersService {
       decimals,
       feeRaw,
     });
+    const openingFeeRaw = built.opensAccount
+      ? await this.openingFee(req.mint, decimals, req.openingFeeRaw)
+      : null;
     const scheduleId = createId();
     const sequences = sequencesFrom(0, req.repeat);
     await this.limits.reserve(userId, {
-      intentId: `scheduled:${scheduleId}`,
+      intentId: setupIntent(scheduleId),
       destination: req.toAddress,
       opensAccount: built.opensAccount,
+      feePaid: openingFeeRaw !== null,
       nonces: sequences.length,
     });
-    if (req.mint !== WRAPPED_SOL_MINT.toBase58() && BigInt(feeRaw) > 0n) {
-      await this.chain.ensureFeeAccount(req.mint);
+    if (
+      req.mint !== WRAPPED_SOL_MINT.toBase58() &&
+      (openingFeeRaw !== null || BigInt(feeRaw) > 0n)
+    ) {
+      await this.chain.openTokenAccount(req.mint, this.chain.feePayer, () =>
+        Promise.resolve(),
+      );
     }
 
     const { schedule, claimed } = await this.db.client.transaction(
@@ -276,6 +337,7 @@ export class ScheduledTransfersService {
       built,
       claimed,
       sequences.length,
+      openingFeeRaw,
     );
     return { scheduleId, feeRaw, runs };
   }
@@ -380,6 +442,24 @@ export class ScheduledTransfersService {
       }
     }
 
+    const opensLater = runs.some(
+      (run) =>
+        run.openingFeeRaw !== null &&
+        !plan.sequences.includes(run.sequence) &&
+        ['approving', 'approved', 'sending', 'failed'].includes(run.status),
+    );
+    const openingFeeRaw =
+      built.opensAccount && !opensLater
+        ? await this.openingFee(schedule.mint!, schedule.decimals!)
+        : null;
+    if (openingFeeRaw !== null) {
+      await this.chain.openTokenAccount(
+        schedule.mint!,
+        this.chain.feePayer,
+        () => Promise.resolve(),
+      );
+    }
+
     const claimed = await this.withSchedule(schedule.id, async (tx, locked) => {
       assertExtendable(locked);
       const now = await this.runsOf(schedule.id, tx);
@@ -389,7 +469,13 @@ export class ScheduledTransfersService {
       }
       return this.claimForPreparation(tx, locked, plan.sequences, now);
     });
-    const prepared = await this.prepareRuns(schedule, built, claimed, nonces);
+    const prepared = await this.prepareRuns(
+      schedule,
+      built,
+      claimed,
+      nonces,
+      openingFeeRaw,
+    );
     return { scheduleId, feeRaw, runs: prepared };
   }
 
@@ -403,16 +489,21 @@ export class ScheduledTransfersService {
     }
   }
 
-  private buildSpend(params: {
+  /**
+   * The recipient's account is opened only by a payment that pays for it. Any
+   * other would open it again, at Prydd's cost, whenever they had closed it.
+   */
+  private async buildSpend(params: {
     userId: string;
     toAddress: string;
     mint: string;
     amountRaw: string;
     decimals: number;
     feeRaw: string;
+    opens?: boolean;
   }): Promise<BuiltSpend> {
     const native = params.mint === WRAPPED_SOL_MINT.toBase58();
-    return this.spends.buildInstructions({
+    const built = await this.spends.buildInstructions({
       userId: params.userId,
       destination: params.toAddress,
       mint: native ? PublicKey.default.toBase58() : params.mint,
@@ -423,6 +514,13 @@ export class ScheduledTransfersService {
       bothKeys: true,
       ...(BigInt(params.feeRaw) > 0n ? { feeRaw: params.feeRaw } : {}),
     });
+    if (params.opens) return built;
+    return {
+      ...built,
+      instructions: built.instructions.filter(
+        (ix) => !ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID),
+      ),
+    };
   }
 
   /**
@@ -456,6 +554,7 @@ export class ScheduledTransfersService {
         unsignedTxBase64: null,
         signedTxBase64: null,
         signature: null,
+        openingFeeRaw: null,
         rentReclaimedAt: null,
         updatedAt: now,
       };
@@ -490,13 +589,30 @@ export class ScheduledTransfersService {
    *
    * Opens no more than `allowed` nonces, the number counted against the send
    * limits: a nonce the Consumer closes meanwhile is not replaced for free.
+   *
+   * With an opening fee, the first run pays it and opens the account.
    */
   private async prepareRuns(
     schedule: ScheduleRow,
     built: BuiltSpend,
     claimed: RunRow[],
     allowed: number,
+    openingFeeRaw: string | null,
   ): Promise<UnsignedRun[]> {
+    const opening =
+      openingFeeRaw === null
+        ? null
+        : await this.buildSpend({
+            userId: schedule.userId,
+            toAddress: schedule.toAddress!,
+            mint: schedule.mint!,
+            amountRaw: schedule.amountRaw!,
+            decimals: schedule.decimals!,
+            feeRaw: (
+              BigInt(schedule.feeRaw ?? '0') + BigInt(openingFeeRaw)
+            ).toString(),
+            opens: true,
+          });
     const nonces = new Map<string, OpenedNonce>();
     const known = claimed.filter((run) => run.nonceAddress);
     if (known.length > 0) {
@@ -524,10 +640,11 @@ export class ScheduledTransfersService {
     }
 
     const out: UnsignedRun[] = [];
-    for (const run of claimed) {
+    for (const [i, run] of claimed.entries()) {
       const nonce = nonces.get(run.id)!;
+      const opens = i === 0 && opening !== null;
       const compiled = await this.chain.compileOnNonce({
-        instructions: built.instructions,
+        instructions: (opens ? opening : built).instructions,
         nonce,
         primarySigner: built.primarySigner,
       });
@@ -536,6 +653,7 @@ export class ScheduledTransfersService {
         {
           messageBase64: compiled.messageBase64,
           unsignedTxBase64: compiled.unsignedTxBase64,
+          openingFeeRaw: opens ? openingFeeRaw : null,
         },
       );
       out.push(toUnsigned(written));
@@ -1272,7 +1390,12 @@ export class ScheduledTransfersService {
     });
     if (!sending) return;
 
-    const result = await this.chain.broadcast(sending.signedTxBase64!);
+    const closed =
+      sending.openingFeeRaw === null &&
+      !(await this.openRecipientAccount(schedule));
+    const result: BroadcastResult = closed
+      ? { kind: 'refused', reason: 'refused' }
+      : await this.chain.broadcast(sending.signedTxBase64!);
     if (result.kind === 'broadcast') {
       this.logger.log(
         `scheduled.run_broadcast run=${run.id} signature=${sending.signature}`,
@@ -1289,23 +1412,49 @@ export class ScheduledTransfersService {
     // Not retried: a short balance on the day is the Consumer's to fix, and
     // trying again until it fits would send the payment at a time they did
     // not choose. The signed run stays valid if they want to send it.
-    const failed = await this.moveRun(sending, 'failed', {
+    const next = closed ? 'needs_reapproval' : 'failed';
+    const moved = await this.moveRun(sending, next, {
       failureReason: result.reason,
       // Kept only when something was broadcast that could still land.
       signature: run.signature,
     });
-    if (failed !== 'failed') return;
+    if (moved !== next) return;
     await this.notifications.notifyScheduled(schedule.userId, {
       scheduleId: schedule.id,
       title: `Your payment to ${schedule.recipientLabel} did not go out`,
       body:
         result.reason === 'insufficient_balance'
           ? 'There was not enough in your account. Add money, then send it from Scheduled transfers.'
-          : 'Open Scheduled transfers to see what happened.',
+          : closed
+            ? 'Their account for this token was closed. Approve it again and we will open a new one.'
+            : 'Open Scheduled transfers to see what happened.',
     });
     this.logger.warn(
       `scheduled.run_failed run=${run.id} reason=${result.reason}`,
     );
+  }
+
+  /**
+   * For a recipient who closed their account after the payment was signed.
+   * False past what Prydd covers in a day: the payment then has to be approved
+   * again with the opening fee in it.
+   */
+  private async openRecipientAccount(schedule: ScheduleRow): Promise<boolean> {
+    const { id, userId, mint, toAddress } = schedule;
+    if (mint === WRAPPED_SOL_MINT.toBase58()) return true;
+    try {
+      await this.chain.openTokenAccount(mint!, toAddress!, () =>
+        this.limits.reserveOpening(userId, {
+          intentId: `scheduled-rent:${createId()}`,
+          destination: toAddress!,
+          setupIntentId: setupIntent(id),
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof SendRefusedError) return false;
+      throw err;
+    }
   }
 
   /** The chain says it landed, whatever was thought of it here. */
@@ -1876,6 +2025,8 @@ export class ScheduledTransfersService {
   }
 }
 
+const setupIntent = (scheduleId: string) => `scheduled:${scheduleId}`;
+
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -1992,6 +2143,17 @@ function planExtension(
   return { sequences: sequencesFrom(next, schedule.repeat) };
 }
 
+function parseAddress(raw: string): string {
+  try {
+    return new PublicKey(raw).toBase58();
+  } catch {
+    throw new BadRequestException({
+      code: 'INVALID_RECIPIENT',
+      message: 'toAddress is not a valid Solana address',
+    });
+  }
+}
+
 function parseAmount(raw: string): bigint {
   let amount: bigint;
   try {
@@ -2017,6 +2179,7 @@ function toUnsigned(run: RunRow): UnsignedRun {
     sequence: run.sequence,
     dueAt: run.dueAt.toISOString(),
     unsignedTxBase64: run.unsignedTxBase64!,
+    openingFeeRaw: run.openingFeeRaw,
   };
 }
 
@@ -2163,6 +2326,7 @@ function view(schedule: ScheduleRow, runs: RunRow[]) {
         failureReason: r.failureReason,
         signature: r.signature,
         transferId: r.transferId,
+        openingFeeRaw: r.openingFeeRaw,
       })),
   };
 }

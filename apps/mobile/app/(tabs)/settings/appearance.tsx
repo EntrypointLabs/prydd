@@ -20,6 +20,8 @@ import {
   type AppIconOption,
 } from "@/constants/AppIcons";
 import { usePlus } from "@/hooks/usePlus";
+import { useIconSeason } from "@/hooks/useIconSeason";
+import { runningSeasonIcon } from "@/utils/iconSeason";
 import { useToast } from "@/contexts/ToastContext";
 import { usePalette } from "@/hooks/usePalette";
 import { cn } from "@/utils/cn";
@@ -40,7 +42,13 @@ export default function AppearanceScreen() {
   const member = usePlus().data?.member === true;
   const openPlusOnDismiss = useRef(false);
 
-  const icons = iconsOnOffer(new Date(), icon);
+  const season = useIconSeason();
+  const now = new Date();
+  const icons = iconsOnOffer(
+    now,
+    icon,
+    runningSeasonIcon(season, now.getTime())
+  );
 
   const openPlus = () =>
     router.push("/plus?from=/(tabs)/settings/appearance&enter=rise" as never);

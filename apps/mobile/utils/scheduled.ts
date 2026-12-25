@@ -44,6 +44,9 @@ const RunStatusSchema = z.enum([
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
+/** A negative one could hide an overcharge on another payment in a total. */
+export const RawAmountSchema = z.string().regex(/^\d+$/);
+
 export const ScheduledRunSchema = z.object({
   id: z.string(),
   sequence: z.number(),
@@ -52,6 +55,7 @@ export const ScheduledRunSchema = z.object({
   failureReason: z.string().nullable(),
   signature: z.string().nullable(),
   transferId: z.string().nullable(),
+  openingFeeRaw: RawAmountSchema.nullish(),
 });
 export type ScheduledRun = z.infer<typeof ScheduledRunSchema>;
 
@@ -90,17 +94,25 @@ export type Schedule = z.infer<typeof ScheduleSchema>;
 
 export const UnsignedRunsSchema = z.object({
   scheduleId: z.string(),
-  feeRaw: z.string(),
+  feeRaw: RawAmountSchema,
   runs: z.array(
     z.object({
       id: z.string(),
       sequence: z.number(),
       dueAt: z.string(),
       unsignedTxBase64: z.string(),
+      openingFeeRaw: RawAmountSchema.nullish(),
     })
   ),
 });
 export type UnsignedRuns = z.infer<typeof UnsignedRunsSchema>;
+
+export interface ScheduleFees {
+  /** On top of every payment. */
+  feeRaw: bigint;
+  /** On top of the first one, when it opens the recipient's account. */
+  openingFeeRaw: bigint;
+}
 
 export const ClosesSchema = z.object({
   closes: z.array(
@@ -264,4 +276,11 @@ export function dayLabel(iso: string | Date): string {
     day: "numeric",
     month: "short",
   });
+}
+
+/** What the payments still to come pay to open the recipient's account. */
+export function openingFeeOf(
+  runs: readonly { openingFeeRaw?: string | null }[]
+): bigint {
+  return runs.reduce((sum, run) => sum + BigInt(run.openingFeeRaw ?? "0"), 0n);
 }

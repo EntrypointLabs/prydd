@@ -36,7 +36,7 @@ describePg('SendLimitsService (Postgres)', () => {
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
     const nonces = readFileSync(
-      join(__dirname, '../../drizzle/0087_scheduled_transfers.sql'),
+      join(__dirname, '../../drizzle/0088_scheduled_transfers.sql'),
       'utf8',
     )
       .split('--> statement-breakpoint')
@@ -177,6 +177,35 @@ describePg('SendLimitsService (Postgres)', () => {
     await service.release('r0');
 
     await expect(send('ada')).resolves.toBeUndefined();
+  });
+
+  const open = (setupIntentId: string) =>
+    service.reserveOpening('ada', {
+      intentId: `opening-${++n}`,
+      destination: 'fresh',
+      setupIntentId,
+    });
+
+  it('counts every account a schedule opens, the setup standing for one', async () => {
+    await send('ada', true, 'fresh', 'setup');
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++)
+      await open('setup');
+    await expect(open('setup')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+    await aMomentLater();
+    await expect(send('ada')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
+  });
+
+  it('gives no opening to a setup that did not count one', async () => {
+    for (let i = 0; i < SEND_LIMITS.newRecipientsPerDay; i++) await send('ada');
+    await aMomentLater();
+    await send('ada', false, 'fresh', 'setup');
+    await expect(open('setup')).rejects.toMatchObject(
+      code('NEW_RECIPIENT_LIMIT'),
+    );
   });
 
   it('stops one person opening more nonces than a day allows', async () => {
