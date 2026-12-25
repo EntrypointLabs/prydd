@@ -43,7 +43,7 @@ export class NamedAccountsController {
     return this.accounts.setAutoConvert(req.user.userId, input.autoConvert);
   }
 
-  @Post('convert') @HttpCode(200) convert() {
-    return this.accounts.convert();
+  @Post('convert') @HttpCode(200) convert(@Req() req: ConsumerRequest) {
+    return this.accounts.convert(req.user.userId);
   }
 }

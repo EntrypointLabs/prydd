@@ -74,6 +74,13 @@ const KycCustomerSchema = z.object({
   declineCode: DeclineCode.optional(),
 });
 
+const ConversionSchema = z.object({
+  enabled: z.boolean(),
+  chain: z.string().optional().nullable(),
+  mint: z.string().optional().nullable(),
+  recipient: z.string().optional().nullable(),
+});
+
 const VirtualAccountSchema = z.object({
   externalUserId: z.string().min(1),
   accountNumber: z.string().min(1),
@@ -84,6 +91,7 @@ const VirtualAccountSchema = z.object({
   balance: Amount,
   availableBalance: Amount,
   withdrawalFee: Amount.optional().nullable(),
+  conversion: ConversionSchema.optional().nullable(),
   createdAt: z.string(),
 });
 
@@ -101,6 +109,12 @@ const VirtualAccountTransactionSchema = z.object({
     })
     .optional()
     .nullable(),
+  conversionStatus: z
+    .enum(['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'])
+    .optional()
+    .nullable(),
+  conversionReason: z.string().optional().nullable(),
+  onrampOrderId: z.string().optional().nullable(),
   time: z.string().min(1),
 });
 
@@ -127,6 +141,20 @@ export type PajVirtualAccountTransactions = z.infer<
 
 const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
+/** What PAJ turns a virtual account's deposits into, and where it sends them. */
+export type PajConversion =
+  | { enabled: false }
+  | { enabled: true; chain: 'SOLANA'; mint: string; recipient: string };
+
+export function usdcConversion(recipient: string): PajConversion {
+  return {
+    enabled: true,
+    chain: 'SOLANA',
+    mint: SOLANA_USDC_MINT,
+    recipient,
+  };
+}
+
 interface RampCommon {
   /** Whole naira, or omitted when `amount` names the token side instead. */
   fiatAmount?: number;
@@ -145,6 +173,18 @@ export class PajRequestError extends Error {
     super(message);
     this.name = 'PajRequestError';
   }
+}
+
+/** A 4xx other than these says the same thing however often it is asked. */
+const RETRYABLE_STATUSES = new Set([408, 409, 425, 429]);
+
+export function isPajRefusal(error: unknown): error is PajRequestError {
+  return (
+    error instanceof PajRequestError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    !RETRYABLE_STATUSES.has(error.status)
+  );
 }
 
 /**
@@ -301,13 +341,53 @@ export class PajClient {
 
   /**
    * Opens the customer's one naira account, or returns it if it is already
-   * open. A 409 means an earlier request is still opening it.
+   * open, in which case PAJ ignores `conversion`. A 409 means an earlier
+   * request is still opening it.
    */
-  async openVirtualAccount(externalUserId: string): Promise<PajVirtualAccount> {
+  async openVirtualAccount(
+    externalUserId: string,
+    conversion?: PajConversion,
+  ): Promise<PajVirtualAccount> {
     return VirtualAccountSchema.parse(
       await this.request(virtualAccountPath(externalUserId), {
         method: 'POST',
-        body: {},
+        body: conversion ? { conversion } : {},
+        timeoutMs: REGISTRATION_TIMEOUT_MS,
+      }),
+    );
+  }
+
+  /** Applies to deposits from then on; naira already held stays naira. */
+  async setVirtualAccountConversion(
+    externalUserId: string,
+    conversion: PajConversion,
+  ): Promise<void> {
+    await this.request(virtualAccountPath(externalUserId), {
+      method: 'PUT',
+      body: { conversion },
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+    });
+  }
+
+  /**
+   * Pays a bank account from the customer's naira; PAJ takes its fee on top.
+   * Repeating an `idempotencyKey` returns the first withdrawal, so a retry
+   * after a timeout never pays twice.
+   */
+  async withdrawFromVirtualAccount(
+    externalUserId: string,
+    input: {
+      amount: number;
+      bankCode: string;
+      accountNumber: string;
+      narration: string;
+      idempotencyKey: string;
+    },
+  ): Promise<PajVirtualAccountTransaction> {
+    return VirtualAccountTransactionSchema.parse(
+      await this.request(`${virtualAccountPath(externalUserId)}/withdrawals`, {
+        method: 'POST',
+        body: input,
         timeoutMs: REGISTRATION_TIMEOUT_MS,
       }),
     );

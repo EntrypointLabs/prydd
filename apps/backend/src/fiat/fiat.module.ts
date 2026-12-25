@@ -46,6 +46,7 @@ import { BankSendRouting } from './bank-send-routing.service';
 import { FiatVerificationService } from './verification/verification.service';
 import { FiatWebhookController } from './fiat-webhook.controller';
 import { NamedAccountsController } from './named-accounts/named-accounts.controller';
+import { NamedAccountConversionsService } from './named-accounts/conversions.service';
 import { NamedAccountsService } from './named-accounts/named-accounts.service';
 import { PajModule } from '../settlement/providers/paj/paj.module';
 import { JupiterSwapAdapter } from '../swap/jupiter-swap.adapter';
@@ -86,6 +87,7 @@ import { FiatReceiveTokens } from './receive-tokens';
     BankingRegistry,
     NairaAccountsService,
     NamedAccountsService,
+    NamedAccountConversionsService,
     FiatProviderRegistry,
     SimulatorFiatProvider,
     FonbnkFiatProvider,

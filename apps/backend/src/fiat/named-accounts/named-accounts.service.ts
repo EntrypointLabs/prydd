@@ -1,20 +1,46 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, asc, desc, eq, gt, inArray, min, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  min,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { DbService } from '../../db/db.service';
-import { fiatNamedAccountEntries, fiatNamedAccounts } from '../../db/schema';
+import {
+  fiatNamedAccountConversions,
+  fiatNamedAccountEntries,
+  fiatNamedAccounts,
+} from '../../db/schema';
 import {
   PajClient,
   PajRequestError,
+  isPajRefusal,
+  usdcConversion,
+  type PajConversion,
   type PajVirtualAccount,
   type PajVirtualAccountTransaction,
 } from '../../settlement/providers/paj/paj.client';
 import { FiatError } from '../fiat.errors';
 import { decimalToMinor } from '../fiat-money';
+import { FIAT_STORE } from '../fiat.repository';
+import type { FiatStore } from '../fiat.repository';
 import { bankLogoKeyForName } from '../providers/bank-logos';
 import { numberToDecimal } from '../rate-math';
 import { FiatVerificationService } from '../verification/verification.service';
+import {
+  NamedAccountConversionsService,
+  couldNotConvert,
+} from './conversions.service';
 import type {
   NamedAccountEntryView,
   NamedAccountView,
@@ -36,17 +62,19 @@ const LOCATE_MS = 60_000;
 const BALANCE_FRESH_MS = 30_000;
 const CATCH_UP_BATCH = 500;
 const RECENT_ENTRIES = 20;
-/** PAJ holds what is paid in as naira and has no call that turns it into USDC. */
-const CONVERT_AVAILABLE = false;
 
 type AccountRow = typeof fiatNamedAccounts.$inferSelect;
-type EntryRow = typeof fiatNamedAccountEntries.$inferSelect;
+type ShownEntry = typeof fiatNamedAccountEntries.$inferSelect & {
+  /** Set on the withdrawal behind a conversion the Consumer asked for. */
+  conversionId: string | null;
+};
 
 /**
  * A Consumer's own naira account at PAJ, in their verified name. PAJ holds
  * the naira; this records the account, PAJ's latest figures for it and each
- * payment in or out. Nothing here moves money, and every figure comes from
- * PAJ's API, never from a webhook body.
+ * payment in or out. Every figure comes from PAJ's API, never from a webhook
+ * body. New deposits become dollars at PAJ when the Consumer asks for that;
+ * naira already held is moved by NamedAccountConversionsService.
  */
 @Injectable()
 export class NamedAccountsService {
@@ -57,6 +85,8 @@ export class NamedAccountsService {
     private readonly config: ConfigService,
     private readonly paj: PajClient,
     private readonly verification: FiatVerificationService,
+    private readonly conversions: NamedAccountConversionsService,
+    @Inject(FIAT_STORE) private readonly store: FiatStore,
   ) {}
 
   enabled(): boolean {
@@ -78,11 +108,13 @@ export class NamedAccountsService {
     if (row?.status === 'opening' && verified) {
       row = await this.finishOpening(row);
     } else if (row && row.status !== 'closed' && stale(row)) {
-      row = await this.refresh(row).catch((error: unknown) => {
+      const known = row;
+      await this.follow(known);
+      row = await this.refresh(known).catch((error: unknown) => {
         this.logger.warn(
-          `named_account.refresh_failed account=${row!.id} error=${describe(error)}`,
+          `named_account.refresh_failed account=${known.id} error=${describe(error)}`,
         );
-        return row!;
+        return known;
       });
     }
     return this.present(verified, row);
@@ -103,6 +135,7 @@ export class NamedAccountsService {
         403,
       );
     }
+    if (autoConvert) await this.wanted({ userId, autoConvert });
     await this.db.client
       .insert(fiatNamedAccounts)
       .values({
@@ -122,38 +155,67 @@ export class NamedAccountsService {
     return this.present(true, row);
   }
 
+  /** PAJ is told first, so a choice it did not take is never shown as made. */
   async setAutoConvert(
     userId: string,
     autoConvert: boolean,
   ): Promise<NamedAccountView> {
     this.assertEnabled();
+    const held = await this.row(userId);
+    if (!held) throw noAccount();
+    if (held.status === 'enabled' || held.status === 'disabled') {
+      const conversion = await this.wanted({ userId, autoConvert });
+      try {
+        await this.paj.setVirtualAccountConversion(
+          held.externalUserId,
+          conversion,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `named_account.auto_convert_failed account=${held.id} error=${describe(error)}`,
+        );
+        throw new FiatError(
+          'NAMED_ACCOUNT_CHOICE_FAILED',
+          "We couldn't change auto-convert. Try again in a moment.",
+          503,
+        );
+      }
+    }
     const [row] = await this.db.client
       .update(fiatNamedAccounts)
       .set({ autoConvert, updatedAt: new Date() })
-      .where(
-        and(
-          eq(fiatNamedAccounts.userId, userId),
-          eq(fiatNamedAccounts.provider, PROVIDER),
-        ),
-      )
+      .where(eq(fiatNamedAccounts.id, held.id))
       .returning();
-    if (!row) {
-      throw new FiatError(
-        'NAMED_ACCOUNT_NOT_FOUND',
-        "You don't have a naira account yet.",
-        404,
-      );
-    }
     const verified = (await this.verifiedExternalUserId(userId)) !== null;
     return this.present(verified, row);
   }
 
-  convert(): never {
-    throw new FiatError(
-      'NAMED_ACCOUNT_CONVERT_UNAVAILABLE',
-      "Moving naira to dollars isn't available yet.",
-      503,
-    );
+  /** Moves the naira already in the account to dollars, all that can go now. */
+  async convert(userId: string): Promise<NamedAccountView> {
+    this.assertEnabled();
+    const held = await this.row(userId);
+    if (!held || held.status === 'opening' || held.status === 'closed') {
+      throw noAccount();
+    }
+    const row = await this.refresh(held).catch((error: unknown) => {
+      this.logger.warn(
+        `named_account.refresh_failed account=${held.id} error=${describe(error)}`,
+      );
+      throw new FiatError(
+        'NAMED_ACCOUNT_UNREACHABLE',
+        "We couldn't check your naira balance. Try again in a moment.",
+        503,
+      );
+    });
+    const withdrawal = await this.conversions.start(row);
+    if (withdrawal) await this.recordEntries(row.id, [withdrawal]);
+    if (withdrawal?.status === 'FAILED') {
+      await this.conversions.settle(row);
+      throw couldNotConvert();
+    }
+    const after = await this.refresh(row).catch(() => row);
+    const verified = (await this.verifiedExternalUserId(userId)) !== null;
+    return this.present(verified, after);
   }
 
   /**
@@ -187,6 +249,7 @@ export class NamedAccountsService {
       transactionId,
       sentAt && !Number.isNaN(sentAt.getTime()) ? sentAt : null,
     );
+    await this.conversions.settle(row);
     await this.refresh(row);
     return true;
   }
@@ -235,7 +298,29 @@ export class NamedAccountsService {
   /** Records any payment not yet recorded, then PAJ's figures after them. */
   async catchUp(row: AccountRow): Promise<AccountRow> {
     await this.recordSinceLastPass(row);
+    await this.follow(row);
     return this.refresh(row);
+  }
+
+  /**
+   * Moves on whatever is turning into dollars. Never fatal: the account still
+   * shows, and the next look tries again.
+   */
+  private async follow(row: AccountRow): Promise<void> {
+    try {
+      const withdrawal = await this.conversions.resume(row);
+      if (withdrawal === 'lapsed') {
+        await this.readUntilFound(row, {}, null, 1);
+        await this.conversions.close(row);
+      } else if (withdrawal) {
+        await this.recordEntries(row.id, [withdrawal]);
+      }
+      await this.conversions.settle(row);
+    } catch (error) {
+      this.logger.warn(
+        `named_account.follow_failed account=${row.id} error=${describe(error)}`,
+      );
+    }
   }
 
   /**
@@ -370,13 +455,17 @@ export class NamedAccountsService {
       .where(eq(fiatNamedAccounts.id, id));
   }
 
-  /** One statement per page; a payment already held only changes status. */
+  /**
+   * One statement per page; a payment already held only changes status, its
+   * own or its conversion's.
+   */
   private async recordEntries(
     accountId: string,
     transactions: PajVirtualAccountTransaction[],
   ): Promise<void> {
     const byId = new Map(transactions.map((tx) => [tx.id, tx]));
     if (byId.size === 0) return;
+    const entry = fiatNamedAccountEntries;
     await this.db.client
       .insert(fiatNamedAccountEntries)
       .values(
@@ -390,6 +479,11 @@ export class NamedAccountsService {
           feeMinor: toMinor(tx.fee),
           counterpartyName: tx.counterparty?.accountName ?? null,
           counterpartyBank: tx.counterparty?.bankName ?? null,
+          autoConvertStatus: tx.conversionStatus
+            ? AUTO_CONVERT_STATUS[tx.conversionStatus]
+            : null,
+          autoConvertReason: tx.conversionReason ?? null,
+          onrampOrderId: tx.onrampOrderId ?? null,
           occurredAt: new Date(tx.time),
         })),
       )
@@ -398,8 +492,14 @@ export class NamedAccountsService {
           fiatNamedAccountEntries.accountId,
           fiatNamedAccountEntries.providerTransactionId,
         ],
-        set: { status: sql`excluded.status`, updatedAt: new Date() },
-        setWhere: sql`${fiatNamedAccountEntries.status} <> excluded.status`,
+        set: {
+          status: sql`excluded.status`,
+          autoConvertStatus: sql`excluded.auto_convert_status`,
+          autoConvertReason: sql`excluded.auto_convert_reason`,
+          onrampOrderId: sql`excluded.onramp_order_id`,
+          updatedAt: new Date(),
+        },
+        setWhere: sql`(${entry.status}, ${entry.autoConvertStatus}, ${entry.autoConvertReason}, ${entry.onrampOrderId}) IS DISTINCT FROM (excluded.status, excluded.auto_convert_status, excluded.auto_convert_reason, excluded.onramp_order_id)`,
       });
   }
 
@@ -416,15 +516,18 @@ export class NamedAccountsService {
   ): Promise<AccountRow | null> {
     try {
       return await this.save(
-        row.id,
-        await this.paj.openVirtualAccount(row.externalUserId),
+        row,
+        await this.paj.openVirtualAccount(
+          row.externalUserId,
+          row.autoConvert ? await this.wanted(row) : undefined,
+        ),
       );
     } catch (error) {
       if (error instanceof PajRequestError && error.status === 409) return row;
       this.logger.warn(
         `named_account.open_failed account=${row.id} error=${describe(error)}`,
       );
-      if (isRefusal(error)) {
+      if (isPajRefusal(error)) {
         await this.db.client
           .delete(fiatNamedAccounts)
           .where(
@@ -458,7 +561,7 @@ export class NamedAccountsService {
   /** PAJ answers 404 for an account it has closed. */
   private async refresh(row: AccountRow): Promise<AccountRow> {
     const account = await this.paj.getVirtualAccount(row.externalUserId);
-    if (account) return this.save(row.id, account);
+    if (account) return this.save(row, account);
     const [closed] = await this.db.client
       .update(fiatNamedAccounts)
       .set({ status: 'closed', updatedAt: new Date() })
@@ -469,7 +572,7 @@ export class NamedAccountsService {
   }
 
   private async save(
-    id: string,
+    held: AccountRow,
     account: PajVirtualAccount,
   ): Promise<AccountRow> {
     const now = new Date();
@@ -489,9 +592,44 @@ export class NamedAccountsService {
         observedAt: now,
         updatedAt: now,
       })
-      .where(eq(fiatNamedAccounts.id, id))
+      .where(eq(fiatNamedAccounts.id, held.id))
       .returning();
+    await this.align(row, account);
     return row;
+  }
+
+  /**
+   * The Consumer's choice is the one held here. PAJ can differ after a save
+   * that timed out, or when the account was already open and so ignored the
+   * choice sent with it.
+   */
+  private async align(
+    row: AccountRow,
+    account: PajVirtualAccount,
+  ): Promise<void> {
+    try {
+      const wanted = await this.wanted(row);
+      if (sameConversion(wanted, account.conversion)) return;
+      await this.paj.setVirtualAccountConversion(row.externalUserId, wanted);
+    } catch (error) {
+      this.logger.warn(
+        `named_account.align_failed account=${row.id} error=${describe(error)}`,
+      );
+    }
+  }
+
+  /** Dollars only ever go to the Consumer's own vault, read here each time. */
+  private async wanted(
+    row: Pick<AccountRow, 'userId' | 'autoConvert'>,
+  ): Promise<PajConversion> {
+    if (!row.autoConvert) return { enabled: false };
+    const vault = await this.store.vault(row.userId);
+    if (vault) return usdcConversion(vault);
+    throw new FiatError(
+      'ACCOUNT_NOT_READY',
+      'Your Account is still being set up.',
+      409,
+    );
   }
 
   private assertEnabled(): void {
@@ -507,24 +645,66 @@ export class NamedAccountsService {
     verified: boolean,
     row: AccountRow | null,
   ): Promise<NamedAccountView> {
-    const entries = row
-      ? await this.db.client
-          .select()
-          .from(fiatNamedAccountEntries)
-          .where(eq(fiatNamedAccountEntries.accountId, row.id))
-          .orderBy(
-            desc(fiatNamedAccountEntries.occurredAt),
-            desc(fiatNamedAccountEntries.id),
-          )
-          .limit(RECENT_ENTRIES)
-      : [];
+    if (!row) {
+      return {
+        available: true,
+        convertAvailable: true,
+        verified,
+        account: null,
+        entries: [],
+      };
+    }
+    const [entries, convertible, moving] = await Promise.all([
+      this.recentEntries(row.id),
+      this.conversions.convertibleMinor(row),
+      this.conversions.movingMinor(row.id),
+    ]);
     return {
       available: true,
-      convertAvailable: CONVERT_AVAILABLE,
+      convertAvailable: true,
       verified,
-      account: row ? accountView(row) : null,
+      account: accountView(row, convertible, moving),
       entries: entries.map(entryView),
     };
+  }
+
+  /**
+   * The latest payments, leaving out the debits PAJ makes to pay for its own
+   * conversions: the credit each one converted already says so.
+   */
+  private async recentEntries(accountId: string): Promise<ShownEntry[]> {
+    const conversions = fiatNamedAccountConversions;
+    return this.db.client
+      .select({
+        ...getTableColumns(fiatNamedAccountEntries),
+        conversionId: conversions.id,
+      })
+      .from(fiatNamedAccountEntries)
+      .leftJoin(
+        conversions,
+        and(
+          eq(conversions.accountId, fiatNamedAccountEntries.accountId),
+          eq(
+            conversions.withdrawalId,
+            fiatNamedAccountEntries.providerTransactionId,
+          ),
+        ),
+      )
+      .where(
+        and(
+          eq(fiatNamedAccountEntries.accountId, accountId),
+          or(
+            eq(fiatNamedAccountEntries.direction, 'credit'),
+            isNull(fiatNamedAccountEntries.onrampOrderId),
+            isNotNull(conversions.id),
+          ),
+        ),
+      )
+      .orderBy(
+        desc(fiatNamedAccountEntries.occurredAt),
+        desc(fiatNamedAccountEntries.id),
+      )
+      .limit(RECENT_ENTRIES);
   }
 
   private async row(userId: string): Promise<AccountRow | null> {
@@ -545,15 +725,24 @@ export class NamedAccountsService {
   }
 }
 
-/** A 4xx other than these says the same thing however often it is asked. */
-const RETRYABLE_STATUSES = new Set([408, 409, 425, 429]);
+function noAccount(): FiatError {
+  return new FiatError(
+    'NAMED_ACCOUNT_NOT_FOUND',
+    "You don't have a naira account yet.",
+    404,
+  );
+}
 
-function isRefusal(error: unknown): error is PajRequestError {
+function sameConversion(
+  wanted: PajConversion,
+  set: PajVirtualAccount['conversion'],
+): boolean {
+  if (!wanted.enabled) return !set?.enabled;
   return (
-    error instanceof PajRequestError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    !RETRYABLE_STATUSES.has(error.status)
+    set?.enabled === true &&
+    set.chain === wanted.chain &&
+    set.mint === wanted.mint &&
+    set.recipient === wanted.recipient
   );
 }
 
@@ -562,6 +751,13 @@ const ENTRY_STATUS = {
   SUCCESSFUL: 'successful',
   FAILED: 'failed',
   REVERSED: 'reversed',
+} as const;
+
+const AUTO_CONVERT_STATUS = {
+  PENDING: 'pending',
+  PROCESSING: 'processing',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
 } as const;
 
 function toMinor(naira: number): bigint {
@@ -576,6 +772,8 @@ function stale(row: AccountRow): boolean {
 
 function accountView(
   row: AccountRow,
+  convertible: bigint | null,
+  moving: bigint | null,
 ): NonNullable<NamedAccountView['account']> {
   return {
     status: row.status,
@@ -585,16 +783,23 @@ function accountView(
     balanceMinor: row.balanceMinor?.toString() ?? null,
     availableMinor: row.availableMinor?.toString() ?? null,
     withdrawalFeeMinor: row.withdrawalFeeMinor?.toString() ?? null,
+    convertibleMinor: convertible?.toString() ?? null,
+    movingMinor: moving?.toString() ?? null,
     observedAt: row.observedAt?.toISOString() ?? null,
     autoConvert: row.autoConvert,
   };
 }
 
-function entryView(entry: EntryRow): NamedAccountEntryView {
+function entryView(entry: ShownEntry): NamedAccountEntryView {
+  const conversion = entry.conversionId !== null;
+  // The bank finishing its part is not the end of it: the dollars are.
+  const arriving =
+    conversion && entry.status === 'successful' && entry.usdcMinor === null;
   return {
     id: entry.id,
     direction: entry.direction,
-    status: entry.status,
+    status: arriving ? 'pending' : entry.status,
+    conversion,
     amountMinor: entry.amountMinor.toString(),
     feeMinor: entry.feeMinor.toString(),
     counterpartyName: entry.counterpartyName,
@@ -602,7 +807,8 @@ function entryView(entry: EntryRow): NamedAccountEntryView {
     logoKey: entry.counterpartyBank
       ? bankLogoKeyForName(entry.counterpartyBank)
       : null,
-    usdcMinor: null,
+    usdcMinor: entry.usdcMinor?.toString() ?? null,
+    signature: entry.settlementSignature,
     occurredAt: entry.occurredAt.toISOString(),
   };
 }

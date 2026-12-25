@@ -1,3 +1,4 @@
+import { UnsignedRunsSchema } from "@/utils/scheduled";
 import {
   Keypair,
   PublicKey,
@@ -208,6 +209,37 @@ describe("a new recipient fee", () => {
         expected
       )
     ).toBe("it charges for a new recipient more than once");
+  });
+
+  it("cannot be hidden behind a negative one on another payment", () => {
+    const other = Keypair.generate().publicKey;
+    const offset = {
+      id: "b",
+      unsignedTxBase64: scheduledRun(100_000_000n, 400_000n, undefined, other),
+      openingFeeRaw: "-100000",
+    };
+    const inflated = {
+      id: "a",
+      unsignedTxBase64: opening(600_000n),
+      openingFeeRaw: "100000",
+    };
+    expect(checkScheduledBatch([inflated, offset], 2, expected)).toBe(
+      "it charges for a new recipient more than once"
+    );
+    expect(checkScheduledBatch([offset], 1, expected)).toBe(
+      "its new recipient fee is negative"
+    );
+    const run = { sequence: 0, dueAt: "2026-12-24T09:00:00.000Z" };
+    expect(
+      UnsignedRunsSchema.safeParse({
+        scheduleId: "s",
+        feeRaw: "500000",
+        runs: [
+          { ...inflated, ...run },
+          { ...offset, ...run },
+        ],
+      }).success
+    ).toBe(false);
   });
 });
 

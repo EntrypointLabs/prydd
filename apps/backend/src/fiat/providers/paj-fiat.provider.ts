@@ -26,14 +26,14 @@ import {
 } from '../rate-math';
 import { payoutNarration } from './payout-narration';
 
-const ROUTE_ID = 'paj:ngn-usdc';
+export const PAJ_DEPOSIT_ROUTE_ID = 'paj:ngn-usdc';
 const SEND_ROUTE_ID = 'paj:usdc-ngn';
 // Rates are indicative and PAJ prices the order when it opens, so a quote is
 // only a preview; it lives long enough to read and confirm.
 const QUOTE_TTL_MS = 2 * 60_000;
-const MIN_NAIRA = 100n;
+export const PAJ_MIN_DEPOSIT_NAIRA = 100n;
 // PAJ refuses larger single orders; the exact ceiling is theirs to change.
-const MAX_NAIRA = 5_000_000n;
+export const PAJ_MAX_DEPOSIT_NAIRA = 5_000_000n;
 const DEFAULT_DEPOSIT_WINDOW_MINUTES = 30;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const MIN_PAYOUT_NAIRA = 1_000n;
@@ -93,7 +93,7 @@ export class PajFiatProvider implements FiatProvider {
     if (!this.configured()) return [];
     return [
       {
-        id: ROUTE_ID,
+        id: PAJ_DEPOSIT_ROUTE_ID,
         provider: this.name,
         direction: 'receive',
         environment: 'production',
@@ -131,7 +131,7 @@ export class PajFiatProvider implements FiatProvider {
     receive?: FiatReceiveToken,
   ): Promise<ProviderFiatQuote> {
     if (route.id === SEND_ROUTE_ID) return this.payoutQuote(amountMinor, side);
-    if (route.id !== ROUTE_ID || side !== 'debit') {
+    if (route.id !== PAJ_DEPOSIT_ROUTE_ID || side !== 'debit') {
       throw new FiatError(
         'UNSUPPORTED_QUOTE',
         'Enter the naira amount you will send.',
@@ -142,10 +142,10 @@ export class PajFiatProvider implements FiatProvider {
       throw new FiatError('INVALID_AMOUNT', 'Use a whole naira amount.');
     }
     const naira = kobo / 100n;
-    if (naira < MIN_NAIRA || naira > MAX_NAIRA) {
+    if (naira < PAJ_MIN_DEPOSIT_NAIRA || naira > PAJ_MAX_DEPOSIT_NAIRA) {
       throw new FiatError(
         'AMOUNT_OUT_OF_RANGE',
-        `Send between ₦${MIN_NAIRA.toLocaleString('en-NG')} and ₦${MAX_NAIRA.toLocaleString('en-NG')}.`,
+        `Send between ₦${PAJ_MIN_DEPOSIT_NAIRA.toLocaleString('en-NG')} and ₦${PAJ_MAX_DEPOSIT_NAIRA.toLocaleString('en-NG')}.`,
       );
     }
     const rates = await this.call(() => this.paj.getRates());
@@ -278,12 +278,12 @@ export class PajFiatProvider implements FiatProvider {
       kobo = (usdcToFiat(usdc, rate, 2) / 100n) * 100n;
     }
     const naira = kobo / 100n;
-    if (naira < MIN_PAYOUT_NAIRA || naira > MAX_NAIRA) {
+    if (naira < MIN_PAYOUT_NAIRA || naira > PAJ_MAX_DEPOSIT_NAIRA) {
       throw new FiatError(
         'AMOUNT_OUT_OF_RANGE',
         naira < MIN_PAYOUT_NAIRA
           ? 'The smallest bank transfer is ₦1,000.'
-          : `Send at most ₦${MAX_NAIRA.toLocaleString('en-NG')}.`,
+          : `Send at most ₦${PAJ_MAX_DEPOSIT_NAIRA.toLocaleString('en-NG')}.`,
       );
     }
     return {

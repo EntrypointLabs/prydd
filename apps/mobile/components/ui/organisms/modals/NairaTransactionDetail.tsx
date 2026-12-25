@@ -9,7 +9,6 @@ import { usePalette } from "@/hooks/usePalette";
 import type { ActivityEntry } from "@/utils/activity";
 import { cn } from "@/utils/cn";
 import {
-  isConversion,
   paymentDollars,
   paymentFee,
   paymentNaira,
@@ -95,7 +94,7 @@ export function NairaTransactionDetail({
           </Row>
         </Group>
 
-        {isConversion(naira) ? null : (
+        {naira.conversion ? null : (
           <Group title={credit ? "From" : "Sent to"}>
             <Row label="Name">
               <Value>{naira.counterpartyName ?? "Bank account"}</Value>
