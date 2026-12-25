@@ -36,7 +36,7 @@ describePg('SendLimitsService (Postgres)', () => {
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
     const nonces = readFileSync(
-      join(__dirname, '../../drizzle/0087_scheduled_transfers.sql'),
+      join(__dirname, '../../drizzle/0088_scheduled_transfers.sql'),
       'utf8',
     )
       .split('--> statement-breakpoint')

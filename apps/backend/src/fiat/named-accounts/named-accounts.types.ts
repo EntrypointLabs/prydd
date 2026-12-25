@@ -28,6 +28,10 @@ export interface NamedAccountView {
     balanceMinor: string | null;
     availableMinor: string | null;
     withdrawalFeeMinor: string | null;
+    /** What a convert would move now, after that fee; null when it can't. */
+    convertibleMinor: string | null;
+    /** Naira on its way to dollars, until they arrive. */
+    movingMinor: string | null;
     observedAt: string | null;
     autoConvert: boolean;
   } | null;
@@ -39,6 +43,8 @@ export interface NamedAccountEntryView {
   id: string;
   direction: 'credit' | 'debit';
   status: (typeof NAMED_ACCOUNT_ENTRY_STATUSES)[number];
+  /** True when the Consumer moved this naira to dollars, not paid someone. */
+  conversion: boolean;
   amountMinor: string;
   feeMinor: string;
   counterpartyName: string | null;
@@ -46,5 +52,7 @@ export interface NamedAccountEntryView {
   logoKey: string | null;
   /** The USDC this payment became, in micro-dollars, once it has. */
   usdcMinor: string | null;
+  /** The transfer that delivered those dollars, so they are not shown twice. */
+  signature: string | null;
   occurredAt: string;
 }

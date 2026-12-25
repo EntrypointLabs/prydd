@@ -3,14 +3,20 @@ import { ConfigService } from '@nestjs/config';
 import { and, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
-import { fiatOrders, smartAccounts, transfers } from '../db/schema';
+import {
+  fiatNamedAccountEntries,
+  fiatNamedAccounts,
+  fiatOrders,
+  smartAccounts,
+  transfers,
+} from '../db/schema';
 import type {
   FiatMoney,
   FiatStatus,
   TokenMoney,
 } from './fiat-provider.interface';
 import type { FiatOrder } from './fiat.types';
-import { bankLogoKey } from './providers/bank-logos';
+import { bankLogoKey, bankLogoKeyForName } from './providers/bank-logos';
 
 /** What Activity needs to show a ramp transfer in naira rather than as a token move. */
 export interface RampDetails {
@@ -32,7 +38,10 @@ export interface RampDetails {
   tokenMint: string | null;
   /** The partner's fee on top, in USDC minor units; null when there was none. */
   feeMinor: string | null;
-  /** The person paid, for a send. A deposit's payer is not something we learn. */
+  /**
+   * The person paid, for a send, or whoever paid into the Consumer's naira
+   * account. The payer of any other deposit is not something we learn.
+   */
   counterpartyName: string | null;
   bankName: string | null;
   bankCode: string | null;
@@ -428,11 +437,86 @@ export class RampActivityService {
         const details = matched.get(t.id);
         if (details) result.set(t.id, details);
       }
+      const unmatched = refs.filter((t) => !result.has(t.id));
+      for (const [id, details] of await this.nairaPayments(userId, unmatched))
+        result.set(id, details);
       return result;
     } catch (err) {
       this.logger.warn('ramp.match_failed; activity renders as transfers', err);
       return new Map();
     }
+  }
+
+  /**
+   * Arrivals that are payments into the Consumer's naira account, which the
+   * partner turned into dollars. No order of ours stands behind those.
+   */
+  private async nairaPayments(
+    userId: string,
+    refs: RampTransferRef[],
+  ): Promise<Map<string, RampDetails>> {
+    const bySignature = new Map(
+      refs
+        .filter((t) => t.direction === 'RECEIVE' && t.mint === this.usdcMint)
+        .flatMap((t) => (t.signature ? [[t.signature, t.id] as const] : [])),
+    );
+    const result = new Map<string, RampDetails>();
+    if (bySignature.size === 0) return result;
+    const rows = await this.db.client
+      .select({
+        id: fiatNamedAccountEntries.id,
+        amountMinor: fiatNamedAccountEntries.amountMinor,
+        usdcMinor: fiatNamedAccountEntries.usdcMinor,
+        counterpartyName: fiatNamedAccountEntries.counterpartyName,
+        counterpartyBank: fiatNamedAccountEntries.counterpartyBank,
+        signature: fiatNamedAccountEntries.settlementSignature,
+      })
+      .from(fiatNamedAccountEntries)
+      .innerJoin(
+        fiatNamedAccounts,
+        eq(fiatNamedAccounts.id, fiatNamedAccountEntries.accountId),
+      )
+      .where(
+        and(
+          eq(fiatNamedAccounts.userId, userId),
+          eq(fiatNamedAccountEntries.direction, 'credit'),
+          inArray(fiatNamedAccountEntries.settlementSignature, [
+            ...bySignature.keys(),
+          ]),
+        ),
+      );
+    for (const row of rows) {
+      const transferId = bySignature.get(row.signature ?? '');
+      if (!transferId || row.usdcMinor === null) continue;
+      const amountMinor = row.amountMinor.toString();
+      result.set(transferId, {
+        orderId: row.id,
+        direction: 'receive',
+        orderStatus: 'completed',
+        fiatCurrency: 'NGN',
+        fiatAmountMinor: amountMinor,
+        fiatDecimals: 2,
+        rate: rateOf(
+          { currency: 'NGN', amountMinor, decimals: 2 },
+          {
+            currency: 'USDC',
+            amountMinor: row.usdcMinor.toString(),
+            decimals: 6,
+          },
+        ),
+        tokenSymbol: 'USDC',
+        tokenMint: null,
+        feeMinor: null,
+        counterpartyName: row.counterpartyName,
+        bankName: row.counterpartyBank,
+        bankCode: null,
+        logoKey: row.counterpartyBank
+          ? bankLogoKeyForName(row.counterpartyBank)
+          : null,
+        accountLast4: null,
+      });
+    }
+    return result;
   }
 
   /** The ramp details of these orders of the Consumer's, by order id. */

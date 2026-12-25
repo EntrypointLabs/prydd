@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ActivityIndicator, Share, View } from "react-native";
+import { ActivityIndicator, Alert, Share, View } from "react-native";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -37,6 +37,7 @@ import {
   heldNaira,
   nairaAsDollars,
   namedAccountOffered,
+  type HeldNaira,
   type NamedAccount,
 } from "@/utils/named-account";
 import { userMessage } from "@/utils/userError";
@@ -285,8 +286,25 @@ function Opening() {
 
 function AccountDetails({ account }: { account: NamedAccount }) {
   const autoConvert = useAutoConvert(account.autoConvert);
+  const convert = useConvertNamedAccount();
   const { pt, text } = useSheetScale();
   const { accountNumber, accountName, bankName } = account;
+
+  const moveToDollars = () =>
+    convert.mutate(undefined, {
+      onSuccess: () =>
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        ),
+    });
+
+  const chooseAutoConvert = (on: boolean) =>
+    autoConvert.choose(on, {
+      onSuccess: (view) => {
+        const waiting = view.account?.convertibleMinor;
+        if (on && waiting) askToConvertHeld(waiting, moveToDollars);
+      },
+    });
 
   const share = () => {
     analytics.track("receive_details_shared", { kind: "account_number" });
@@ -319,12 +337,17 @@ function AccountDetails({ account }: { account: NamedAccount }) {
           strip={
             <AutoConvertRow
               value={autoConvert.on}
-              onChange={autoConvert.choose}
+              onChange={chooseAutoConvert}
             />
           }
         >
           <CardTitle title={TITLE} subtitle={SUBTITLE} />
-          <HeldBalance held={heldNaira(account)} />
+          <HeldBalance
+            held={heldNaira(account)}
+            asking={convert.isPending}
+            error={convert.error}
+            onMove={moveToDollars}
+          />
           <CardRule />
           <View style={{ gap: pt(14) }}>
             {accountNumber ? (
@@ -362,14 +385,41 @@ function AccountDetails({ account }: { account: NamedAccount }) {
   );
 }
 
-/** Naira waiting in the account, with the one tap that turns all of it into dollars. */
-function HeldBalance({ held }: { held: string | null }) {
-  const rates = useDisplayRates();
-  const convert = useConvertNamedAccount();
-  const { pt, text } = useSheetScale();
-  const [shown, setShown] = useState(held);
-  if (held !== null && held !== shown) setShown(held);
+/** Auto-convert covers new payments only, so naira already here is asked about. */
+function askToConvertHeld(amountMinor: string, onMove: () => void) {
+  Alert.alert(
+    `Move ${displayMoney("NGN", amountMinor)} to dollars too?`,
+    "Auto-convert only covers new payments. This naira is already in your account.",
+    [
+      { text: "Keep in naira", style: "cancel" },
+      { text: "Move to dollars", onPress: onMove },
+    ]
+  );
+}
 
+/** Naira waiting in the account, with the one tap that turns all of it into dollars. */
+function HeldBalance({
+  held,
+  asking,
+  error,
+  onMove,
+}: {
+  held: HeldNaira | null;
+  asking: boolean;
+  error: Error | null;
+  onMove: () => void;
+}) {
+  const rates = useDisplayRates();
+  const { pt, text } = useSheetScale();
+  const [last, setLast] = useState(held);
+  if (
+    held !== null &&
+    (held.amountMinor !== last?.amountMinor || held.state !== last.state)
+  )
+    setLast(held);
+
+  const shown = last?.amountMinor;
+  const moving = asking || last?.state === "moving";
   const [whole, cents = "00"] = displayMoney("NGN", shown ?? "0").split(".");
   const nairaPerUsd = rates.data?.perUsd.NGN;
 
@@ -404,24 +454,19 @@ function HeldBalance({ held }: { held: string | null }) {
           {`≈ ${nairaAsDollars(shown, nairaPerUsd)}`}
         </Typography>
       ) : null}
-      <PillButton
-        title="Move to dollars"
-        size="sm"
-        style={{ marginTop: pt(16), height: pt(36) }}
-        textStyle={text("body")}
-        loading={convert.isPending}
-        onPress={() =>
-          convert.mutate(undefined, {
-            onSuccess: () =>
-              void Haptics.notificationAsync(
-                Haptics.NotificationFeedbackType.Success
-              ),
-          })
-        }
-      />
-      {convert.isError ? (
+      <Reveal open={last?.state !== "too_little"}>
+        <PillButton
+          title={moving ? "Moving to dollars" : "Move to dollars"}
+          size="sm"
+          style={{ marginTop: pt(16), height: pt(36) }}
+          textStyle={text("body")}
+          loading={moving}
+          onPress={onMove}
+        />
+      </Reveal>
+      {error && !moving ? (
         <Footnote tone="error" className="mt-3">
-          {errorMessage(convert.error)}
+          {errorMessage(error)}
         </Footnote>
       ) : null}
     </Reveal>

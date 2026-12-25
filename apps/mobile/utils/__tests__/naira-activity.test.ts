@@ -1,4 +1,9 @@
-import { nairaActivityEntry, statusLabel } from "../activity";
+import {
+  nairaActivityEntry,
+  statusLabel,
+  withoutNairaArrivals,
+  type ActivityEntry,
+} from "../activity";
 import type { NamedAccountEntry } from "../named-account";
 import { receiptContent } from "../receipt";
 import { summariseMonthlyFlow } from "../spentThisMonth";
@@ -12,14 +17,17 @@ const credit: NamedAccountEntry = {
   counterpartyName: "Tobi Adeyemi",
   counterpartyBank: "GTBank",
   logoKey: "gtbank",
+  conversion: false,
   usdcMinor: null,
+  signature: null,
   occurredAt: "2026-12-22T14:02:00.000Z",
 };
 const convert: NamedAccountEntry = {
   ...credit,
   id: "entry-2",
   direction: "debit",
-  feeMinor: "0",
+  conversion: true,
+  feeMinor: "2500",
   counterpartyName: null,
   counterpartyBank: null,
   logoKey: null,
@@ -56,6 +64,36 @@ describe("a naira payment in Activity", () => {
 
   it("calls the Consumer's own convert what it is", () => {
     expect(statusLabel(entry(convert))).toBe("Moved to dollars");
+    expect(
+      statusLabel(entry({ ...convert, status: "pending", usdcMinor: null }))
+    ).toBe("Converting…");
+    expect(statusLabel(entry({ ...convert, status: "reversed" }))).toBe(
+      "Returned"
+    );
+  });
+
+  it("takes the place of the transfer that brought its dollars", () => {
+    const transfer = (change: Partial<ActivityEntry>): ActivityEntry => ({
+      ...entry(credit),
+      id: "transfer-1",
+      kind: "transfer",
+      naira: undefined,
+      direction: "receive",
+      signature: "sig-1",
+      ...change,
+    });
+    const arrived = transfer({});
+    const others = [
+      transfer({ id: "transfer-2", signature: "sig-2" }),
+      transfer({ id: "transfer-3", signature: null }),
+      transfer({ id: "transfer-4", direction: "send" }),
+    ];
+    const rows = [entry({ ...credit, signature: "sig-1" }), entry(convert)];
+
+    expect(withoutNairaArrivals([arrived, ...others], rows)).toEqual(others);
+    expect(withoutNairaArrivals([arrived], [entry(convert)])).toEqual([
+      arrived,
+    ]);
   });
 
   it("stays out of the month's dollar totals", () => {
@@ -99,5 +137,6 @@ describe("a naira payment's shared receipt", () => {
       amount: "$33.30",
     });
     expect(detail(convert, "You converted")).toBe("₦50,000");
+    expect(detail(convert, "Bank fee")).toBe("₦25");
   });
 });

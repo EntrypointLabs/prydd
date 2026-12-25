@@ -1,6 +1,5 @@
 import {
   heldNaira,
-  isConversion,
   nairaAsDollars,
   namedAccountOffered,
   NamedAccountViewSchema,
@@ -25,6 +24,8 @@ const account: NamedAccount = {
   accountName: "JIT/ADA OBI",
   bankName: "Nombank MFB",
   availableMinor: "4995000",
+  convertibleMinor: "4992500",
+  movingMinor: null,
   autoConvert: false,
 };
 const credit: NamedAccountEntry = {
@@ -36,7 +37,9 @@ const credit: NamedAccountEntry = {
   counterpartyName: "Tobi Adeyemi",
   counterpartyBank: "GTBank",
   logoKey: "gtbank",
+  conversion: false,
   usdcMinor: null,
+  signature: null,
   occurredAt: new Date(2026, 11, 22, 14, 2).toISOString(),
 };
 
@@ -63,9 +66,35 @@ describe("offering a naira account", () => {
 
 describe("naira held in the account", () => {
   it("is only shown when there is some", () => {
-    expect(heldNaira(account)).toBe("4995000");
-    expect(heldNaira({ ...account, availableMinor: "0" })).toBeNull();
-    expect(heldNaira({ ...account, availableMinor: null })).toBeNull();
+    expect(heldNaira(account)).toEqual({
+      amountMinor: "4995000",
+      state: "ready",
+    });
+    const empty = { ...account, convertibleMinor: null };
+    expect(heldNaira({ ...empty, availableMinor: "0" })).toBeNull();
+    expect(heldNaira({ ...empty, availableMinor: null })).toBeNull();
+  });
+
+  it("follows the naira on its way to dollars, not the kobo left behind", () => {
+    const left = { ...account, availableMinor: "50", convertibleMinor: null };
+    expect(heldNaira({ ...left, movingMinor: "4992500" })).toEqual({
+      amountMinor: "4992500",
+      state: "moving",
+    });
+    expect(heldNaira(left)).toBeNull();
+  });
+
+  it("keeps showing held naira while a new payment converts", () => {
+    expect(heldNaira({ ...account, movingMinor: "1250000" })).toEqual({
+      amountMinor: "4995000",
+      state: "ready",
+    });
+  });
+
+  it("shows naira too little to move without offering to", () => {
+    expect(
+      heldNaira({ ...account, availableMinor: "9000", convertibleMinor: null })
+    ).toEqual({ amountMinor: "9000", state: "too_little" });
   });
 
   it("is worth no more than the rate gives", () => {
@@ -89,10 +118,7 @@ describe("what a payment came to", () => {
     expect(paymentDollars({ ...credit, usdcMinor: "33309999" })).toBe("$33.30");
   });
 
-  it("tells a convert from money sent to a bank", () => {
-    const debit = { ...credit, direction: "debit" as const };
-    expect(isConversion(debit)).toBe(false);
-    expect(isConversion({ ...debit, usdcMinor: "33300000" })).toBe(true);
-    expect(isConversion({ ...credit, usdcMinor: "33300000" })).toBe(false);
+  it("counts the bank's fee on top of money sent out", () => {
+    expect(paymentNet({ ...credit, direction: "debit" })).toBe("₦50,000");
   });
 });

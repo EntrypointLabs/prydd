@@ -98,6 +98,7 @@ You do **not** need an ADR for routine choices like file naming, single-feature 
 | [0046](./0046-scheduled-transfers-are-presigned-on-durable-nonces.md)    | Scheduled transfers are pre-signed on durable nonces                                                                                | Accepted                             | Payments / Solana / Backend / Mobile        |
 | [0050](./0050-campaign-pushes-are-a-dated-list-under-the-one-switch.md)  | Campaign pushes are a dated list in code, sent under the one notifications switch                                                   | Accepted                             | Notifications / Backend / Mobile            |
 | [0051](./0051-home-notices-come-from-the-server.md)                      | Home notices come from the server, as a dated list in code                                                                          | Accepted                             | Backend / Mobile / Home                     |
+| [0052](./0052-a-season-puts-its-icon-on-the-home-screen.md)              | A season puts its icon on the home screen, from a dated list in backend code                                                        | Proposed                             | Backend / Mobile / Appearance               |
 
 > 0014 is reserved for a conditional relayer decision (a Kora reversal, see the 0012 update) and remains an intentional gap. The next free number is 0047.
 
