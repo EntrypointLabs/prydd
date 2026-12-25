@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { DrizzleEarnRecords, earnDeltas } from './earn-records';
+import { JarSharesService } from './jar-shares';
+import { DrizzleJarRecords } from './jar-records';
 import { totalEarnings } from './earn-history';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
 import { DbService } from '../db/db.service';
@@ -134,6 +136,12 @@ suite('Earn ledger against Postgres', () => {
         'utf8',
       ),
     );
+    await client.query(
+      readFileSync(
+        join(__dirname, '../../drizzle/0089_jars.sql'),
+        'utf8',
+      ).replaceAll('"public".', ''),
+    );
     const prices: TokenPriceProvider = {
       getUsdPrices: (mints) =>
         Promise.resolve(
@@ -221,6 +229,182 @@ suite('Earn ledger against Postgres', () => {
       lastSevenDaysMinor: '1000000',
     });
   });
+  it('never lets a deposit and the closing of its Jar both happen', async () => {
+    const jarRecords = new DrizzleJarRecords({
+      client: drizzle(client),
+    } as unknown as DbService);
+    const { id } = await jarRecords.create('consumer', {
+      name: 'Rent',
+      art: 'rent',
+      targetMinor: null,
+      keepUntil: null,
+      provider: 'kamino',
+      mint: USDC,
+    });
+    const deposit = (signature: string) =>
+      records.pending({
+        ...pendingMeta,
+        messageHash: `message-${signature}`,
+        userId: 'consumer',
+        signature,
+        vault,
+        provider: 'kamino',
+        action: 'deposit',
+        wire: 'signed',
+        jarId: id,
+      });
+    await deposit('sig-jar-open');
+    await deposit('sig-jar-open');
+    await expect(jarRecords.close('consumer', id)).resolves.toBe(false);
+
+    const settle = (status: string, shares: string) =>
+      client.query(
+        "UPDATE earn_operations SET status = $1, share_delta_raw = $2, cash_delta_raw = '-10' WHERE signature = 'sig-jar-open'",
+        [status, shares],
+      );
+    await settle('confirmed', '9');
+    await expect(jarRecords.close('consumer', id)).resolves.toBe(false);
+    await settle('failed', '0');
+    await expect(jarRecords.close('consumer', id)).resolves.toBe(true);
+    await expect(deposit('sig-jar-late')).rejects.toMatchObject({
+      response: { code: 'JAR_NOT_FOUND' },
+    });
+    await client.query('DELETE FROM earn_operations WHERE jar_id = $1', [id]);
+  });
+  describe('shares that Jars and plain Earn both sit in', () => {
+    let jarId: string;
+    let shared: JarSharesService;
+    const op = (
+      signature: string,
+      action: 'deposit' | 'redeem',
+      quote: Record<string, string>,
+      jar: string | null = null,
+    ) => ({
+      ...pendingMeta,
+      quote,
+      messageHash: `message-${signature}`,
+      userId: 'consumer',
+      signature,
+      vault,
+      provider: 'jupiter' as const,
+      action,
+      wire: 'signed',
+      jarId: jar,
+    });
+    const take = (
+      signature: string,
+      shares: string,
+      jar?: string,
+      held = 100n,
+      settledBefore: string[] = [],
+    ) =>
+      records.pending(
+        op(signature, 'redeem', { inputAmountRaw: shares }, jar),
+        { shares: held, settledBefore: new Set(settledBefore) },
+      );
+    beforeEach(async () => {
+      const db = { client: drizzle(client) } as unknown as DbService;
+      shared = new JarSharesService(db);
+      jarId = (
+        await new DrizzleJarRecords(db).create('consumer', {
+          name: 'Rent',
+          art: 'rent',
+          targetMinor: null,
+          keepUntil: null,
+          provider: 'jupiter',
+          mint: USDC,
+        })
+      ).id;
+      await records.pending(
+        op('jar-in', 'deposit', { expectedOutRaw: '40' }, jarId),
+      );
+    });
+    const confirmJar = () =>
+      client.query(
+        "UPDATE earn_operations SET status = 'confirmed', share_delta_raw = '40', cash_delta_raw = '-50', confirmed_at = now() WHERE signature = 'jar-in'",
+      );
+
+    it('never promises the same shares to two withdrawals', async () => {
+      // The Jar's 40 are spoken for even before its deposit confirms.
+      await expect(take('plain-all', '61')).rejects.toMatchObject({
+        response: { code: 'EARN_SHARES_IN_USE' },
+      });
+      await confirmJar();
+      await take('plain-one', '40');
+      await take('plain-one', '40', undefined, 60n);
+      await expect(take('plain-two', '21')).rejects.toMatchObject({
+        response: { code: 'EARN_SHARES_IN_USE' },
+      });
+      await take('plain-two', '20');
+      await take('jar-one', '30', jarId);
+      await expect(take('jar-two', '11', jarId)).rejects.toMatchObject({
+        response: { code: 'EARN_SHARES_IN_USE' },
+      });
+    });
+
+    it('keeps a withdrawal reserved until the balance was read after it confirmed', async () => {
+      await confirmJar();
+      await take('plain-one', '60');
+      // It confirms between another withdrawal's balance read and its check.
+      await client.query(
+        "UPDATE earn_operations SET status = 'confirmed', share_delta_raw = '-60', cash_delta_raw = '70', confirmed_at = now() WHERE signature = 'plain-one'",
+      );
+      await expect(take('plain-two', '1')).rejects.toMatchObject({
+        response: { code: 'EARN_SHARES_IN_USE' },
+      });
+      const settled = await records.settledRedemptions(
+        'consumer',
+        'jupiter',
+        USDC,
+      );
+      expect([...settled]).toEqual(['plain-one']);
+      await expect(
+        take('plain-two', '1', undefined, 40n, [...settled]),
+      ).rejects.toMatchObject({ response: { code: 'EARN_SHARES_IN_USE' } });
+      await take('jar-out', '40', jarId, 40n, [...settled]);
+      await client.query(
+        "UPDATE earn_operations SET status = 'confirmed', share_delta_raw = '-40', cash_delta_raw = '50', confirmed_at = now() WHERE signature = 'jar-out'",
+      );
+      await expect(
+        take('plain-three', '40', undefined, 40n, [...settled]),
+      ).rejects.toMatchObject({ response: { code: 'EARN_SHARES_IN_USE' } });
+    });
+
+    it('frees the shares of a withdrawal only once it can never land', async () => {
+      await confirmJar();
+      await take('plain-lost', '60');
+      const rpc = (height: number, value: object | null) =>
+        ({
+          getTransaction: jest.fn().mockResolvedValue(null),
+          getBlockHeight: jest.fn().mockResolvedValue(height),
+          getSignatureStatus: jest.fn().mockResolvedValue({ value }),
+        }) as unknown as Connection;
+      await records.reconcile('consumer', rpc(200, null));
+      await expect(take('plain-again', '60')).rejects.toThrow();
+      await records.reconcile('consumer', rpc(1000, { slot: 1 }));
+      await expect(take('plain-again', '60')).rejects.toThrow();
+      await records.reconcile('consumer', rpc(1000, null));
+      await take('plain-again', '60');
+    });
+
+    it('keeps the receipt in the Account while a Jar owns any of it', async () => {
+      const receipt = JUPITER_EARN_ASSETS.USDC.receipt;
+      const refused = { response: { code: 'JAR_SHARES' } };
+      await expect(
+        shared.assertMovable('consumer', receipt),
+      ).rejects.toMatchObject(refused);
+      await confirmJar();
+      await expect(
+        shared.assertMovable('consumer', receipt),
+      ).rejects.toMatchObject(refused);
+      await shared.assertMovable('consumer', USDC);
+      await shared.assertMovable('someone-else', receipt);
+      await client.query(
+        "UPDATE earn_operations SET status = 'failed', share_delta_raw = null WHERE signature = 'jar-in'",
+      );
+      await shared.assertMovable('consumer', receipt);
+    });
+  });
   it('leaves income unknown for externally received shares and for a missing seven-day baseline', async () => {
     expect(
       totalEarnings(
@@ -274,6 +458,7 @@ suite('Earn ledger against Postgres', () => {
     );
     await records.reconcile('consumer', {
       getTransaction,
+      getBlockHeight: jest.fn().mockResolvedValue(100),
     } as unknown as Connection);
     expect(
       (
@@ -311,6 +496,7 @@ suite('Earn ledger against Postgres', () => {
     });
     await records.reconcile('consumer', {
       getTransaction: jest.fn().mockResolvedValue(null),
+      getBlockHeight: jest.fn().mockResolvedValue(100),
     } as unknown as Connection);
     expect(
       (

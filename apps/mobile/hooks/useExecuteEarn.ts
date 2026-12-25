@@ -47,6 +47,14 @@ type Pending = {
   /** The analytics props of the screen that signed it, for a later resume. */
   track?: FlowProps;
 };
+/** A move into or out of a Jar rather than plain Earn. */
+export interface JarMoveTerms {
+  id: string;
+  /** Agrees to the early-break charge on a Jar kept past today. */
+  breakEarly?: boolean;
+  /** The most the Consumer was shown for that charge, in USDC base units. */
+  penaltyCeilingMinor?: bigint;
+}
 type Outcome =
   | { status: "confirmed" }
   | { status: "pending" }
@@ -128,7 +136,8 @@ export function useExecuteEarn() {
        * does on this screen changes it: the rest is waiting for the chain.
        */
       onSubmitted?: () => void,
-      track?: FlowProps
+      track?: FlowProps,
+      jar?: JarMoveTerms
     ): Promise<Outcome> => {
       if (locked.current) return { status: "pending" };
       // Finishing a saved approval is reported as the move that was signed,
@@ -187,29 +196,43 @@ export function useExecuteEarn() {
           if (!Number.isSafeInteger(minor) || minor <= 0)
             throw new Error("Choose a valid amount");
           readBeforeMove = catalogReadAt();
-          moved = {
-            provider,
-            action,
-            mint: lent.mint.toBase58(),
-            minor: BigInt(minor),
-            all: withdrawAll,
-            usdc: asset === "USDC",
-          };
+          // A Jar's shares are not plain Earn's, so the catalog is refetched
+          // rather than adjusted.
+          moved = jar
+            ? null
+            : {
+                provider,
+                action,
+                mint: lent.mint.toBase58(),
+                minor: BigInt(minor),
+                all: withdrawAll,
+                usdc: asset === "USDC",
+              };
           const quote = await apiClient.quoteEarn(
             provider,
             action,
             String(minor),
             withdrawAll,
-            mint
+            mint,
+            jar
           );
           if (
             quote.provider !== provider ||
             quote.action !== action ||
             quote.amountMinor !== String(minor) ||
             (mint !== undefined && quote.mint !== mint) ||
-            quote.expiresAt * 1000 <= Date.now()
+            quote.expiresAt * 1000 <= Date.now() ||
+            quote.jarId !== jar?.id
           )
             throw new Error("The estimate changed. Try again.");
+          const penalty = BigInt(quote.penaltyRaw ?? "0");
+          if (
+            penalty > 0n &&
+            (!jar?.breakEarly ||
+              penalty > (jar.penaltyCeilingMinor ?? 0n) ||
+              action !== "redeem")
+          )
+            throw new Error("The early-break charge changed. Try again.");
           const prepared = await apiClient.prepareEarn(quote.quoteId);
           if (
             JSON.stringify(prepared.quote) !== JSON.stringify(quote) ||
@@ -256,7 +279,13 @@ export function useExecuteEarn() {
             const holding = await rpc.getTokenAccountBalance(
               associatedTokenAddress(vault, lent.receipt, lent.tokenProgram)
             );
-            if (action !== "redeem" || BigInt(holding.value.amount) !== input)
+            // Shares that belong to Jars, or to the rest of Earn when this is
+            // a Jar, stay where they are.
+            const reserved = BigInt(quote.reservedSharesRaw ?? "0");
+            if (
+              action !== "redeem" ||
+              BigInt(holding.value.amount) - reserved !== input
+            )
               throw new Error("Your position changed. Try again.");
           }
           const code = await readEarnForwarderCode(
@@ -301,6 +330,7 @@ export function useExecuteEarn() {
               feePayer: tx.message.staticAccountKeys[0],
               forwarderProgram: new PublicKey(publicProgram),
               wrappedSolAccountExists: !!wrappedSol,
+              penaltyRaw: penalty > 0n ? penalty : undefined,
             },
             tables
           );
@@ -431,6 +461,7 @@ export function useExecuteEarn() {
             );
             void queries.invalidateQueries({ queryKey: ["balances"] });
             void queries.invalidateQueries({ queryKey: ["transfers"] });
+            void queries.invalidateQueries({ queryKey: ["jars"] });
             return { status: "confirmed" };
           }
           await new Promise((resolve) => setTimeout(resolve, 1000));

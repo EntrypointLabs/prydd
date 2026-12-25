@@ -17,6 +17,12 @@ export class InMemoryPreparedTxStore implements PreparedTxStore {
     return Promise.resolve();
   }
 
+  async claim<T>(key: string, value: T, ttlSeconds: number): Promise<boolean> {
+    if ((await this.get(key)) !== null) return false;
+    await this.set(key, value, ttlSeconds);
+    return true;
+  }
+
   get<T>(key: string): Promise<T | null> {
     const entry = this.entries.get(key);
     if (!entry) return Promise.resolve(null);

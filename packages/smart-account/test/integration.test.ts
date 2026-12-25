@@ -3233,8 +3233,10 @@ function runEarn(
   minimumOut = 1n,
   oneSigner = false,
   mutate?: (ixs: TransactionInstruction[]) => void,
+  penaltyRaw?: bigint,
 ) {
   const ixs = buildEarnInstructions({
+    penaltyRaw,
     provider,
     action,
     amount,
@@ -3336,6 +3338,67 @@ describe.skipIf(!haveEarn)(
         ).toEqual(settingsBefore);
       },
     );
+    it("pays a Jar's early-break charge to the sponsor inside the redemption", () => {
+      const h = earnHarness();
+      expect(failed(runEarn(h, "jupiter", "deposit", 100_000_000n))).toBe(
+        false,
+      );
+      const position = associatedTokenAddress(
+        h.addresses.vault,
+        new PublicKey(EARN_PROVIDERS.jupiter.receipt),
+        TOKEN_PROGRAM,
+      );
+      const shares = tokenBalance(h.svm, position)!;
+      const sponsorCash = associatedTokenAddress(
+        h.sponsor.publicKey,
+        EARN_USDC,
+        TOKEN_PROGRAM,
+      );
+      // Without the sponsor's USDC account the charge has nowhere to land,
+      // and the whole redemption fails rather than skipping it.
+      const before = tokenBalance(h.svm, h.cash)!;
+      expect(
+        failed(
+          runEarn(
+            h,
+            "jupiter",
+            "redeem",
+            shares,
+            1n,
+            false,
+            undefined,
+            1_000_000n,
+          ),
+        ),
+      ).toBe(true);
+      expect(tokenBalance(h.svm, position)).toBe(shares);
+      expect(tokenBalance(h.svm, h.cash)).toBe(before);
+      writeTokenAccount(h.svm, sponsorCash, {
+        mint: EARN_USDC,
+        owner: h.sponsor.publicKey,
+        amount: 0n,
+      });
+      const redeemed = runEarn(
+        h,
+        "jupiter",
+        "redeem",
+        shares,
+        1n,
+        false,
+        undefined,
+        1_000_000n,
+      );
+      if (failed(redeemed)) console.error("jar redeem", String(redeemed));
+      expect(failed(redeemed)).toBe(false);
+      expect(tokenBalance(h.svm, position)).toBe(0n);
+      expect(tokenBalance(h.svm, sponsorCash)).toBe(1_000_000n);
+      const returned = tokenBalance(h.svm, h.cash)! - before;
+      expect(returned).toBeGreaterThan(98_900_000n);
+      expect(returned).toBeLessThan(99_000_001n);
+      expect(Buffer.from(h.svm.getAccount(h.cash)!.data).readUInt32LE(72)).toBe(
+        0,
+      );
+    });
     it("refuses one signature and rolls back a minimum-output failure", () => {
       const h = earnHarness();
       const before = tokenBalance(h.svm, h.cash);

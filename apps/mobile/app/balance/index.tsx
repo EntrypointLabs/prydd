@@ -39,6 +39,8 @@ import { useBalances } from "@/hooks/useBalances";
 import { useEarnHeadlineApy, useEarnPosition } from "@/hooks/useEarn";
 import { useFeature } from "@/hooks/useFeature";
 import { useInvestments } from "@/hooks/useInvestments";
+import { useJars } from "@/hooks/useJars";
+import { JarArt } from "@/components/jars/JarArt";
 import { usePalette } from "@/hooks/usePalette";
 import { formatMoney } from "@/utils/balances";
 import { cn } from "@/utils/cn";
@@ -91,6 +93,9 @@ export default function BalanceScreen() {
   const earnHeadlineApy = useEarnHeadlineApy();
   const earnRate = earnHeadlineApy > 0 ? `${earnHeadlineApy.toFixed(2)}%` : "—";
   const { holdings } = useInvestments();
+  const jars = useJars();
+  const jarsTotal =
+    jars.data?.totalMinor == null ? null : Number(jars.data.totalMinor) / 1e6;
   const { width } = useWindowDimensions();
   const progress = useSharedValue(0);
   // How many layers are slid in over the cards: 0 with the cards on screen,
@@ -108,6 +113,7 @@ export default function BalanceScreen() {
 
   const goBack = useCallback(() => router.back(), [router]);
   const goToEarn = useCallback(() => router.replace("/earn"), [router]);
+  const goToJars = useCallback(() => router.replace("/jars"), [router]);
   const closeThen = useCallback(
     (leave: () => void) => {
       const timing = { duration: CLOSE_MS, easing: Easing.out(Easing.quad) };
@@ -129,6 +135,11 @@ export default function BalanceScreen() {
     analytics.track("feature_opened", { feature: "earn", source: "balance" });
     closeThen(goToEarn);
   }, [closeThen, goToEarn]);
+
+  const openJars = useCallback(() => {
+    analytics.track("feature_opened", { feature: "jars", source: "balance" });
+    closeThen(goToJars);
+  }, [closeThen, goToJars]);
 
   const push = useCallback(
     (layer: Layer) => {
@@ -401,6 +412,29 @@ export default function BalanceScreen() {
                     }
                   />
                 </Card>
+                {jars.data && jars.data.jars.length > 0 && (
+                  <Card
+                    accessibilityLabel={`Jars, ${jarsTotal === null ? "total unavailable" : `$${formatMoney(jarsTotal)}`}`}
+                    onPress={openJars}
+                  >
+                    <Row
+                      mark={<JarArt art={jars.data.jars[0].art} size={40} />}
+                      title="Jars"
+                      subtitle={
+                        jars.data.jars.length === 1
+                          ? jars.data.jars[0].name
+                          : `${jars.data.jars.length} jars, earning as they wait`
+                      }
+                      trailing={
+                        <Amount link>
+                          {jarsTotal === null
+                            ? "—"
+                            : `$${formatMoney(jarsTotal)}`}
+                        </Amount>
+                      }
+                    />
+                  </Card>
+                )}
               </ScrollView>
             </Animated.View>
           </Animated.View>

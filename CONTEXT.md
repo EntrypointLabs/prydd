@@ -54,6 +54,10 @@ _Avoid_: wallet, funds, holdings, tokens
 The numeric amount of **Cash** in an **Account**, displayed in the **Consumer**'s native currency (e.g. "$42.17"). Currently backed 1:1 by USDC on Solana — invisible to the **Consumer**. Today there is exactly one **Balance** per **Account**; multiple **Balances** (other non-dollar stablecoins) are a planned evolution — when that happens, the headline figure becomes a **Total Balance** summed across them.
 _Avoid_: amount (when referring to the headline number), funds
 
+**Jar**:
+Money the **Consumer** sets aside for one goal (rent, a trip). It is lent through Earn and keeps earning, but is counted apart from plain Earn and from **Cash**. A Jar can be kept until a date; taking money out before then costs the interest that money earned plus 1%.
+_Avoid_: pot, vault, savings account
+
 ### Movement
 
 **Spend**:

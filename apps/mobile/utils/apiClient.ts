@@ -10,6 +10,12 @@ import {
   type EarnAction,
 } from "@/utils/earn";
 import {
+  JarDetailSchema,
+  JarListSchema,
+  JarSchema,
+  type JarInput,
+} from "@/utils/jars";
+import {
   NairaTransferSchema,
   NairaTransfersSchema,
 } from "@/utils/naira-transfers";
@@ -2784,7 +2790,8 @@ class BackendClient {
     action: EarnAction,
     amountMinor: string,
     withdrawAll = false,
-    mint?: string
+    mint?: string,
+    jar?: { id: string; breakEarly?: boolean }
   ) {
     return EarnQuoteSchema.parse(
       await this.request<unknown>("/earn/quote", {
@@ -2796,9 +2803,47 @@ class BackendClient {
           amountMinor,
           withdrawAll,
           ...(mint ? { mint } : {}),
+          ...(jar ? { jarId: jar.id } : {}),
+          ...(jar?.breakEarly ? { breakEarly: true } : {}),
         }),
       })
     );
+  }
+  async getJars() {
+    return JarListSchema.parse(
+      await this.request<unknown>("/jars", { auth: true })
+    );
+  }
+  async getJar(id: string) {
+    return JarDetailSchema.parse(
+      await this.request<unknown>(`/jars/${encodeURIComponent(id)}`, {
+        auth: true,
+      })
+    );
+  }
+  async createJar(input: JarInput) {
+    return JarSchema.pick({ id: true })
+      .passthrough()
+      .parse(
+        await this.request<unknown>("/jars", {
+          auth: true,
+          method: "POST",
+          body: JSON.stringify(input),
+        })
+      );
+  }
+  async updateJar(id: string, input: Partial<JarInput>) {
+    await this.request<unknown>(`/jars/${encodeURIComponent(id)}`, {
+      auth: true,
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  }
+  async closeJar(id: string) {
+    await this.request<unknown>(`/jars/${encodeURIComponent(id)}`, {
+      auth: true,
+      method: "DELETE",
+    });
   }
   async prepareEarn(quoteId: string) {
     return EarnPreparedSchema.parse(

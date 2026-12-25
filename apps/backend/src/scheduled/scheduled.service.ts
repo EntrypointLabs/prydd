@@ -39,6 +39,7 @@ import {
 } from '../account/account.interface';
 import { type BuiltSpend, SpendService } from '../account/spend.service';
 import { ReconcilerService } from '../activity/reconciler.service';
+import { isJarReceipt } from '../earn/jar-shares';
 import { DbService } from '../db/db.service';
 import type { JobPass } from '../db/idle-job-gate';
 import {
@@ -263,6 +264,7 @@ export class ScheduledTransfersService {
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
     const startsAt = this.validStart(req.startsAt, req.timeZone);
     parseAddress(req.toAddress);
+    assertSchedulable(req.mint);
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
     if (account.vaultAddress === req.toAddress) {
@@ -1226,6 +1228,12 @@ export class ScheduledTransfersService {
       }
       return;
     }
+    // Failed rather than sent again. It is still watched, in case the
+    // broadcast before this one lands.
+    if (schedule.mint !== null && isJarReceipt(schedule.mint)) {
+      await this.moveRun(run, 'failed', { failureReason: 'refused' });
+      return;
+    }
     if (run.updatedAt.getTime() > now.getTime() - REBROADCAST_MS) return;
     const claimed = await this.touch(run, now);
     if (claimed) await this.sendRun(claimed, schedule);
@@ -1326,9 +1334,15 @@ export class ScheduledTransfersService {
   ): Promise<{ run: RunRow; schedule: ScheduleRow } | null> {
     return this.withSchedule(run.scheduleId, async (tx, schedule) => {
       if (schedule.status !== 'active') return null;
+      const refused = schedule.mint !== null && isJarReceipt(schedule.mint);
       const [claimed] = await tx
         .update(scheduledTransferRuns)
-        .set({ status: 'sending', updatedAt: new Date() })
+        .set({
+          ...(refused
+            ? { status: 'failed', failureReason: 'refused' }
+            : { status: 'sending' }),
+          updatedAt: new Date(),
+        })
         .where(
           and(
             eq(scheduledTransferRuns.id, run.id),
@@ -1336,7 +1350,7 @@ export class ScheduledTransfersService {
           ),
         )
         .returning();
-      return claimed ? { run: claimed, schedule } : null;
+      return claimed && !refused ? { run: claimed, schedule } : null;
     });
   }
 
@@ -2024,9 +2038,21 @@ function assertActive(schedule: ScheduleRow): void {
       message: `this schedule is ${schedule.status}`,
     });
   }
+  assertSchedulable(schedule.mint);
+}
+
+/** A signed run goes out weeks later, when these shares may be a Jar's. */
+function assertSchedulable(mint: string | null): void {
+  if (mint && isJarReceipt(mint)) {
+    throw new BadRequestException({
+      code: 'UNSUPPORTED_MINT',
+      message: 'This token cannot be scheduled',
+    });
+  }
 }
 
 function assertExtendable(schedule: ScheduleRow): void {
+  assertSchedulable(schedule.mint);
   if (schedule.rail !== 'wallet' || schedule.status !== 'active') {
     throw notExtendable('only an active wallet schedule takes more runs');
   }

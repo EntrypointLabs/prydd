@@ -29,6 +29,7 @@ import {
   SwapQuoteExpiredError,
   SwapUnavailableError,
 } from './swap.errors';
+import type { JarSharesService } from '../earn/jar-shares';
 import type { PlusService } from '../plus/plus.service';
 import type { SwapPayee } from './swap-payees';
 import type {
@@ -106,6 +107,7 @@ function setUp({
   runs = [] as ('price-moved' | 'fails')[],
   payee = null as SwapPayee | null,
   plusMember = false,
+  heldByJars,
   signsApart = false,
   recordFails = false,
   priced = () => 1_440_000_000n,
@@ -121,6 +123,7 @@ function setUp({
   payee?: SwapPayee | null;
   /** Whether the Consumer is on Prydd Plus. */
   plusMember?: boolean;
+  heldByJars?: { mint?: string };
   /** Whether the fee payer can sign without sending, as the real one can. */
   signsApart?: boolean;
   /** Whether saving the swap's label fails. */
@@ -138,6 +141,7 @@ function setUp({
   const kept = new Map<string, unknown>();
   const prepared: PreparedTxStore = {
     set: (k, v) => Promise.resolve(void kept.set(k, v)),
+    claim: (k, v) => Promise.resolve(!kept.has(k) && Boolean(kept.set(k, v))),
     get: <T>(k: string) => Promise.resolve((kept.get(k) as T) ?? null),
     delete: (k) => Promise.resolve(void kept.delete(k)),
   };
@@ -285,6 +289,12 @@ function setUp({
       {
         isMember: () => Promise.resolve(plusMember),
       } as unknown as PlusService,
+      {
+        assertMovable: (_: string, mint: string) =>
+          mint === heldByJars?.mint
+            ? Promise.reject(new Error('JAR_SHARES'))
+            : Promise.resolve(),
+      } as unknown as JarSharesService,
     ),
     kept,
     sent,
@@ -853,6 +863,24 @@ describe('SwapService', () => {
       );
       return { ...context, unsignedTxBase64 };
     }
+
+    it('sells nothing a Jar owns, however long ago it was prepared', async () => {
+      const heldByJars: { mint?: string } = {};
+      const { service, sent } = setUp({ heldByJars });
+      const quote = await service.quote('consumer', usdcToSol);
+      const { unsignedTxBase64 } = await service.prepare(
+        'consumer',
+        quote.quoteId,
+      );
+      heldByJars.mint = USDC.toBase58();
+      await expect(
+        service.submit('consumer', sign(unsignedTxBase64, [primary, approval])),
+      ).rejects.toThrow('JAR_SHARES');
+      expect(sent).toEqual([]);
+      await expect(service.quote('consumer', usdcToSol)).rejects.toThrow(
+        'JAR_SHARES',
+      );
+    });
 
     it('broadcasts a swap both of the Account signers have signed', async () => {
       const { service, sent, recorded, unsignedTxBase64 } = await prepared();

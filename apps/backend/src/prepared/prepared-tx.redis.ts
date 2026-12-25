@@ -17,6 +17,17 @@ export class RedisPreparedTxStore implements PreparedTxStore {
     );
   }
 
+  async claim<T>(key: string, value: T, ttlSeconds: number): Promise<boolean> {
+    const set = await this.redis.set(
+      namespaced(key),
+      JSON.stringify(value),
+      'EX',
+      ttlSeconds,
+      'NX',
+    );
+    return set === 'OK';
+  }
+
   async get<T>(key: string): Promise<T | null> {
     const raw = await this.redis.get(namespaced(key));
     return raw === null ? null : (JSON.parse(raw) as T);

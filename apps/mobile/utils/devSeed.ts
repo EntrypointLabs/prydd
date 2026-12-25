@@ -23,6 +23,7 @@ import {
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { getUsdcMint } from "@/utils/cluster";
 import { demoRampActivity } from "@/utils/devSeedFiat";
+import type { Jar, JarDetail, JarList } from "@/utils/jars";
 
 /**
  * Demo seed for screenshots and offline UI work. When enabled, `AuthContext`
@@ -1115,5 +1116,98 @@ export function seedReceiveCredit(usdcMinor: bigint, mint: string) {
     decimals: token.decimals,
     mint,
     estimated: true as const,
+  };
+}
+
+const DEMO_JARS: Jar[] = [
+  {
+    id: "00000000-0000-4000-8000-00000000a001",
+    name: "December rent",
+    art: "rent",
+    targetMinor: "1200000000",
+    keepUntil: "2027-01-01",
+    kept: true,
+    valueMinor: "842180000",
+    availableMinor: "842180000",
+    earnedMinor: "12180000",
+    pending: false,
+    createdAt: "2026-09-02T10:00:00.000Z",
+  },
+  {
+    id: "00000000-0000-4000-8000-00000000a002",
+    name: "Lisbon trip",
+    art: "travel",
+    targetMinor: "2500000000",
+    keepUntil: null,
+    kept: false,
+    valueMinor: "615400000",
+    availableMinor: "615400000",
+    earnedMinor: "5400000",
+    pending: false,
+    createdAt: "2026-10-14T10:00:00.000Z",
+  },
+  {
+    id: "00000000-0000-4000-8000-00000000a003",
+    name: "Rainy day",
+    art: "rainy-day",
+    targetMinor: null,
+    keepUntil: null,
+    kept: false,
+    valueMinor: "200310000",
+    availableMinor: "200310000",
+    earnedMinor: "310000",
+    pending: false,
+    createdAt: "2026-12-01T10:00:00.000Z",
+  },
+];
+const DEMO_JAR_MARKET = {
+  apy: 0.0612,
+  depositableMinor: "1840250000",
+  depositsOpen: true,
+  withdrawalsOpen: true,
+};
+
+export function seedJars(): JarList {
+  return {
+    jars: DEMO_JARS,
+    totalMinor: DEMO_JARS.reduce(
+      (n, j) => n + BigInt(j.valueMinor ?? "0"),
+      0n
+    ).toString(),
+    ...DEMO_JAR_MARKET,
+  };
+}
+
+export function seedJar(id: string): JarDetail {
+  const jar = DEMO_JARS.find((j) => j.id === id) ?? DEMO_JARS[0];
+  return {
+    ...jar,
+    ...DEMO_JAR_MARKET,
+    activity: [
+      {
+        signature: "demo-jar-3",
+        direction: "in",
+        status: "confirmed",
+        amountMinor: "300000000",
+        penaltyMinor: null,
+        at: "2026-12-01T09:12:00.000Z",
+      },
+      {
+        signature: "demo-jar-2",
+        direction: "in",
+        status: "confirmed",
+        amountMinor: "250000000",
+        penaltyMinor: null,
+        at: "2026-11-01T09:12:00.000Z",
+      },
+      {
+        signature: "demo-jar-1",
+        direction: "in",
+        status: "confirmed",
+        amountMinor: "280000000",
+        penaltyMinor: null,
+        at: jar.createdAt,
+      },
+    ],
   };
 }

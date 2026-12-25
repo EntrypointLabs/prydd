@@ -422,7 +422,7 @@ function aboveLimitTransfer({
  * Token-2022 shares the instruction tag and layout, so `tokenProgram` selects
  * between them and nothing else changes.
  */
-function transferChecked({
+export function transferChecked({
   source,
   mint,
   destination,

@@ -1,5 +1,9 @@
 import { parseKaminoRate, parseJupiterRates } from './earn-rate';
-import { EARN_RECORDS, type EarnRecords } from './earn-records';
+import {
+  EARN_RECORDS,
+  type EarnRecords,
+  type SharesHeld,
+} from './earn-records';
 import {
   combineHistories,
   historyPoints,
@@ -76,6 +80,20 @@ import {
   type ApprovalSignerStore,
 } from '../turnkey/approval-signer.store';
 import { Web3SwapChain } from '../swap/swap-chain.web3';
+import {
+  JAR_RECORDS,
+  type Jar,
+  type JarMoveRow,
+  type JarRecords,
+} from './jar-records';
+import {
+  JAR_PROVIDER,
+  earlyBreakCharge,
+  jarHoldings,
+  keptUntilAfter,
+  type JarHoldings,
+  type JarMove,
+} from './jars';
 
 export interface EarnRequest {
   provider: EarnProviderId;
@@ -84,9 +102,23 @@ export interface EarnRequest {
   action: EarnAction;
   amountMinor: string;
   withdrawAll?: boolean;
+  /** Moves money into or out of this Jar instead of plain Earn. */
+  jarId?: string;
+  /** Agrees to the early-break charge on a Jar kept past today. */
+  breakEarly?: boolean;
 }
-export interface EarnQuote extends Omit<EarnRequest, 'withdrawAll' | 'mint'> {
+export interface EarnQuote extends Omit<
+  EarnRequest,
+  'withdrawAll' | 'mint' | 'breakEarly'
+> {
   mint: string;
+  /** Charged out of a redemption that breaks a Jar's date, to the fee payer. */
+  penaltyRaw?: string;
+  /**
+   * Receipt shares on the canonical account this redemption may not take,
+   * because they belong to Jars (or, for a Jar, to the rest of Earn).
+   */
+  reservedSharesRaw?: string;
   quoteId: string;
   inputAmountRaw: string;
   expectedOutRaw: string;
@@ -164,6 +196,7 @@ export class EarnService {
     private readonly approvals: ApprovalSignerStore,
     @Inject(EARN_RECORDS) private readonly records: EarnRecords,
     @Inject(SOLANA_RPC) private readonly solana: SolanaRpc,
+    @Inject(JAR_RECORDS) private readonly jarRecords: JarRecords,
     @Optional()
     @Inject(TOKEN_PRICE_PROVIDER)
     private readonly prices?: TokenPriceProvider,
@@ -411,7 +444,10 @@ export class EarnService {
     if (!this.mainnet()) return;
     const a = await this.account(userId);
     await this.records.reconcile(userId, this.rpc);
-    const positions = await this.positions(a.addresses.vault);
+    const positions = await this.withoutJars(
+      userId,
+      await this.positions(a.addresses.vault),
+    );
     const earnings = await this.records.earnings(userId, positions);
     await this.recordSnapshots(userId, positions, earnings);
   }
@@ -536,6 +572,74 @@ export class EarnService {
       this.logger.warn(`earn.rate.unavailable provider=${provider}`, err);
     }
   }
+  /** Shares the Consumer's Jars own, from moves that have confirmed. */
+  private static jarShares(moves: JarMove[]): bigint {
+    return moves
+      .filter((m) => m.status === 'confirmed')
+      .reduce((n, m) => n + BigInt(m.shareDeltaRaw ?? '0'), 0n);
+  }
+  private static isJarPosition(p: { provider: EarnProviderId; mint: string }) {
+    return p.provider === JAR_PROVIDER && p.mint === USDC;
+  }
+  /**
+   * The Account holds one position; Jars own part of it. Plain Earn shows,
+   * measures and lets go of only the rest.
+   */
+  private async withoutJars(
+    userId: string,
+    positions: Position[],
+  ): Promise<Position[]> {
+    const allocated = EarnService.jarShares(
+      await this.jarRecords.allMoves(userId),
+    );
+    if (allocated <= 0n) return positions;
+    const less = (n: bigint) => (n > allocated ? n - allocated : 0n);
+    return positions.map((p) => {
+      if (!EarnService.isJarPosition(p)) return p;
+      const shares = less(p.shares);
+      return {
+        ...p,
+        shares,
+        holdings: {
+          total: less(p.holdings.total),
+          withdrawable: less(p.holdings.withdrawable),
+        },
+        value: sharesValue(shares, p.price),
+      };
+    });
+  }
+  /** What a Jar screen needs that only Earn can read. Null off mainnet. */
+  async jarMarket(userId: string) {
+    if (!this.mainnet()) return null;
+    const a = await this.account(userId);
+    const [deployed, , price, apy, depositable] = await Promise.all([
+      this.deployedForReads(),
+      this.records.reconcile(userId, this.rpc),
+      readEarnExchangeRate(this.rpc, JAR_PROVIDER, 'USDC'),
+      this.apy(JAR_PROVIDER, 'USDC'),
+      this.balance(a.addresses.vault, 'USDC'),
+    ]);
+    const ready = a.approvalCompatible && deployed && this.enabled('USDC');
+    return {
+      price,
+      apy,
+      depositable,
+      depositsOpen:
+        ready && !this.config.get<boolean>('EARN_DEPOSITS_KILLSWITCH'),
+      withdrawalsOpen: ready,
+    };
+  }
+  private async jarFor(userId: string, dto: EarnRequest): Promise<Jar> {
+    const jar = await this.jarRecords.find(userId, dto.jarId!);
+    if (!jar || jar.closedAt)
+      throw new BadRequestException({
+        code: 'JAR_NOT_FOUND',
+        message: 'This jar is closed',
+      });
+    if (jar.provider !== dto.provider || jar.mint !== (dto.mint ?? USDC))
+      throw new BadRequestException('This jar holds a different asset');
+    return jar;
+  }
   async catalog(userId: string) {
     // These deployments exist only on mainnet. No mainnet address is a
     // valuation source for a devnet Account, even when the wallet read works.
@@ -561,13 +665,26 @@ export class EarnService {
         lifetimeMinor: '0',
         lastSevenDaysMinor: '0',
         depositableMinor: '0',
+        jarsMinor: '0',
       };
     const a = await this.account(userId);
-    const [deployed, , positions] = await Promise.all([
+    const [deployed, , onChain] = await Promise.all([
       this.deployedForReads(),
       this.records.reconcile(userId, this.rpc),
       this.positions(a.addresses.vault),
     ]);
+    const positions = await this.withoutJars(userId, onChain);
+    // What the Jars hold, so Home's total can add back what Earn now leaves out.
+    const jarsMinor = onChain
+      .filter((p) => EarnService.isJarPosition(p))
+      .reduce(
+        (n, p) =>
+          n +
+          p.value -
+          (positions.find((q) => positionKey(q) === positionKey(p))?.value ??
+            p.value),
+        0n,
+      );
     const ready = a.approvalCompatible && deployed;
     const assets = [...new Set(positions.map((p) => p.asset))];
     const mints = assets.map((asset) =>
@@ -673,6 +790,7 @@ export class EarnService {
       lifetimeMinor: totals.lifetimeMinor,
       lastSevenDaysMinor: totals.lastSevenDaysMinor,
       depositableMinor: (depositableOf.get('USDC') ?? 0n).toString(),
+      jarsMinor: jarsMinor.toString(),
     };
   }
   async quote(userId: string, dto: EarnRequest): Promise<EarnQuote> {
@@ -700,6 +818,23 @@ export class EarnService {
     const amount = BigInt(dto.amountMinor);
     if (amount <= 0n || amount >= 0xffffffffffffffffn)
       throw new BadRequestException('Choose a valid amount');
+    const jar = dto.jarId ? await this.jarFor(userId, dto) : null;
+    if (dto.breakEarly && !(jar && dto.action === 'redeem'))
+      throw new BadRequestException('Invalid withdrawal');
+    // A move that lands between reconciles would be counted as plain Earn's
+    // shares, so the split is read fresh before anything is let go.
+    let jarMoves: JarMoveRow[] = [];
+    if (
+      EarnService.isJarPosition({
+        provider: dto.provider,
+        mint: mint.toBase58(),
+      })
+    ) {
+      if (jar || (await this.jarRecords.allMoves(userId)).length) {
+        await this.records.reconcile(userId, this.rpc);
+        jarMoves = await this.jarRecords.allMoves(userId);
+      }
+    }
     const [price, balance] = await Promise.all([
       readEarnExchangeRate(this.rpc, dto.provider, asset),
       dto.action === 'deposit'
@@ -710,17 +845,28 @@ export class EarnService {
             earnAsset(dto.provider, asset).tokenProgram,
           ),
     ]);
+    let usable = balance;
+    let holding: JarHoldings | null = null;
+    if (dto.action === 'redeem') {
+      if (jar) {
+        holding = jarHoldings(jarMoves.filter((m) => m.jarId === jar.id));
+        usable = holding.available < balance ? holding.available : balance;
+      } else {
+        const allocated = EarnService.jarShares(jarMoves);
+        usable = balance > allocated ? balance - allocated : 0n;
+      }
+    }
     let input = amount;
     if (dto.action === 'redeem') {
-      const value = sharesValue(balance, price);
+      const value = sharesValue(usable, price);
       if (!dto.withdrawAll && amount > value)
         throw new BadRequestException('Amount exceeds your position');
       input =
         dto.withdrawAll || amount === value
-          ? balance
+          ? usable
           : sharesForValue(amount, price);
     }
-    if (input > balance)
+    if (input > usable)
       throw new BadRequestException('Amount exceeds your balance');
     const expected =
         dto.action === 'deposit'
@@ -728,7 +874,24 @@ export class EarnService {
           : sharesValue(input, price),
       minimum = (expected * 9950n) / 10000n;
     if (minimum <= 0n) throw new BadRequestException('Amount is too small');
+    let penalty = 0n;
+    if (jar && holding && keptUntilAfter(jar.keepUntil, new Date())) {
+      if (!dto.breakEarly)
+        throw new ConflictException({
+          code: 'JAR_KEPT',
+          keepUntil: jar.keepUntil,
+          message: `This jar is kept until ${jar.keepUntil}`,
+        });
+      penalty = earlyBreakCharge(expected, holding, price);
+      if (penalty >= minimum)
+        throw new BadRequestException('Amount is too small to take out early');
+    }
     const quote: EarnQuote = {
+      ...(jar ? { jarId: jar.id } : {}),
+      ...(penalty > 0n ? { penaltyRaw: penalty.toString() } : {}),
+      ...(dto.action === 'redeem' && balance > usable
+        ? { reservedSharesRaw: (balance - usable).toString() }
+        : {}),
       provider: dto.provider,
       mint: mint.toBase58(),
       action: dto.action,
@@ -788,12 +951,18 @@ export class EarnService {
       allowedPrograms: allowed,
       feePayer: new PublicKey(this.authority.address),
       forwarderProgram: infrastructure.program,
+      penaltyRaw: stored.penaltyRaw ? BigInt(stored.penaltyRaw) : undefined,
     });
     const compiled = await this.chain.compile({
       instructions,
       lookupTables: infrastructure.tables,
     });
     const quote: EarnQuote = {
+      ...(stored.jarId ? { jarId: stored.jarId } : {}),
+      ...(stored.penaltyRaw ? { penaltyRaw: stored.penaltyRaw } : {}),
+      ...(stored.reservedSharesRaw
+        ? { reservedSharesRaw: stored.reservedSharesRaw }
+        : {}),
       provider: stored.provider,
       mint: earnAsset(stored.provider, asset).mint.toBase58(),
       action: stored.action,
@@ -804,11 +973,22 @@ export class EarnService {
       minimumOutRaw: stored.minimumOutRaw,
       expiresAt: stored.expiresAt,
     };
-    await this.prepared.set<Pin>(
-      pinKey(compiled.messageBase64),
-      { userId, quote, blockHeight: compiled.lastValidBlockHeight },
-      PREPARED_TX_TTL_SECONDS,
-    );
+    const key = pinKey(compiled.messageBase64);
+    const pin: Pin = {
+      userId,
+      quote,
+      blockHeight: compiled.lastValidBlockHeight,
+    };
+    // Equal amounts prepared in the same block are the same message, and so
+    // the same transaction, whichever Jar each was meant for.
+    if (!(await this.prepared.claim(key, pin, PREPARED_TX_TTL_SECONDS))) {
+      const taken = await this.prepared.get<Pin>(key);
+      if (!taken || taken.signature || taken.quote.jarId !== quote.jarId)
+        throw new ConflictException({
+          code: 'EARN_PREPARATION_UNAVAILABLE',
+          message: 'You just moved the same amount. Try again in a moment.',
+        });
+    }
     return {
       ...compiled,
       quote,
@@ -927,18 +1107,47 @@ export class EarnService {
       await this.prepared.set(key, pin, 60 * 60 * 24 * 30);
     }
     const account = await this.account(userId);
-    await this.records.pending({
-      userId,
-      signature: pin.signature!,
-      wire: pin.wire,
-      vault: account.addresses.vault.toBase58(),
-      provider: pin.quote.provider,
-      mint: pin.quote.mint ?? USDC,
-      action: pin.quote.action,
-      messageHash: key,
-      quote: { ...pin.quote },
-      blockHeight: pin.blockHeight,
-    });
+    let held: SharesHeld | undefined;
+    if (
+      pin.quote.action === 'redeem' &&
+      EarnService.isJarPosition({
+        provider: pin.quote.provider,
+        mint: pin.quote.mint ?? USDC,
+      })
+    ) {
+      const { receipt, tokenProgram } = earnAsset(pin.quote.provider, 'USDC');
+      const settledBefore = await this.records.settledRedemptions(
+        userId,
+        pin.quote.provider,
+        pin.quote.mint ?? USDC,
+      );
+      // The balance before the ledger catches up: a deposit that lands in
+      // between is then counted among the Jars' shares without being counted
+      // in the balance.
+      const shares = await this.tokenBalance(
+        account.addresses.vault,
+        receipt,
+        tokenProgram,
+      );
+      held = { shares, settledBefore };
+      await this.records.reconcile(userId, this.rpc);
+    }
+    await this.records.pending(
+      {
+        userId,
+        signature: pin.signature!,
+        wire: pin.wire,
+        vault: account.addresses.vault.toBase58(),
+        provider: pin.quote.provider,
+        mint: pin.quote.mint ?? USDC,
+        action: pin.quote.action,
+        messageHash: key,
+        quote: { ...pin.quote },
+        blockHeight: pin.blockHeight,
+        jarId: pin.quote.jarId ?? null,
+      },
+      held,
+    );
     try {
       await this.solana.sendRawTransaction(pin.wire);
     } catch {

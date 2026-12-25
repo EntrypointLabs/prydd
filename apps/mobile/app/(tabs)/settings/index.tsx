@@ -91,8 +91,13 @@ export default function SettingsScreen() {
   const notifications = useNotificationPreference();
   const { showToast } = useToast();
   const { tokens } = useBalances();
-  const { balance: earnBalance } = useEarnPosition();
-  const held = holdingsBeforeDelete(tokens, earnBalance);
+  const { balance: earnBalance, jarsBalance } = useEarnPosition();
+  const held = holdingsBeforeDelete(
+    tokens,
+    earnBalance === null || jarsBalance === null
+      ? null
+      : earnBalance + jarsBalance
+  );
   const { data: otherAssets } = useOtherAssets();
   const offersOtherAssets =
     otherAssets?.state === "off" || otherAssets?.state === "pending";

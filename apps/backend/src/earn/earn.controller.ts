@@ -25,6 +25,8 @@ export const EarnQuoteRequestSchema = z
     action: z.enum(['deposit', 'redeem']),
     amountMinor: z.string().regex(/^[1-9]\d{0,19}$/),
     withdrawAll: z.boolean().optional(),
+    jarId: z.string().uuid().optional(),
+    breakEarly: z.boolean().optional(),
   })
   .strict();
 export const EarnHistoryQuerySchema = z

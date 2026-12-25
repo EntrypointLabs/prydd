@@ -124,4 +124,25 @@ describe("phone Earn message checks", () => {
       ),
     ).not.toBeNull();
   });
+  it("carries a Jar's early-break penalty only where the phone expects it", () => {
+    const expected = {
+      ...setup(),
+      provider: "jupiter" as const,
+      action: "redeem" as const,
+      penaltyRaw: 12_345n,
+    };
+    const { encoded, tables } = wire(expected);
+    expect(checkEarnMessage(encoded, expected, tables)).toBeNull();
+    expect(
+      checkEarnMessage(encoded, { ...expected, penaltyRaw: 1n }, tables),
+    ).not.toBeNull();
+    expect(
+      checkEarnMessage(encoded, { ...expected, penaltyRaw: undefined }, tables),
+    ).not.toBeNull();
+  });
+  it("refuses a penalty on a deposit", () => {
+    expect(() => buildEarnInstructions({ ...setup(), penaltyRaw: 1n })).toThrow(
+      "Invalid Earn penalty",
+    );
+  });
 });

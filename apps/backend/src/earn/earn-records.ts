@@ -1,5 +1,11 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, eq, asc, desc, gt, gte, lte, sql } from 'drizzle-orm';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
+import { and, eq, asc, desc, gt, gte, isNull, lte, sql } from 'drizzle-orm';
 import {
   Connection,
   PublicKey,
@@ -12,7 +18,7 @@ import {
   type EarnProviderId,
 } from '@prydd/smart-account';
 import { DbService } from '../db/db.service';
-import { earnOperations, earnPositionSnapshots } from '../db/schema';
+import { earnOperations, earnPositionSnapshots, jars } from '../db/schema';
 import {
   TOKEN_PRICE_PROVIDER,
   type TokenPriceProvider,
@@ -29,8 +35,16 @@ import {
   type EarnSnapshot,
   type ProviderEarnings,
 } from './earn-history';
+import { asOfBalance, redeemableShares, type EarnMove } from './jars';
+const EXPIRY_MARGIN_BLOCKS = 150;
 const WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
 export const EARN_RECORDS = Symbol('EarnRecords');
+/** What the vault holds of the receipt Jars share with plain Earn. */
+export interface SharesHeld {
+  shares: bigint;
+  /** The withdrawals already counted as done before `shares` was read. */
+  settledBefore: ReadonlySet<string>;
+}
 export interface EarnPending {
   userId: string;
   signature: string;
@@ -42,6 +56,8 @@ export interface EarnPending {
   messageHash: string;
   quote: Record<string, string | number>;
   blockHeight: number;
+  /** The Jar this move put money into or took it out of. */
+  jarId?: string | null;
 }
 export interface EarnRecords {
   recover(
@@ -54,7 +70,16 @@ export interface EarnRecords {
     quote: Record<string, string | number>;
     blockHeight: number;
   } | null>;
-  pending(record: EarnPending): Promise<void>;
+  settledRedemptions(
+    userId: string,
+    provider: EarnPending['provider'],
+    mint: string,
+  ): Promise<ReadonlySet<string>>;
+  /**
+   * Given `held`, read before the last reconcile, a redemption is refused
+   * unless its shares are still its own to take.
+   */
+  pending(record: EarnPending, held?: SharesHeld): Promise<void>;
   reconcile(userId: string, rpc: Connection): Promise<void>;
   /** Each position's income, in that position's asset base units. */
   earnings(
@@ -74,6 +99,22 @@ export interface EarnRecords {
     fromDay: string | null,
   ): Promise<{ day: string; valueMinor: string; netDepositedMinor: string }[]>;
   usersWithEarn(): Promise<string[]>;
+}
+function toEarnMove(row: typeof earnOperations.$inferSelect): EarnMove {
+  const raw = (key: string) =>
+    typeof row.quote[key] === 'string' ? row.quote[key] : null;
+  return {
+    jarId: row.jarId,
+    action: row.action,
+    status: row.status,
+    cashDeltaRaw: row.cashDeltaRaw,
+    shareDeltaRaw: row.shareDeltaRaw,
+    inputAmountRaw: raw('inputAmountRaw'),
+    expectedOutRaw: raw('expectedOutRaw'),
+    confirmedAt: row.confirmedAt,
+    slot: row.slot,
+    createdAt: row.createdAt,
+  };
 }
 /**
  * The vault's change in the lent asset and in its receipt shares.
@@ -183,14 +224,102 @@ export class DrizzleEarnRecords implements EarnRecords {
       .limit(1);
     return row ?? null;
   }
-  async pending(record: EarnPending) {
-    // A retried submit re-records the same signature; only the first counts.
-    const inserted = await this.db.client
-      .insert(earnOperations)
-      .values(record)
-      .onConflictDoNothing()
-      .returning({ signature: earnOperations.signature });
+  /** The withdrawals the ledger already counts as done. */
+  async settledRedemptions(
+    userId: string,
+    provider: EarnPending['provider'],
+    mint: string,
+  ): Promise<ReadonlySet<string>> {
+    const rows = await this.db.client
+      .select({ signature: earnOperations.signature })
+      .from(earnOperations)
+      .where(
+        and(
+          eq(earnOperations.userId, userId),
+          eq(earnOperations.provider, provider),
+          eq(earnOperations.mint, mint),
+          eq(earnOperations.action, 'redeem'),
+          eq(earnOperations.status, 'confirmed'),
+        ),
+      );
+    return new Set(rows.map((r) => r.signature));
+  }
+  async pending(record: EarnPending, held?: SharesHeld) {
+    const { jarId } = record;
+    const inserted = await this.db.client.transaction(async (tx) => {
+      if (held) {
+        // One at a time per Consumer, so two redemptions approved together
+        // each count the other.
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`earn-shares:${record.userId}`}, 0))`,
+        );
+        const moves = await tx
+          .select()
+          .from(earnOperations)
+          .where(
+            and(
+              eq(earnOperations.userId, record.userId),
+              eq(earnOperations.provider, record.provider),
+              eq(earnOperations.mint, record.mint),
+            ),
+          );
+        const free = redeemableShares(
+          asOfBalance(
+            moves.map((m) => ({ ...toEarnMove(m), signature: m.signature })),
+            held.settledBefore,
+          ),
+          jarId ?? null,
+          held.shares,
+        );
+        // A retry already has its shares, and may have landed and spent them.
+        const retried = moves.some((m) => m.signature === record.signature);
+        if (!retried && BigInt(record.quote.inputAmountRaw) > free)
+          throw new ConflictException({
+            code: 'EARN_SHARES_IN_USE',
+            message: 'Another withdrawal is using this money. Try again soon.',
+          });
+      }
+      if (jarId) {
+        // The lock closing a Jar takes too: a move signed before it closed
+        // must not put money in it afterwards.
+        const [jar] = await tx
+          .select({ closedAt: jars.closedAt })
+          .from(jars)
+          .where(eq(jars.id, jarId))
+          .for('update');
+        if (!jar || jar.closedAt)
+          throw new BadRequestException({
+            code: 'JAR_NOT_FOUND',
+            message: 'This jar is closed',
+          });
+      }
+      // A retried submit re-records the same signature; only the first counts.
+      return tx
+        .insert(earnOperations)
+        .values(record)
+        .onConflictDoNothing()
+        .returning({ signature: earnOperations.signature });
+    });
     if (inserted.length) this.report('server_earn_submitted', record);
+  }
+  /**
+   * A transaction past its last valid block can never land. The margin and
+   * reading the height first leave a node running behind time to show one
+   * that did.
+   */
+  private async neverLanded(
+    row: { signature: string; blockHeight: number },
+    rpc: Connection,
+  ): Promise<boolean> {
+    if (
+      (await rpc.getBlockHeight('finalized')) <=
+      row.blockHeight + EXPIRY_MARGIN_BLOCKS
+    )
+      return false;
+    const { value } = await rpc.getSignatureStatus(row.signature, {
+      searchTransactionHistory: true,
+    });
+    return value === null;
   }
   async reconcile(userId: string, rpc: Connection) {
     // Keyset pages keep unresolved newer broadcasts from hiding older ones.
@@ -216,8 +345,8 @@ export class DrizzleEarnRecords implements EarnRecords {
               commitment: 'confirmed',
               maxSupportedTransactionVersion: 0,
             });
-            if (!tx?.meta) return;
-            if (tx.meta.err) {
+            if (!tx?.meta && !(await this.neverLanded(row, rpc))) return;
+            if (!tx?.meta || tx.meta.err) {
               const failed = await this.db.client
                 .update(earnOperations)
                 .set({ status: 'failed', wire: null })
@@ -257,6 +386,7 @@ export class DrizzleEarnRecords implements EarnRecords {
                 shareDeltaRaw: delta.shares.toString(),
                 usdValue,
                 confirmedAt: new Date(tx.blockTime * 1000),
+                slot: tx.slot,
               })
               .where(
                 and(
@@ -284,7 +414,11 @@ export class DrizzleEarnRecords implements EarnRecords {
       this.db.client
         .select()
         .from(earnOperations)
-        .where(eq(earnOperations.userId, userId)),
+        // A Jar's moves are the Jar's, and its shares are left out of the
+        // position this is measured against.
+        .where(
+          and(eq(earnOperations.userId, userId), isNull(earnOperations.jarId)),
+        ),
       this.baselines(userId, weekAgoDay(now)),
     ]);
     return positions.map((p) => ({

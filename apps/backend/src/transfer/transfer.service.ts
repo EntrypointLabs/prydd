@@ -26,6 +26,7 @@ import {
 import { AccountService } from '../account/account.service';
 import { AccountEventsService } from '../activity/account-events.service';
 import { SpendService } from '../account/spend.service';
+import { JarSharesService } from '../earn/jar-shares';
 import { DbService } from '../db/db.service';
 import { RampActivityService } from '../fiat/ramp-activity';
 import {
@@ -186,6 +187,7 @@ export class TransferService {
     private readonly ramps: RampActivityService,
     @Inject(TOKEN_PRICE_PROVIDER) private readonly prices: TokenPriceProvider,
     private readonly limits: SendLimitsService,
+    private readonly jarShares: JarSharesService,
     @Optional() private readonly feePayer?: FeePayerWatchService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {
@@ -468,6 +470,8 @@ export class TransferService {
       throw new UnsupportedMintError(`mint ${req.mint} not a valid pubkey`);
     }
 
+    await this.jarShares.assertMovable(userId, req.mint);
+
     // Any token the vault holds can be sent. SOL is named by its wrapped
     // mint, as everywhere else, but leaves the vault as plain SOL, so only
     // the plain part of a SOL balance can go.
@@ -681,6 +685,7 @@ export class TransferService {
     //     the Consumer's own balance into their own vault.
     if (intent.vaultSpend) {
       await this.requirePresence(userId, intent, signedTx, req.presenceProof);
+      await this.jarShares.assertMovable(userId, intent.mint);
       await this.limits.reserve(userId, {
         intentId: intent.intentId,
         destination: intent.toAddress,

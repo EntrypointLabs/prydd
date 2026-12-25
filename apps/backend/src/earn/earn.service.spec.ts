@@ -23,6 +23,7 @@ import {
   decodeAllowedPrograms,
 } from '@prydd/smart-account';
 import type { EarnRecords, EarnPending } from './earn-records';
+import type { Jar, JarMoveRow, JarRecords } from './jar-records';
 import type { ApprovalSignerStore } from '../turnkey/approval-signer.store';
 import type { PreparedTxStore } from '../prepared/prepared-tx.interface';
 import type { SquadsAccountStore } from '../account/account.interface';
@@ -49,6 +50,11 @@ class MemoryPrepared implements PreparedTxStore {
   set<T>(key: string, value: T): Promise<void> {
     this.store.set(key, value);
     return Promise.resolve();
+  }
+  claim<T>(key: string, value: T): Promise<boolean> {
+    if (this.store.has(key)) return Promise.resolve(false);
+    this.store.set(key, value);
+    return Promise.resolve(true);
   }
   get<T>(key: string): Promise<T | null> {
     return Promise.resolve(
@@ -230,6 +236,7 @@ function setup() {
       durable.set(p.messageHash, p);
       return Promise.resolve();
     }),
+    settledRedemptions: jest.fn().mockResolvedValue(new Set<string>()),
     reconcile: jest.fn().mockResolvedValue(undefined),
     earnings: jest.fn(
       (_userId: string, positions: { provider: string; mint: string }[]) =>
@@ -249,6 +256,15 @@ function setup() {
     usersWithEarn: jest.fn().mockResolvedValue([]),
   };
   const records: EarnRecords = recordMocks;
+  const jarMoves: JarMoveRow[] = [];
+  const jarRows = new Map<string, Jar>();
+  const jarMocks = {
+    find: jest.fn((userId: string, id: string) => {
+      const jar = jarRows.get(id);
+      return Promise.resolve(jar?.userId === userId ? jar : null);
+    }),
+    allMoves: jest.fn(() => Promise.resolve(jarMoves)),
+  };
   const service = new EarnService(
     config,
     accounts,
@@ -260,6 +276,7 @@ function setup() {
     } as unknown as ApprovalSignerStore,
     records,
     { sendRawTransaction: broadcast } as unknown as SolanaRpc,
+    jarMocks as unknown as JarRecords,
     {
       getUsdPrices: (mints: string[]) =>
         Promise.resolve(
@@ -296,6 +313,8 @@ function setup() {
     durable,
     rpc,
     records: recordMocks,
+    jarMoves,
+    jarRows,
   };
 }
 afterEach(() => jest.restoreAllMocks());
@@ -1442,6 +1461,211 @@ describe('Earn rate lookups', () => {
     expect(await rateOf(h.service)).toBeNull();
   });
 });
+describe('Jars inside Earn', () => {
+  const JAR = '6f1e1c1e-7a52-4a8e-9a39-2b8a4a1f0c11';
+  const usdc = () => earnAsset('jupiter', 'USDC').mint.toBase58();
+  function withJar(keepUntil: string | null, shares = 40_000_000n) {
+    const h = setup();
+    h.jarRows.set(JAR, {
+      id: JAR,
+      userId: 'a',
+      name: 'Rent',
+      art: 'rent',
+      targetMinor: null,
+      keepUntil,
+      provider: 'jupiter',
+      mint: usdc(),
+      createdAt: new Date(0),
+      closedAt: null,
+    });
+    h.jarMoves.push({
+      jarId: JAR,
+      signature: 'sig',
+      action: 'deposit',
+      status: 'confirmed',
+      // 40 shares bought for $60: worth $80 at 2:1, so $20 earned.
+      cashDeltaRaw: '-60000000',
+      shareDeltaRaw: shares.toString(),
+      penaltyRaw: null,
+      confirmedAt: new Date(0),
+      createdAt: new Date(0),
+    });
+    return h;
+  }
+  it("keeps plain Earn's withdrawals off the shares a Jar owns", async () => {
+    const h = withJar(null);
+    const q = await h.service.quote('a', {
+      provider: 'jupiter',
+      action: 'redeem',
+      amountMinor: '1',
+      withdrawAll: true,
+    });
+    expect(q.inputAmountRaw).toBe('60000000');
+    expect(q.reservedSharesRaw).toBe('40000000');
+    const { vault } = deriveAccountAddresses(42n);
+    const { receipt, tokenProgram } = earnAsset('jupiter', 'USDC');
+    h.rpc.getTokenAccountsByOwner.mockImplementation(
+      (_owner: PublicKey, filter: { mint: PublicKey }) => {
+        if (!filter.mint.equals(receipt)) return Promise.resolve({ value: [] });
+        const data = Buffer.alloc(165);
+        receipt.toBuffer().copy(data);
+        vault.toBuffer().copy(data, 32);
+        data.writeBigUInt64LE(100_000_000n, 64);
+        return Promise.resolve({
+          value: [
+            {
+              pubkey: associatedTokenAddress(vault, receipt, tokenProgram),
+              account: { data, owner: tokenProgram },
+            },
+          ],
+        });
+      },
+    );
+    const catalog = await h.service.catalog('a');
+    // 40 of the 100 shares at 2:1 are the Jar's.
+    expect(catalog.jarsMinor).toBe('80000000');
+    const jupiter = catalog.products.find((p) => p.id === 'jupiter')!;
+    expect(jupiter.positionMinor).toBe('120000000');
+    await expect(
+      h.service.quote('a', {
+        provider: 'jupiter',
+        action: 'redeem',
+        amountMinor: '120000001',
+      }),
+    ).rejects.toThrow('Amount exceeds your position');
+  });
+  it('reads the balance, then reconciles, before a withdrawal takes its shares', async () => {
+    const h = withJar(null);
+    const quote = await h.service.quote('a', {
+      provider: 'jupiter',
+      action: 'redeem',
+      amountMinor: '1000000',
+    });
+    const prep = await h.service.prepare('a', quote.quoteId);
+    const tx = VersionedTransaction.deserialize(
+      Buffer.from(prep.unsignedTxBase64, 'base64'),
+    );
+    tx.sign([h.primary, h.approval]);
+    const order: string[] = [];
+    const settled = new Set(['earlier']);
+    h.records.settledRedemptions.mockImplementation(() => {
+      order.push('settled');
+      return Promise.resolve(settled);
+    });
+    jest
+      .spyOn(
+        h.service as unknown as { tokenBalance: () => Promise<bigint> },
+        'tokenBalance',
+      )
+      .mockImplementation(() => {
+        order.push('balance');
+        return Promise.resolve(77n);
+      });
+    h.records.reconcile.mockImplementation(() => {
+      order.push('reconcile');
+      return Promise.resolve();
+    });
+    await h.service.submit('a', Buffer.from(tx.serialize()).toString('base64'));
+    expect(order).toEqual(['settled', 'balance', 'reconcile']);
+    expect(h.records.pending).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'redeem' }),
+      { shares: 77n, settledBefore: settled },
+    );
+  });
+  it('lets a Jar give back only what it owns', async () => {
+    const h = withJar(null);
+    const q = await h.service.quote('a', {
+      provider: 'jupiter',
+      action: 'redeem',
+      amountMinor: '1',
+      withdrawAll: true,
+      jarId: JAR,
+    });
+    expect(q).toMatchObject({
+      jarId: JAR,
+      inputAmountRaw: '40000000',
+      reservedSharesRaw: '60000000',
+    });
+    expect(q.penaltyRaw).toBeUndefined();
+    await expect(
+      h.service.quote('a', {
+        provider: 'jupiter',
+        action: 'redeem',
+        amountMinor: '80000001',
+        jarId: JAR,
+      }),
+    ).rejects.toThrow('Amount exceeds your position');
+  });
+  it('never hands one Jar the approval prepared for another', async () => {
+    const h = withJar(null);
+    const prepare = async (jarId?: string) => {
+      const q = await h.service.quote('a', {
+        provider: 'jupiter',
+        action: 'redeem',
+        amountMinor: '1000000',
+        jarId,
+      });
+      return h.service.prepare('a', q.quoteId);
+    };
+    const first = await prepare(JAR);
+    h.compile.mockReturnValue(
+      h.compile.mock.results[0].value as ReturnType<typeof h.compile>,
+    );
+    await expect(prepare()).rejects.toMatchObject({
+      response: { code: 'EARN_PREPARATION_UNAVAILABLE' },
+    });
+    const again = await prepare(JAR);
+    expect(again.messageBase64).toBe(first.messageBase64);
+  });
+  it("refuses another Consumer's Jar", async () => {
+    const h = withJar(null);
+    await expect(
+      h.service.quote('b', {
+        provider: 'jupiter',
+        action: 'deposit',
+        amountMinor: '1000000',
+        jarId: JAR,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'JAR_NOT_FOUND' } });
+  });
+  it('holds a kept Jar until the Consumer agrees to the early-break charge', async () => {
+    const h = withJar('2999-01-01');
+    const ask = (breakEarly?: boolean) =>
+      h.service.quote('a', {
+        provider: 'jupiter',
+        action: 'redeem',
+        amountMinor: '40000000',
+        jarId: JAR,
+        breakEarly,
+      });
+    await expect(ask()).rejects.toMatchObject({
+      response: { code: 'JAR_KEPT', keepUntil: '2999-01-01' },
+    });
+    const q = await ask(true);
+    // Half of an $80 Jar that earned $20: $10 of interest plus $0.40.
+    expect(q.penaltyRaw).toBe('10400000');
+    await h.service.prepare('a', q.quoteId);
+    const { mint, tokenProgram } = earnAsset('jupiter', 'USDC');
+    const feeAccount = associatedTokenAddress(
+      h.sponsor.publicKey,
+      mint,
+      tokenProgram,
+    );
+    const revoke = h.compile.mock.calls[0][0].instructions.at(-1)!;
+    expect(revoke.keys.some((k) => k.pubkey.equals(feeAccount))).toBe(true);
+  });
+  it('charges nothing once the date has passed', async () => {
+    const h = withJar('2000-01-01');
+    const q = await h.service.quote('a', {
+      provider: 'jupiter',
+      action: 'redeem',
+      amountMinor: '40000000',
+      jarId: JAR,
+    });
+    expect(q.penaltyRaw).toBeUndefined();
+  });
+});
+
 describe('What Earn offers, for campaign pushes', () => {
   const rates = (kaminoApy: number | null, jupiterBps: string | null) =>
     jest.spyOn(globalThis, 'fetch').mockImplementation((url) => {
