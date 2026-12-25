@@ -197,6 +197,7 @@ export class NamedAccountsService {
     if (!held || held.status === 'opening' || held.status === 'closed') {
       throw noAccount();
     }
+    const balanceAskedAt = new Date();
     const row = await this.refresh(held).catch((error: unknown) => {
       this.logger.warn(
         `named_account.refresh_failed account=${held.id} error=${describe(error)}`,
@@ -207,7 +208,7 @@ export class NamedAccountsService {
         503,
       );
     });
-    const withdrawal = await this.conversions.start(row);
+    const withdrawal = await this.conversions.start(row, balanceAskedAt);
     if (withdrawal) await this.recordEntries(row.id, [withdrawal]);
     if (withdrawal?.status === 'FAILED') {
       await this.conversions.settle(row);
