@@ -32,6 +32,7 @@ export type StatusArt =
   | "convert"
   | "risk"
   | "error"
+  | "held"
   | "plus"
   | "wrapped";
 
@@ -61,6 +62,7 @@ const WASH: Record<StatusArt, [string, string, string]> = {
   name: ["#F5E7DA", "#EEDAC6", "#E5C9AD"],
   invite: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   convert: ["#E0EFF2", "#C9E3E8", "#B1D5DD"],
+  held: ["#F6EDD8", "#F1E2BF", "#E9D39E"],
   risk: ["#F8ECD2", "#F3DDB0", "#ECCB88"],
   error: ["#E3E8F7", "#CDD6F0", "#B7C4E8"],
   plus: ["#3A3A3F", "#1F1F23", "#111114"],
@@ -73,6 +75,12 @@ export interface StatusCardProps {
   /** One line; the card does not wrap it. */
   subtitle: string;
   art: StatusArt;
+  /** Lays the card out itself, in place of the words and art. */
+  custom?: {
+    face: React.ReactNode;
+    /** Buttons at the card's right edge, with a press of their own. */
+    controls?: (ignorePress: () => boolean) => React.ReactNode;
+  };
   onPress?: () => void;
 }
 
@@ -84,7 +92,7 @@ export function StatusCardFace({
   title,
   subtitle,
   art,
-}: Omit<StatusCardProps, "onPress">) {
+}: Omit<StatusCardProps, "onPress" | "custom">) {
   const dark = DARK.has(art);
   return (
     <View className="flex-1 flex-row items-center pl-5 pr-4">
@@ -144,6 +152,8 @@ export function StatusCardFace({
         art === "risk" ||
         art === "error" ? (
         <Illustration name={art} size={ART_WIDTH} />
+      ) : art === "held" ? (
+        <Illustration name="verify" size={ART_WIDTH} />
       ) : (
         <StatusIllustration scene={art} width={ART_WIDTH} />
       )}

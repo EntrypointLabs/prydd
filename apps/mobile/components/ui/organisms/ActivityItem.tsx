@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Image, View, type ImageSourcePropType } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
+  FadeIn,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -18,6 +19,7 @@ import {
   EARN_PROVIDER_NAMES,
   earnAmountLabel,
   earnUsdLabel,
+  isPendingHeld,
   paidAssetLabel,
   rampTokenAmountLabel,
   rampTokenSymbol,
@@ -38,6 +40,7 @@ import { TokenMark } from "@/components/ui/atoms/TokenMark";
 import { MerchantAvatar } from "@/components/ui/atoms/MerchantAvatar";
 import { formatMoney } from "@/utils/money";
 import { GLASS, useOnPhoto } from "@/components/ui/glass";
+import { HeldCard } from "@/components/held/HeldCard";
 import { RampMark } from "@/components/ui/atoms/RampMark";
 import { RingedMark } from "@/components/ui/atoms/RingedMark";
 import { getUsdcMint } from "@/utils/cluster";
@@ -56,6 +59,8 @@ import {
 
 export type ActivityItemProps = ActivityEntry & {
   onPress?: () => void;
+  /** The pending sends this row stands for, when there is more than one. */
+  together?: ActivityItemProps[];
 };
 
 /** Row colours, white on the Home photo and the mode's own everywhere else. */
@@ -87,7 +92,11 @@ function useRowTone() {
       };
 }
 
-export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
+export function ActivityItem({
+  onPress,
+  together,
+  ...entry
+}: ActivityItemProps) {
   const tone = useRowTone();
   // An account event has no amount, no token and no counterparty. Falling
   // through would render it as a nameless token and a "+0", which reads as a
@@ -101,6 +110,13 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
   // "-0", which reads as a Payment that already went out.
   if (entry.kind === "awaiting") {
     return <AwaitingPaymentItem entry={entry} onPress={onPress} />;
+  }
+
+  if (isPendingHeld(entry)) {
+    const rows = (together ?? [{ ...entry, onPress }]).flatMap((row) =>
+      row.held ? [{ held: row.held, onPress: row.onPress }] : []
+    );
+    return <HeldCard rows={rows} />;
   }
 
   if (entry.naira) {
@@ -158,7 +174,7 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
       ? tone.down
       : tone.up;
 
-  return (
+  const row = (
     <HapticPressable
       className="flex-row items-center gap-3.5 py-3"
       onPress={onPress}
@@ -215,6 +231,12 @@ export function ActivityItem({ onPress, ...entry }: ActivityItemProps) {
         </View>
       </View>
     </HapticPressable>
+  );
+  // It takes the place of its pending card, so it fades in there.
+  return entry.held ? (
+    <Animated.View entering={FadeIn.duration(280)}>{row}</Animated.View>
+  ) : (
+    row
   );
 }
 

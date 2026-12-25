@@ -13,11 +13,14 @@ import Animated, {
   cancelAnimation,
   Easing,
   Extrapolation,
+  FadeIn,
+  FadeOut,
   interpolate,
   ReduceMotion,
   type SharedValue,
   useAnimatedReaction,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withSpring,
@@ -32,6 +35,13 @@ import {
   PRESS_OUT_MS,
   PRESSED_SCALE,
 } from "@/components/ui/atoms/HapticPressable";
+import {
+  HeldBannerControls,
+  HeldBannerFace,
+  heldWords,
+} from "@/components/held/HeldBanner";
+import { HeldPaymentSheet } from "@/components/held/HeldPaymentSheet";
+import { tokenAmount, useSymbolOf } from "@/components/scheduled/ScheduleParts";
 import { useOnPhoto } from "@/components/ui/glass";
 import {
   STATUS_CARD_HEIGHT,
@@ -43,6 +53,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAccount } from "@/hooks/useAccount";
 import { useAwaitingPayments } from "@/hooks/useAwaitingPayments";
 import { useCountdown } from "@/hooks/useCountdown";
+import { useHeldPayments } from "@/hooks/useHeldPayments";
 import { useDeviceNeedsRestore } from "@/hooks/useDeviceNeedsRestore";
 import { useLinkRequests } from "@/hooks/usePhones";
 import { usePendingAccountChange } from "@/hooks/usePendingAccountChange";
@@ -51,6 +62,7 @@ import { usePendingChangeAcknowledgement } from "@/hooks/usePendingChangeAcknowl
 import { usePasskeyLogin } from "@/hooks/usePasskeyLogin";
 import { cn } from "@/utils/cn";
 import { requestApproval } from "@/utils/approvalRequests";
+import { isStuck, type HeldPayment } from "@/utils/heldPayments";
 
 export type StatusItem = StatusCardProps & { key: string };
 
@@ -72,6 +84,8 @@ const SETTLE = {
 /** Seconds a release carries on for at UIScrollView's normal deceleration (0.998). */
 const PROJECTION = 0.998 / (1 - 0.998) / 1000;
 const RUBBER_BAND = 0.55;
+/** How long banners take to change places when one arrives or leaves. */
+const CHANGE_MS = 320;
 /**
  * How long a finger rests on the card before it shows as pressed: the wait
  * UIScrollView makes before handing a touch to what is under it, so the start
@@ -147,6 +161,10 @@ export function StatusCarousel({
     router.push("/link-phone" as never);
   }, [restore?.canAskAnotherPhone]);
   const { data: awaiting } = useAwaitingPayments();
+  const { data: held } = useHeldPayments();
+  const [openHeld, setOpenHeld] = useState<HeldPayment | null>(null);
+  const [heldVisible, setHeldVisible] = useState(false);
+  const symbolOf = useSymbolOf();
   const { reopen, requestReview } = usePendingChangeAcknowledgement();
   const { startedHere } = useInitiatedChanges();
   const passkey = usePasskeyLogin();
@@ -201,6 +219,45 @@ export function StatusCarousel({
       onPress: () => void upgrade(),
     });
   }
+
+  // A send the Consumer can still stop, for minutes at most. Nothing else here
+  // runs out that fast.
+  const heldPayments = held ?? [];
+  for (const payment of heldPayments) {
+    const amount = tokenAmount(
+      payment.amountRaw,
+      payment.mint,
+      payment.decimals,
+      symbolOf(payment.mint)
+    );
+    banners.push({
+      key: `held-${payment.id}`,
+      art: "held",
+      title: amount,
+      subtitle: `${heldWords(payment)} ${payment.recipientLabel}`,
+      custom: {
+        face: <HeldBannerFace payment={payment} />,
+        controls: isStuck(payment)
+          ? undefined
+          : (ignorePress) => (
+              <HeldBannerControls payment={payment} ignorePress={ignorePress} />
+            ),
+      },
+      onPress: () => {
+        setOpenHeld(payment);
+        setHeldVisible(true);
+      },
+    });
+  }
+  // The newest one, so a payment just made is the banner showing.
+  const newestHeld = heldPayments.reduce<string | null>(
+    (newest, { id, createdAt }) =>
+      newest && newest >= `${createdAt} ${id}` ? newest : `${createdAt} ${id}`,
+    null
+  );
+  const newestHeldPage = banners.findIndex(
+    ({ key }) => newestHeld && key === `held-${newestHeld.split(" ")[1]}`
+  );
 
   // Whose change it is, decided by this device. A phone that did not start it
   // is either the Consumer's other phone or somebody else's, and both want the
@@ -312,6 +369,33 @@ export function StatusCarousel({
     if (position.value > last) position.value = withSpring(last, SETTLE);
   }, [last, position]);
 
+  // The banner showing stays put when one before it arrives or leaves.
+  const keys = banners.map(({ key }) => key);
+  useAnimatedReaction(
+    () => keys,
+    (next, previous) => {
+      if (!previous) return;
+      const at = Math.round(position.value);
+      const moved = next.indexOf(previous[at]);
+      if (moved >= 0 && moved !== at)
+        position.value = withTiming(moved, {
+          duration: CHANGE_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        });
+    },
+    [keys.join()]
+  );
+
+  useAnimatedReaction(
+    () => newestHeld,
+    (newest, previous) => {
+      if (newest && newest !== previous && !(previous && previous > newest))
+        position.value = withSpring(newestHeldPage, SETTLE);
+    },
+    [newestHeld, newestHeldPage]
+  );
+
   useAnimatedReaction(
     () => Math.min(Math.max(Math.round(position.value), 0), last),
     (next, previous) => {
@@ -393,7 +477,17 @@ export function StatusCarousel({
     ],
   }));
 
-  if (banners.length === 0) return null;
+  const heldSheet = (
+    <HeldPaymentSheet
+      payment={heldPayments.find(({ id }) => id === openHeld?.id) ?? openHeld}
+      visible={
+        heldVisible && heldPayments.some(({ id }) => id === openHeld?.id)
+      }
+      onClose={() => setHeldVisible(false)}
+    />
+  );
+
+  if (banners.length === 0) return heldSheet;
   // A page can disappear while it is showing, such as a payment just finished.
   const current = Math.min(page, last);
   const showing = banners[current];
@@ -422,7 +516,12 @@ export function StatusCarousel({
   };
 
   return (
-    <View style={style}>
+    <Animated.View
+      entering={FadeIn.duration(CHANGE_MS)}
+      exiting={FadeOut.duration(CHANGE_MS)}
+      style={style}
+    >
+      {heldSheet}
       {/* One card for every banner. Their washes blend with the finger; the
           words and art belong to whichever banner the card is closer to, so
           two sets never show at once, however long a swipe is held. */}
@@ -460,7 +559,7 @@ export function StatusCarousel({
                   <Wash scene={art} />
                 </WashLayer>
               ))}
-              {banners.map(({ key, title, subtitle, art }, index) => (
+              {banners.map(({ key, onPress: _, custom, ...face }, index) => (
                 <FaceLayer
                   key={key}
                   index={index}
@@ -468,10 +567,31 @@ export function StatusCarousel({
                   position={position}
                   drift={drift}
                 >
-                  <StatusCardFace title={title} subtitle={subtitle} art={art} />
+                  {custom?.face ?? <StatusCardFace {...face} />}
                 </FaceLayer>
               ))}
             </Pressable>
+            {/* Beside the card's own press rather than inside it, so a screen
+                reader reaches the controls. */}
+            {banners.map(({ key, custom }, index) =>
+              custom?.controls ? (
+                <FaceLayer
+                  key={key}
+                  index={index}
+                  last={last}
+                  position={position}
+                  drift={drift}
+                  touchable={index === current}
+                >
+                  <View
+                    pointerEvents="box-none"
+                    className="flex-1 flex-row items-center justify-end pr-4"
+                  >
+                    {custom.controls(notAPress)}
+                  </View>
+                </FaceLayer>
+              ) : null
+            )}
           </Animated.View>
         </View>
       </GestureDetector>
@@ -502,7 +622,7 @@ export function StatusCarousel({
           ))}
         </View>
       )}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -518,6 +638,22 @@ function unband(banded: number) {
   return banded / (RUBBER_BAND * (1 - Math.abs(banded)));
 }
 
+/**
+ * A banner's place in the row. It slides over when one before it arrives or
+ * leaves, so the banners change places the way they do under a finger.
+ */
+function usePlace(index: number) {
+  return useDerivedValue(
+    () =>
+      withTiming(index, {
+        duration: CHANGE_MS,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.Never,
+      }),
+    [index]
+  );
+}
+
 interface LayerProps {
   index: number;
   last: number;
@@ -531,19 +667,21 @@ interface LayerProps {
  * Animated styles stay apart from any className: see HapticPressable.
  */
 function WashLayer({ index, last, position, children }: LayerProps) {
+  const place = usePlace(index);
   const layer = useAnimatedStyle(() => {
-    const at = Math.min(Math.max(position.value, 0), last);
-    const below = Math.floor(at);
-    return {
-      opacity: index === below ? 1 : index === below + 1 ? at - below : 0,
-    };
+    const above = place.value - Math.min(Math.max(position.value, 0), last);
+    return { opacity: above <= -1 ? 0 : Math.min(Math.max(1 - above, 0), 1) };
   });
   return (
     <Animated.View
       pointerEvents="none"
-      style={[StyleSheet.absoluteFill, layer]}
+      entering={FadeIn.duration(CHANGE_MS)}
+      exiting={FadeOut.duration(CHANGE_MS)}
+      style={StyleSheet.absoluteFill}
     >
-      {children}
+      <Animated.View style={[StyleSheet.absoluteFill, layer]}>
+        {children}
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -558,10 +696,12 @@ function FaceLayer({
   last,
   position,
   drift,
+  touchable = false,
   children,
-}: LayerProps & { drift: number }) {
+}: LayerProps & { drift: number; touchable?: boolean }) {
+  const place = usePlace(index);
   const layer = useAnimatedStyle(() => {
-    const away = Math.min(Math.max(position.value, 0), last) - index;
+    const away = Math.min(Math.max(position.value, 0), last) - place.value;
     return {
       opacity: interpolate(
         Math.abs(away),
@@ -572,7 +712,7 @@ function FaceLayer({
       transform: [
         {
           translateX: interpolate(
-            position.value - index,
+            position.value - place.value,
             [-0.5, 0, 0.5],
             [drift, 0, -drift],
             Extrapolation.CLAMP
@@ -581,12 +721,20 @@ function FaceLayer({
       ],
     };
   });
+  const reach = touchable ? "box-none" : "none";
   return (
     <Animated.View
-      pointerEvents="none"
-      style={[StyleSheet.absoluteFill, layer]}
+      pointerEvents={reach}
+      entering={FadeIn.duration(CHANGE_MS)}
+      exiting={FadeOut.duration(CHANGE_MS)}
+      style={StyleSheet.absoluteFill}
     >
-      {children}
+      <Animated.View
+        pointerEvents={reach}
+        style={[StyleSheet.absoluteFill, layer]}
+      >
+        {children}
+      </Animated.View>
     </Animated.View>
   );
 }

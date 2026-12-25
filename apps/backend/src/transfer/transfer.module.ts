@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TransferController } from './transfer.controller';
 import { TransferService } from './transfer.service';
+import { NewRecipientFeeModule } from './new-recipient-fee';
 import { SendLimitsModule } from './send-limits';
+import { ScheduledChainModule } from '../scheduled/scheduled-chain.module';
 import { AccountModule } from '../account/account.module';
 import { SolanaModule } from '../solana/solana.module';
 import { TokensModule } from '../tokens/tokens.module';
@@ -12,6 +14,9 @@ import { PreparedModule } from '../prepared/prepared.module';
 import { RampActivityModule } from '../fiat/ramp-activity';
 import { FeePayerWatchModule } from '../settlement/fee-payer-watch';
 import { PricesModule } from '../prices/prices.module';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { TimeLockController } from './time-lock.controller';
+import { TimeLockService } from './time-lock';
 
 /**
  * prepare/submit/list endpoints at /transfers/*. DbModule is @Global so
@@ -36,9 +41,13 @@ import { PricesModule } from '../prices/prices.module';
     // Values a send in dollars at the moment it is submitted.
     PricesModule,
     SendLimitsModule,
+    NewRecipientFeeModule,
+    // Opens Prydd's own account for a token a fee is paid in.
+    ScheduledChainModule,
+    NotificationsModule,
   ],
-  controllers: [TransferController],
-  providers: [TransferService],
+  controllers: [TransferController, TimeLockController],
+  providers: [TransferService, TimeLockService],
   exports: [TransferService],
 })
 export class TransferModule {}

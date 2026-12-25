@@ -126,6 +126,11 @@ export default function SettingsScreen() {
           icon: require("@/assets/icons/quick-pay.png"),
           onPress: () => router.push("/settings/spending-limits" as never),
         },
+        {
+          label: "Time lock",
+          icon: <Ionicons name="hourglass" size={22} color={S.colors.ink} />,
+          onPress: () => router.push("/time-lock" as never),
+        },
         ...(offersOtherAssets
           ? [
               {
@@ -164,6 +169,11 @@ export default function SettingsScreen() {
           label: "Naira limits",
           icon: require("@/assets/icons/naira-limits.png"),
           onPress: () => router.push("/naira-limits" as never),
+        },
+        {
+          label: "Fees",
+          icon: <Ionicons name="receipt" size={22} color={S.colors.ink} />,
+          onPress: () => router.push("/fees" as never),
         },
         {
           label: "Address book",

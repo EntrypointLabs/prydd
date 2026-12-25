@@ -144,7 +144,9 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'GET /scheduled-transfers',
   'GET /scheduled-transfers/:id',
   'GET /scheduled-transfers/fee',
+  'GET /scheduled-transfers/held',
   'POST /scheduled-transfers',
+  'POST /scheduled-transfers/hold',
   'POST /scheduled-transfers/bank',
   'POST /scheduled-transfers/:id/approve',
   'POST /scheduled-transfers/:id/extend',
@@ -152,6 +154,11 @@ const CLOSED_TO_ENTRY: readonly string[] = [
   'POST /scheduled-transfers/:id/cancel/confirm',
   'POST /scheduled-transfers/runs/:runId/retry',
   'POST /scheduled-transfers/runs/:runId/bank-sent',
+  // The time lock protects sends from whoever holds the session, so an inbox
+  // alone must not be able to weaken it.
+  'GET /time-lock',
+  'PUT /time-lock',
+  'POST /time-lock/keep',
   // A public name points at the Account, so choosing or dropping one waits
   // for the passkey; so do the reads, which only serve that screen.
   'GET /names/me',

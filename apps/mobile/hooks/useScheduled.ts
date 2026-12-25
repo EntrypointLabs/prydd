@@ -18,6 +18,7 @@ import {
   MISMATCH_MESSAGE,
 } from "@/utils/verifyTransaction";
 import { IS_MAINNET } from "@/utils/cluster";
+import { SEED_DEMO } from "@/utils/devSeed";
 import { PRYDD_FEE_WALLET } from "@/utils/swapTerms";
 import { sendUntilAnswered } from "@/utils/scheduledRequests";
 import { openingFeeOf, type UnsignedRuns } from "@/utils/scheduled";
@@ -87,6 +88,7 @@ export function useScheduleSigning() {
       prepared: UnsignedRuns,
       reviewed: ReviewedPayment
     ): Promise<ApproveOutcome> => {
+      if (SEED_DEMO) return { status: "approved" };
       const wallet = embeddedSolana.wallets?.[0];
       if (!wallet || !account) {
         return { status: "failed", reason: "Your Account is not ready yet." };

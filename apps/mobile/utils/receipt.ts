@@ -4,6 +4,7 @@ import {
   activityDetailTimestamp,
   earnAmountLabel,
   earnUsdLabel,
+  feeAmountLabel,
   EARN_PROVIDER_NAMES,
   rampSoldSide,
   rampTokenAmountLabel,
@@ -95,7 +96,12 @@ export function receiptContent(
   entry: ActivityEntry,
   { nameOf, me }: ReceiptPeople
 ): ReceiptContent | null {
-  if (entry.kind === "security" || entry.kind === "awaiting") return null;
+  if (
+    entry.kind === "security" ||
+    entry.kind === "awaiting" ||
+    entry.kind === "held"
+  )
+    return null;
 
   const settled = entry.status === "confirmed";
   const date = row(
@@ -277,7 +283,7 @@ export function receiptContent(
   // Free unless a new-recipient fee travelled with the send.
   const fee = row(
     "Fee",
-    entry.feeRaw ? formatDollarsMinor(entry.feeRaw, entry.decimals) : "Free"
+    entry.feeRaw ? feeAmountLabel(entry.feeRaw, entry) : "Free"
   );
 
   if (entry.fee) {

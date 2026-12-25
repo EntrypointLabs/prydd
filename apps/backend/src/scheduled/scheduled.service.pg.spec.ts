@@ -1,3 +1,4 @@
+import type { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,10 @@ import type { DbService } from '../db/db.service';
 import * as schema from '../db/schema';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { TokenPriceProvider } from '../prices/token-price.interface';
+import { NewRecipientFees } from '../transfer/new-recipient-fee';
+import type { SwapTokenDirectory } from '../swap/swap-tokens.interface';
 import {
+  type Leaving,
   SendRefusedError,
   type SendLimitsService,
 } from '../transfer/send-limits';
@@ -172,12 +176,18 @@ describePg('ScheduledTransfersService (Postgres)', () => {
   let primary: Keypair;
   let approval: Keypair;
   let pushes: { title: string; body?: string }[];
+  const heldPushes: { title: string; body: string; scheduleId: string }[] = [];
   let reserved: { opensAccount: boolean; nonces?: number }[];
   let onReserve: () => void;
   let refuseReserve: boolean;
   let openings: { intentId: string; setupIntentId: string }[];
   let refuseOpening: Error | null;
+  let lockSeconds: number | null;
+  let leavingSoon: (Leaving | null)[];
+  let whileCounting: (() => Promise<void>) | undefined;
   let lacksAccount: boolean;
+  let freeRecipientsUsed: boolean;
+  let tokenTrust: 'verified' | 'unverified';
   let spendFees: (string | undefined)[];
   const recipient = Keypair.generate().publicKey.toBase58();
   const vault = Keypair.generate().publicKey.toBase58();
@@ -212,6 +222,12 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     ).replaceAll('"public".', '');
     for (const statement of migration.split('--> statement-breakpoint'))
       await pool.query(statement);
+    await pool.query(
+      `ALTER TABLE scheduled_transfers ADD COLUMN hold_seconds integer`,
+    );
+    await pool.query(
+      `ALTER TABLE scheduled_transfer_runs ADD COLUMN approved_at timestamptz`,
+    );
   });
 
   afterAll(async () => {
@@ -230,12 +246,15 @@ describePg('ScheduledTransfersService (Postgres)', () => {
     primary = Keypair.generate();
     approval = Keypair.generate();
     pushes = [];
+    heldPushes.length = 0;
     reserved = [];
     onReserve = () => undefined;
     refuseReserve = false;
     openings = [];
     refuseOpening = null;
     lacksAccount = false;
+    freeRecipientsUsed = false;
+    tokenTrust = 'verified';
     spendFees = [];
     chain = new FakeChain();
 
@@ -289,6 +308,10 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         pushes.push(notice);
         return Promise.resolve();
       },
+      notifyHeld: (_: string, notice: (typeof heldPushes)[number]) => {
+        heldPushes.push(notice);
+        return Promise.resolve();
+      },
     } as unknown as NotificationsService;
     const prices = {
       getUsdPrices: (mints: string[]) =>
@@ -301,7 +324,31 @@ describePg('ScheduledTransfersService (Postgres)', () => {
           ),
         ),
     } as TokenPriceProvider;
+    lockSeconds = null;
+    leavingSoon = [];
+    whileCounting = undefined;
     const limits = {
+      newRecipientFeeDue: () => Promise.resolve(freeRecipientsUsed),
+      timeLockAllowance: () =>
+        Promise.resolve(
+          lockSeconds === null
+            ? null
+            : { delaySeconds: lockSeconds, leftUsd: 0 },
+        ),
+      waitFromApproval: async (
+        _tx: unknown,
+        _userId: string,
+        _intent: string,
+        leavingWithin: (ms: number) => Leaving | null,
+      ) => {
+        if (lockSeconds === null) return null;
+        const leaving = leavingWithin(lockSeconds * 1000);
+        leavingSoon.push(leaving);
+        const meanwhile = whileCounting;
+        whileCounting = undefined;
+        await meanwhile?.();
+        return leaving?.fresh === 0 ? null : lockSeconds;
+      },
       reserve: (
         _: string,
         send: { opensAccount: boolean; nonces?: number },
@@ -326,6 +373,14 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       notifications,
       limits,
       prices,
+      new NewRecipientFees(
+        prices,
+        {
+          search: (mint: string) =>
+            Promise.resolve([{ mint, trust: tokenTrust }]),
+        } as unknown as SwapTokenDirectory,
+        { get: () => undefined } as unknown as ConfigService,
+      ),
     );
   });
 
@@ -782,6 +837,16 @@ describePg('ScheduledTransfersService (Postgres)', () => {
       await expect(
         activity.feesAmong(rows[0].id, ['paid', 'other']),
       ).resolves.toEqual(new Map([['paid', '1350000']]));
+
+      await pool.query(
+        `INSERT INTO transfers (id, smart_account_id, signature, direction, mint, amount_raw, from_address, to_address, status)
+         SELECT 'person', smart_account_id, 'other', 'SEND', $1, '9000000', $2, $3, 'CONFIRMED'
+         FROM scheduled_transfers LIMIT 1`,
+        [USDC, vault, recipient],
+      );
+      await expect(activity.feesAmong(rows[0].id, ['other'])).resolves.toEqual(
+        new Map([['other', '1350000']]),
+      );
     });
 
     it('costs nothing more when there is one already', async () => {
@@ -1311,6 +1376,340 @@ describePg('ScheduledTransfersService (Postgres)', () => {
         'ended',
       );
     });
+  });
+
+  describe('holding a send', () => {
+    const hold = (delaySeconds = 3_600) =>
+      service.hold('ada', {
+        toAddress: recipient,
+        recipientLabel: 'Tolu',
+        mint: USDC,
+        amountRaw: '600000000',
+        delaySeconds,
+      });
+    const waitOf = (created: Awaited<ReturnType<typeof hold>>) =>
+      Math.round((Date.parse(created.runs[0].dueAt) - Date.now()) / 1000);
+
+    it('waits, says so, then goes out free of charge', async () => {
+      const created = await hold(300);
+      expect(created.feeRaw).toBe('0');
+      expect(created.runs).toHaveLength(1);
+      expect(waitOf(created)).toBeCloseTo(300, -1);
+      await approveAll(created);
+      expect(pushes).toEqual([]);
+      expect(heldPushes).toEqual([
+        {
+          title: 'Your payment to Tolu is waiting',
+          body: 'It goes out in 5 minutes. If this was not you, open Prydd and cancel.',
+          scheduleId: created.scheduleId,
+        },
+      ]);
+      expect((await service.get('ada', created.scheduleId)).held).toBe(true);
+
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(0);
+      await makeDue();
+      await service.tick();
+      await service.tick();
+      expect(await statuses()).toEqual(['sent']);
+    });
+
+    it('is listed apart from scheduled transfers until a while after it went', async () => {
+      const ids = async () =>
+        (await service.held('ada')).payments.map((p) => p.id);
+      const created = await hold(300);
+      expect(await ids()).toEqual([]);
+      await approveAll(created);
+      expect(await ids()).toEqual([created.scheduleId]);
+      expect((await service.list('ada')).schedules).toEqual([]);
+
+      await makeDue();
+      await service.tick();
+      await service.tick();
+      expect((await service.held('ada')).payments).toMatchObject([
+        { status: 'ended', runs: [{ status: 'sent' }] },
+      ]);
+      await pool.query(
+        `UPDATE scheduled_transfers SET starts_at = now() - interval '11 minutes'`,
+      );
+      expect(await ids()).toEqual([]);
+      expect((await service.held('obi')).payments).toEqual([]);
+    });
+
+    it('goes out when the wait ends, without waiting for the job', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'Date'] });
+      try {
+        const settled = async (status: string) => {
+          for (let i = 0; i < 200; i++) {
+            if ((await statuses())[0] === status) return;
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+          throw new Error(`never ${status}`);
+        };
+        await approveAll(await hold(300));
+        jest.advanceTimersByTime(299_000);
+        expect(await statuses()).toEqual(['approved']);
+        await makeDue();
+        jest.advanceTimersByTime(1_000);
+        await settled('sending');
+        for (let i = 0; i < 20 && (await statuses())[0] !== 'sent'; i++) {
+          jest.advanceTimersByTime(2_000);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        expect(await statuses()).toEqual(['sent']);
+        expect(chain.broadcasts).toHaveLength(1);
+        await service.tick();
+        expect(chain.broadcasts).toHaveLength(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('does not go early on the timer of an approval it has since replaced', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'Date'] });
+      try {
+        await approveAll(await hold(300));
+        await pool.query(
+          `UPDATE scheduled_transfer_runs SET due_at = now() + interval '4 minutes'`,
+        );
+        jest.advanceTimersByTime(300_000);
+        await new Promise((resolve) =>
+          jest
+            .requireActual<typeof import('timers')>('timers')
+            .setTimeout(resolve, 200),
+        );
+        expect(await statuses()).toEqual(['approved']);
+        expect(chain.broadcasts).toHaveLength(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('takes the new recipient fee out of the amount once the free ones are used', async () => {
+      lacksAccount = true;
+      const request = {
+        toAddress: recipient,
+        recipientLabel: 'Tolu',
+        mint: USDC,
+        amountRaw: '600000000',
+        delaySeconds: 300,
+        openingFeeRaw: '100000',
+      };
+      const free = await service.hold('ada', request);
+      expect(free.runs[0].openingFeeRaw).toBeNull();
+      expect(reserved.at(-1)).toMatchObject({
+        opensAccount: true,
+        feePaid: false,
+      });
+
+      freeRecipientsUsed = true;
+      const paid = await service.hold('ada', request);
+      expect(paid.runs[0].openingFeeRaw).toBe('100000');
+      expect(reserved.at(-1)).toMatchObject({ feePaid: true });
+      expect(spendFees.at(-1)).toBe('100000');
+      expect((await service.get('ada', paid.scheduleId)).amountRaw).toBe(
+        '599900000',
+      );
+      await expect(
+        service.hold('ada', { ...request, amountRaw: '100000' }),
+      ).rejects.toThrow('more than $0.10');
+    });
+
+    it('takes no fee in a token nobody vouches for', async () => {
+      lacksAccount = true;
+      freeRecipientsUsed = true;
+      tokenTrust = 'unverified';
+      const held = await service.hold('ada', {
+        toAddress: recipient,
+        recipientLabel: 'Tolu',
+        mint: USDC,
+        amountRaw: '600000000',
+        delaySeconds: 300,
+        openingFeeRaw: '100000',
+      });
+      expect(held.runs[0].openingFeeRaw).toBeNull();
+      expect(reserved.at(-1)).toMatchObject({
+        opensAccount: true,
+        feePaid: false,
+      });
+    });
+
+    it('counts the wait from the approval, however late that comes', async () => {
+      const created = await hold();
+      await makeDue();
+      await approveAll(created);
+      const { startsAt, runs } = await service.get('ada', created.scheduleId);
+      const wait = (Date.parse(runs[0].dueAt) - Date.now()) / 1000;
+      expect(wait).toBeCloseTo(3_600, -1);
+      expect(startsAt).toBe(runs[0].dueAt);
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(0);
+    });
+
+    it('can be stopped before it goes', async () => {
+      const created = await hold();
+      await approveAll(created);
+      const { closes } = await service.cancel('ada', created.scheduleId);
+      expect(closes).toHaveLength(1);
+
+      await makeDue();
+      await service.tick();
+      expect(chain.broadcasts).toHaveLength(0);
+    });
+
+    it('never waits less than the time lock', async () => {
+      lockSeconds = 1_800;
+      const created = await hold(300);
+      expect(waitOf(created)).toBeCloseTo(1_800, -1);
+      expect(reserved.at(-1)).toMatchObject({
+        leaving: { usdValue: '600.000000', waitMs: 1_800_000 },
+      });
+    });
+  });
+
+  it('moves what a late approval left too soon, and nothing later', async () => {
+    const created = await create('daily');
+    lockSeconds = 86_400;
+    const before = created.runs.map((r) => Date.parse(r.dueAt));
+    await approveAll(created);
+    const soon = before.filter((at) => at < Date.now() + 86_400_000).length;
+    expect(soon).toBeGreaterThan(0);
+    expect(leavingSoon).toEqual([{ fresh: 1_000 * soon, committed: 0 }]);
+    const { runs: after, startsAt } = await service.get(
+      'ada',
+      created.scheduleId,
+    );
+    const due = after.map((r) => Date.parse(r.dueAt));
+    for (const at of due.slice(0, soon))
+      expect((at - Date.now()) / 1000).toBeCloseTo(86_400, -1);
+    expect(due.slice(soon)).toEqual(before.slice(soon));
+    expect(Date.parse(startsAt)).toBeLessThan(Date.now() + 120_000);
+    expect(pushes.map((p) => p.title)).toEqual([
+      'Your payment to Landlord is waiting',
+    ]);
+
+    // Approving again changes nothing: the wait is not started over.
+    await approveAll(created);
+    expect(leavingSoon).toHaveLength(1);
+  });
+
+  it('tells the limits what earlier approvals of the same schedule already send', async () => {
+    const created = await create('daily');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() + interval '1 hour' WHERE sequence < 2`,
+    );
+    const [first, second] = created.runs;
+    const approveOne = (run: typeof first) =>
+      service.approve('ada', created.scheduleId, [
+        { runId: run.id, signedTxBase64: sign(run.unsignedTxBase64) },
+      ]);
+    await approveOne(first);
+    lockSeconds = 21_600;
+    await approveOne(second);
+    expect(leavingSoon).toEqual([{ fresh: 1_000, committed: 1_000 }]);
+  });
+
+  it('makes a failed payment sent again wait out what is left of the time lock', async () => {
+    chain.result = { kind: 'refused', reason: 'insufficient_balance' };
+    chain.fate = 'unlanded';
+    const created = await create('daily');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() - interval '1 minute' WHERE sequence = 0`,
+    );
+    const [first] = created.runs;
+    await service.approve('ada', created.scheduleId, [
+      { runId: first.id, signedTxBase64: sign(first.unsignedTxBase64) },
+    ]);
+    await service.tick();
+    expect((await statuses())[0]).toBe('failed');
+    const approvedAgo = (hours: number) =>
+      pool.query(
+        `UPDATE scheduled_transfer_runs SET approved_at = now() - make_interval(hours => $1) WHERE id = $2`,
+        [hours, first.id],
+      );
+
+    lockSeconds = 86_400;
+    chain.result = { kind: 'broadcast' };
+    await approvedAgo(20);
+    pushes.length = 0;
+    await expect(service.retry('ada', first.id)).resolves.toEqual({
+      status: 'approved',
+    });
+    expect(leavingSoon).toEqual([{ fresh: 1_000, committed: 0 }]);
+    expect(pushes.map((p) => p.title)).toEqual([
+      'Your payment to Landlord is waiting',
+    ]);
+    const { runs: after } = await service.get('ada', created.scheduleId);
+    expect((Date.parse(after[0].dueAt) - Date.now()) / 1000).toBeCloseTo(
+      4 * 3_600,
+      -1,
+    );
+    await service.tick();
+    expect((await statuses())[0]).toBe('approved');
+
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET status = 'failed' WHERE id = $1`,
+      [first.id],
+    );
+    await approvedAgo(25);
+    await expect(service.retry('ada', first.id)).resolves.toEqual({
+      status: 'sending',
+    });
+  });
+
+  it('shows a payment being sent again to an approval that comes at the same moment', async () => {
+    const created = await create('daily');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() + interval '1 hour' WHERE sequence < 2`,
+    );
+    const [first, second] = created.runs;
+    const approveOne = (run: typeof first) =>
+      service.approve('ada', created.scheduleId, [
+        { runId: run.id, signedTxBase64: sign(run.unsignedTxBase64) },
+      ]);
+    await approveOne(first);
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET status = 'failed', signature = NULL, due_at = now(), approved_at = now() - interval '25 hours' WHERE id = $1`,
+      [first.id],
+    );
+    lockSeconds = 86_400;
+    let approval: Promise<unknown> | undefined;
+    whileCounting = async () => {
+      approval = approveOne(second);
+      for (let queued = 0; queued === 0; ) {
+        const { rows } = await pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        queued = rows[0].n;
+      }
+    };
+    await service.retry('ada', first.id);
+    await approval;
+    expect(leavingSoon).toEqual([
+      { fresh: 0, committed: 0 },
+      { fresh: 1_000, committed: 1_000 },
+    ]);
+  });
+
+  it('leaves a schedule alone that already starts later than the wait', async () => {
+    const created = await create('once');
+    await pool.query(
+      `UPDATE scheduled_transfer_runs SET due_at = now() + interval '3 days'`,
+    );
+    lockSeconds = 86_400;
+    await approveAll(created);
+    expect(leavingSoon).toEqual([{ fresh: 0, committed: 0 }]);
+    expect(pushes).toEqual([]);
+  });
+
+  it('tells the limits how soon a schedule starts paying', async () => {
+    await create('once');
+    const { leaving } = reserved.at(-1) as unknown as {
+      leaving: { usdValue: string; waitMs: number };
+    };
+    expect(leaving.usdValue).toBe('1000.000000');
+    expect(leaving.waitMs).toBeLessThanOrEqual(60_000);
   });
 
   it('tells the job when it is next needed', async () => {

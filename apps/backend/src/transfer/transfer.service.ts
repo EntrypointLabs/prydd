@@ -1,5 +1,9 @@
 import { encodePacket } from '../solana/transaction-packet';
-import { readTransaction, WRAPPED_SOL_MINT } from '@prydd/smart-account';
+import {
+  looksLikeAddress,
+  readTransaction,
+  WRAPPED_SOL_MINT,
+} from '@prydd/smart-account';
 import {
   Inject,
   Injectable,
@@ -81,6 +85,12 @@ import type {
   TransferFeeResponse,
   TransferRow,
 } from './dtos';
+import { NewRecipientFees } from './new-recipient-fee';
+import { paidAddresses } from './paid-addresses';
+import {
+  SCHEDULED_CHAIN,
+  type ScheduledChain,
+} from '../scheduled/scheduled.interface';
 import { ReconcilerService } from '../activity/reconciler.service';
 import { ServerAnalytics } from '../analytics/server-analytics.service';
 import { bucketAmount } from '../analytics/redact';
@@ -186,6 +196,9 @@ export class TransferService {
     private readonly ramps: RampActivityService,
     @Inject(TOKEN_PRICE_PROVIDER) private readonly prices: TokenPriceProvider,
     private readonly limits: SendLimitsService,
+    private readonly recipientFees: NewRecipientFees,
+    @Inject(SCHEDULED_CHAIN)
+    private readonly chain: Pick<ScheduledChain, 'openTokenAccount'>,
     @Optional() private readonly feePayer?: FeePayerWatchService,
     @Optional() private readonly analytics?: ServerAnalytics,
   ) {
@@ -207,6 +220,7 @@ export class TransferService {
       amountRaw: string;
       memo?: string;
       acceptsFee?: boolean;
+      shownFeeRaw?: string;
     },
   ): Promise<PrepareResponse> {
     const [account] = await this.db.client
@@ -455,6 +469,7 @@ export class TransferService {
       amountRaw: string;
       memo?: string;
       acceptsFee?: boolean;
+      shownFeeRaw?: string;
     },
   ): Promise<PrepareResponse> {
     try {
@@ -486,7 +501,10 @@ export class TransferService {
     }
 
     const fee = req.acceptsFee
-      ? await this.newRecipientFee(userId, req.toAddress, req.mint)
+      ? await this.newRecipientFee(userId, req, {
+          anyToken: req.shownFeeRaw !== undefined,
+          shownRaw: req.shownFeeRaw,
+        })
       : 0n;
     if (fee > 0n && BigInt(req.amountRaw) <= fee) {
       throw new SendRefusedError(
@@ -515,7 +533,16 @@ export class TransferService {
       destination: req.toAddress,
       opensAccount: spend.opensAccount,
       feePaid: fee > 0n,
+      leaving: {
+        usdValue: await this.sentValue({
+          mint: req.mint,
+          amountRaw: req.amountRaw,
+          decimals,
+        }),
+      },
     });
+    // Last, because it spends Prydd's SOL.
+    if (fee > 0n) await this.openFeeAccount(userId, req.mint);
 
     const intentId = createId();
     const now = Date.now();
@@ -558,40 +585,92 @@ export class TransferService {
 
   // ── fee ────────────────────────────────────────────────────────────
 
-  /** What a send to this recipient would be charged, to show before it. */
+  /** What to show before a send to this recipient: its fee, and who they are. */
   async fee(
     userId: string,
-    req: { toAddress: string; mint: string },
+    req: { toAddress: string; mint: string; anyToken?: 'true' },
   ): Promise<TransferFeeResponse> {
     try {
       new PublicKey(req.toAddress);
     } catch {
       throw new InvalidRecipientError('toAddress is not a valid Solana pubkey');
     }
+    const [history, timeLock] = await Promise.all([
+      this.recipientHistory(userId, req.toAddress),
+      this.limits.timeLockAllowance(userId),
+    ]);
+    const known = { ...history, timeLock };
     const squads = await this.accounts.findByUserId(userId);
     if (!squads || squads.vaultAddress === req.toAddress)
-      return { feeRaw: '0' };
-    const fee = await this.newRecipientFee(userId, req.toAddress, req.mint);
-    return { feeRaw: fee.toString() };
+      return { feeRaw: '0', ...known };
+    const fee = await this.newRecipientFee(userId, req, {
+      anyToken: req.anyToken === 'true',
+    });
+    return { feeRaw: fee.toString(), ...known };
+  }
+
+  private async recipientHistory(
+    userId: string,
+    toAddress: string,
+  ): Promise<Pick<TransferFeeResponse, 'paidBefore' | 'resembles'>> {
+    const [account] = await this.db.client
+      .select()
+      .from(smartAccounts)
+      .where(eq(smartAccounts.userId, userId))
+      .limit(1);
+    if (!account) return { paidBefore: false, resembles: null };
+    const paid = await paidAddresses(this.db.client, account.id);
+    if (paid.includes(toAddress)) return { paidBefore: true, resembles: null };
+    return {
+      paidBefore: false,
+      resembles: paid.find((past) => looksLikeAddress(toAddress, past)) ?? null,
+    };
   }
 
   /**
-   * Charged only in a dollar stablecoin, where the amount means what it says.
-   * Other tokens keep the refusal.
+   * Zero when none is due, and when it cannot be charged, where the limit on
+   * new recipients refuses the send instead.
    */
   private async newRecipientFee(
     userId: string,
-    toAddress: string,
-    mint: string,
+    { toAddress, mint }: { toAddress: string; mint: string },
+    build: { anyToken: boolean; shownRaw?: string },
   ): Promise<bigint> {
-    if (!this.mintAllowlist.has(mint)) return 0n;
+    const dollars = this.mintAllowlist.has(mint);
+    if (!dollars && !build.anyToken) return 0n;
+    // SOL needs no token account.
+    if (mint === WRAPPED_SOL_MINT.toBase58()) return 0n;
     if (!(await this.spends.lacksTokenAccount(mint, toAddress))) return 0n;
     if (!(await this.limits.newRecipientFeeDue(userId, toAddress))) return 0n;
+    if (!dollars) {
+      const decimals = await this.spends.mintDecimals(mint);
+      const fee = await this.recipientFees.quote(
+        mint,
+        decimals,
+        build.shownRaw,
+      );
+      return fee ?? 0n;
+    }
     if (await this.spends.lacksTokenAccount(mint, this.spends.feePayer)) {
       this.logger.error(`transfer.fee.no_fee_account mint=${mint}`);
       return 0n;
     }
     return NEW_RECIPIENT_FEE_RAW;
+  }
+
+  /** A transfer into an account that does not exist fails, fee included. */
+  private async openFeeAccount(userId: string, mint: string): Promise<void> {
+    const { feePayer } = this.spends;
+    if (!(await this.spends.lacksTokenAccount(mint, feePayer))) return;
+    try {
+      await this.chain.openTokenAccount(mint, feePayer, () =>
+        this.limits.reserveFeeAccount(userId, mint),
+      );
+    } catch (err) {
+      if (err instanceof SendRefusedError) throw err;
+      this.logger.error(`transfer.fee.account_not_opened mint=${mint}`, err);
+      throw new RpcUnavailableError('could not open the fee account', err);
+    }
   }
 
   // ── submit ─────────────────────────────────────────────────────────
@@ -679,6 +758,7 @@ export class TransferService {
     //     Only for a vault Spend: the pre-multisig path has no device key
     //     enrolled to prove anything with, and the sweep it also covers moves
     //     the Consumer's own balance into their own vault.
+    const usdValue = await this.sentValue(intent);
     if (intent.vaultSpend) {
       await this.requirePresence(userId, intent, signedTx, req.presenceProof);
       await this.limits.reserve(userId, {
@@ -688,6 +768,7 @@ export class TransferService {
         // costly kind.
         opensAccount: intent.opensAccount ?? true,
         feePaid: intent.feeRaw !== undefined,
+        leaving: { usdValue },
       });
     }
 
@@ -748,7 +829,6 @@ export class TransferService {
     //    (intent_id, submitted_at) while preserving the status guard — a
     //    CONFIRMED/FAILED row must never regress to PENDING.
     const now = new Date();
-    const usdValue = await this.sentValue(intent);
     const [row] = await this.db.client
       .insert(transfers)
       .values({
@@ -819,17 +899,20 @@ export class TransferService {
     };
   }
 
-  /** A schedule's fee can be dollars, so its size cannot say what it is. */
+  /**
+   * A schedule's fee can be dollars, and one in another token can be any
+   * number, so size alone cannot say what a row is.
+   */
   private isFeeLeg(row: {
     direction: string;
     toAddress: string;
     amountRaw: string;
-    scheduled?: boolean;
+    knownFee?: boolean;
   }): boolean {
     return (
       row.direction === 'SEND' &&
       row.toAddress === this.spends.feePayer &&
-      (row.scheduled === true || BigInt(row.amountRaw) <= NEW_RECIPIENT_FEE_RAW)
+      (row.knownFee === true || BigInt(row.amountRaw) <= NEW_RECIPIENT_FEE_RAW)
     );
   }
 
@@ -846,7 +929,9 @@ export class TransferService {
    * from the first moment rather than once the indexer catches up. The
    * indexer keeps a value already on the row, so this is the one that stands.
    */
-  private async sentValue(intent: IntentRecord): Promise<string | null> {
+  private async sentValue(
+    intent: Pick<IntentRecord, 'mint' | 'amountRaw' | 'decimals'>,
+  ): Promise<string | null> {
     try {
       return await usdValueOf(
         this.prices,
@@ -921,9 +1006,16 @@ export class TransferService {
         direction: transfers.direction,
         toAddress: transfers.toAddress,
         amountRaw: transfers.amountRaw,
-        scheduled: sql<boolean>`exists (
+        knownFee: sql<boolean>`exists (
           select 1 from ${scheduledTransferRuns}
           where scheduled_transfer_runs.signature = transfers.signature
+        ) or exists (
+          select 1 from ${transfers} paid
+          where paid.smart_account_id = transfers.smart_account_id
+            and paid.signature = transfers.signature
+            and paid.mint = transfers.mint
+            and paid.direction = 'SEND'
+            and paid.to_address <> transfers.to_address
         )`,
       })
       .from(transfers)
@@ -1255,7 +1347,7 @@ export class TransferService {
     const fees = await this.feesAmong(account.id, signatures);
     const feeFor = (row: (typeof page)[number]) => {
       const feeRaw = row.signature ? fees.get(row.signature) : undefined;
-      if (this.isFeeLeg({ ...row, scheduled: feeRaw === row.amountRaw }))
+      if (this.isFeeLeg({ ...row, knownFee: feeRaw === row.amountRaw }))
         return { fee: true };
       return feeRaw ? { feeRaw } : {};
     };

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { HOLD_SECONDS } from '../transfer/time-lock';
+
 const repeat = z.enum(['once', 'daily', 'weekly', 'monthly']);
 const integer = z.string().regex(/^\d+$/);
 
@@ -25,6 +27,19 @@ export const CreateWalletScheduleSchema = z.object({
 export type CreateWalletScheduleRequest = z.infer<
   typeof CreateWalletScheduleSchema
 >;
+
+export const HoldSchema = CreateWalletScheduleSchema.pick({
+  toAddress: true,
+  recipientLabel: true,
+  mint: true,
+  amountRaw: true,
+  openingFeeRaw: true,
+}).extend({
+  delaySeconds: z
+    .number()
+    .refine((value) => (HOLD_SECONDS as readonly number[]).includes(value)),
+});
+export type HoldRequest = z.infer<typeof HoldSchema>;
 
 export const CreateBankScheduleSchema = z.object({
   /** Chosen by the phone, so a retry whose reply was lost finds the first. */

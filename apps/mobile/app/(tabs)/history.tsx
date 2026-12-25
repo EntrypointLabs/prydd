@@ -18,6 +18,8 @@ import { useWalletAddress } from "@/hooks/useWalletAddress";
 import { useCollapseOnScroll } from "@/hooks/useTabBarCollapse";
 import { useBalances } from "@/hooks/useBalances";
 import { useNamedAccount } from "@/hooks/useNamedAccount";
+import { HeldPaymentSheet } from "@/components/held/HeldPaymentSheet";
+import { useHeldPayments } from "@/hooks/useHeldPayments";
 import {
   useAwaitingPayments,
   useCanSeeAwaitingPayments,
@@ -25,6 +27,8 @@ import {
 import {
   awaitingPaymentActivityEntry,
   groupIntoSections,
+  heldPaymentEntries,
+  joinPendingSends,
   mapAccountEventToActivityEntry,
   mapTransferRowsToActivityEntries,
   nairaActivityEntry,
@@ -32,6 +36,7 @@ import {
   withoutNairaArrivals,
   type ActivityEntry,
 } from "@/utils/activity";
+import type { HeldPayment } from "@/utils/heldPayments";
 import { requestApproval } from "@/utils/approvalRequests";
 import { analytics } from "@/utils/analytics";
 
@@ -49,6 +54,9 @@ export default function HistoryScreen() {
   } = useTransfersInfinite();
 
   const { data: awaiting, refetch: refetchAwaiting } = useAwaitingPayments();
+  const { data: held, refetch: refetchHeld } = useHeldPayments();
+  const [openHeld, setOpenHeld] = useState<HeldPayment | null>(null);
+  const [heldVisible, setHeldVisible] = useState(false);
   const canSeeAwaiting = useCanSeeAwaitingPayments();
 
   const focused = useIsFocused();
@@ -98,7 +106,10 @@ export default function HistoryScreen() {
     .map((entry) => nairaActivityEntry(entry, address ?? ""))
     .filter((row) => !(Date.parse(row.createdAt) < loadedBackTo));
 
+  const heldRows = heldPaymentEntries(held ?? [], rawTransfers, address ?? "");
+
   const rows = [
+    ...heldRows,
     ...withoutNairaArrivals(transferRows, nairaRows),
     ...eventRows,
     ...awaitingRows,
@@ -136,16 +147,23 @@ export default function HistoryScreen() {
       requestApproval(item.id.replace(/^awaiting:/, ""));
       return;
     }
+    if (item.held) {
+      setOpenHeld(item.held);
+      setHeldVisible(true);
+      return;
+    }
     setSelectedItem(item);
     setModalVisible(true);
   }, []);
 
   const sections = groupIntoSections(rows).map((section) => ({
     ...section,
-    data: section.data.map((item) => ({
-      ...item,
-      onPress: () => handleItemPress(item),
-    })),
+    data: joinPendingSends(
+      section.data.map((item) => ({
+        ...item,
+        onPress: () => handleItemPress(item),
+      }))
+    ),
   }));
 
   const onRefresh = useCallback(async () => {
@@ -158,11 +176,19 @@ export default function HistoryScreen() {
         refetch(),
         canSeeAwaiting ? refetchAwaiting() : undefined,
         refetchNamedAccount(),
+        address ? refetchHeld() : undefined,
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [refetch, refetchAwaiting, canSeeAwaiting, refetchNamedAccount]);
+  }, [
+    refetch,
+    refetchAwaiting,
+    canSeeAwaiting,
+    refetchNamedAccount,
+    address,
+    refetchHeld,
+  ]);
 
   return (
     <PhotoScreen scene="sky" warm blurred>
@@ -186,6 +212,11 @@ export default function HistoryScreen() {
         visible={modalVisible}
         onClose={() => setModalVisible(false)}
         item={shownItem}
+      />
+      <HeldPaymentSheet
+        payment={held?.find(({ id }) => id === openHeld?.id) ?? openHeld}
+        visible={heldVisible && !!held?.some(({ id }) => id === openHeld?.id)}
+        onClose={() => setHeldVisible(false)}
       />
     </PhotoScreen>
   );

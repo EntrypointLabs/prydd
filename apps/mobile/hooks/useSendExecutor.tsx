@@ -288,6 +288,7 @@ export function useSendExecutor() {
       // the typed digits rather than through a float.
       const amountRaw = toRawAmount(amount, token?.decimals ?? 6);
       const key = `${recipient}:${mint}:${amountRaw}`;
+      const shownFeeRaw = (token?.feeRaw ?? 0n).toString();
 
       if (pendingCrypto && pendingCrypto.key !== key) pendingCrypto = null;
       // A retry that already holds a signed transfer resumes at the submit
@@ -304,6 +305,7 @@ export function useSendExecutor() {
               mint,
               amountRaw,
               acceptsFee: true,
+              shownFeeRaw,
             });
           } catch (err: any) {
             if (err?.data?.code === "INTENT_EXPIRED") {
@@ -312,6 +314,7 @@ export function useSendExecutor() {
                 mint,
                 amountRaw,
                 acceptsFee: true,
+                shownFeeRaw,
               });
             } else if (err?.data?.code === "RPC_UNAVAILABLE") {
               flow.failed(err.data.code);

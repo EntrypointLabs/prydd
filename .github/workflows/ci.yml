@@ -77,7 +77,7 @@ jobs:
         working-directory: apps/backend
         env:
           FIAT_PG_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prydd_ci
-        run: npm test -- --runInBand src/fiat src/transfer/send-limits.pg.spec.ts
+        run: npm test -- --runInBand src/fiat src/scheduled src/transfer/send-limits.pg.spec.ts src/transfer/paid-addresses.pg.spec.ts
       - name: Verify referrals and Prydd Names against PostgreSQL
         working-directory: apps/backend
         env:

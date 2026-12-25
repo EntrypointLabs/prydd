@@ -24,8 +24,8 @@ import {
   tokenAmount,
 } from "@/components/scheduled/ScheduleParts";
 import { SCHEDULES_KEY, useScheduleSigning } from "@/hooks/useScheduled";
-import { sendRefusal } from "@/utils/sendRefusal";
 import { apiClient, apiErrorStatus } from "@/utils/apiClient";
+import { sendRefusal } from "@/utils/sendRefusal";
 import {
   BANK_REMINDER_MINUTES,
   dayLabel,

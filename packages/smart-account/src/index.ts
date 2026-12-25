@@ -228,3 +228,5 @@ export {
   type NonceInstruction,
   type NonceState,
 } from "./nonce.js";
+
+export { looksLikeAddress } from "./lookalike.js";

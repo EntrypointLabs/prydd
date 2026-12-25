@@ -7,7 +7,6 @@ import {
   Logger,
   NotFoundException,
   Optional,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import {
@@ -25,12 +24,14 @@ import {
   and,
   asc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
   lte,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 
 import {
@@ -54,7 +55,12 @@ import {
   type TokenPriceProvider,
 } from '../prices/token-price.interface';
 import { usdValueOf } from '../prices/usd-value';
+import {
+  NewRecipientFees,
+  newRecipientFeeIn,
+} from '../transfer/new-recipient-fee';
 import { SendLimitsService, SendRefusedError } from '../transfer/send-limits';
+import { waitPhrase } from '../transfer/time-lock';
 import { isValidTimeZone, runDueAt, type Repeat } from './schedule-dates';
 import {
   SCHEDULED_CHAIN,
@@ -83,16 +89,11 @@ export const TOP_UP_WHEN_LEFT: Record<Repeat, number> = {
 };
 
 /** Naira runs need no signature ahead, so this many are simply kept queued. */
+const DAY_MS = 24 * 60 * 60 * 1000;
 const BANK_RUNS_AHEAD = 3;
 
 /** The scheduling fee never exceeds this, in dollars. */
 const FEE_CAP_USD = 5;
-
-/** What opening a new recipient's token account costs, in dollars. */
-const OPENING_FEE_USD = 0.1;
-
-/** How far the price may move between the quote on screen and the setup. */
-const QUOTE_DRIFT_PERCENT = 10n;
 
 /** A prepared run nobody signed within this long is abandoned. */
 const UNAPPROVED_TTL_MS = 60 * 60 * 1000;
@@ -111,6 +112,13 @@ const PREPARING_LEASE_MS = 3 * 60 * 1000;
 
 /** How long an approval has to hand its nonces over before the job does it. */
 const HAND_OVER_LEASE_MS = 60 * 1000;
+
+/** How long a held payment that went out is still listed, so a phone sees it go. */
+const HELD_DONE_FOR_MS = 10 * 60 * 1000;
+
+/** How often, and how many times, the chain is asked whether one landed. */
+const HELD_CHECK_MS = 2_000;
+const HELD_CHECKS = 10;
 
 const LIVE_STATUSES: RunRow['status'][] = [
   'awaiting_approval',
@@ -134,6 +142,11 @@ export interface CreateWalletSchedule {
   /** The opening fee the Consumer was shown. */
   openingFeeRaw?: string;
 }
+
+export type HoldRequest = Pick<
+  CreateWalletSchedule,
+  'toAddress' | 'recipientLabel' | 'mint' | 'amountRaw'
+> & { delaySeconds: number; openingFeeRaw?: string };
 
 export interface CreateBankSchedule {
   id?: string;
@@ -191,6 +204,7 @@ export class ScheduledTransfersService {
     private readonly notifications: NotificationsService,
     private readonly limits: SendLimitsService,
     @Inject(TOKEN_PRICE_PROVIDER) private readonly prices: TokenPriceProvider,
+    private readonly recipientFees: NewRecipientFees,
     @Optional() private readonly reconciler?: ReconcilerService,
   ) {}
 
@@ -240,19 +254,8 @@ export class ScheduledTransfersService {
     decimals: number,
     agreedRaw?: string,
   ): Promise<string> {
-    const price = (await this.prices.getUsdPrices([mint])).get(mint)?.usdPrice;
-    if (!price || price <= 0) {
-      throw new ServiceUnavailableException({
-        code: 'PRICE_UNAVAILABLE',
-        message: 'We could not get a price for this token. Try again shortly.',
-      });
-    }
-    const usd = Math.abs(price - 1) < 0.02 ? 1 : price;
-    const fee = BigInt(Math.ceil((OPENING_FEE_USD / usd) * 10 ** decimals));
-    const agreed = agreedRaw === undefined ? fee : BigInt(agreedRaw);
-    const near =
-      agreed * 100n >= fee * (100n - QUOTE_DRIFT_PERCENT) && agreed <= fee;
-    return (near ? agreed : fee).toString();
+    const price = (await this.prices.getUsdPrices([mint])).get(mint);
+    return newRecipientFeeIn(price?.usdPrice, decimals, agreedRaw).toString();
   }
 
   // ── create ─────────────────────────────────────────────────────────
@@ -262,6 +265,80 @@ export class ScheduledTransfersService {
     req: CreateWalletSchedule,
   ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
     const startsAt = this.validStart(req.startsAt, req.timeZone);
+    const feeRaw = await this.fee(req.mint, req.amountRaw);
+    return this.prepareWallet(userId, req, { startsAt, feeRaw });
+  }
+
+  /**
+   * A single send that waits before it goes out, so its sender can still stop
+   * it. The wait itself is free. Past the free new recipients it charges what a
+   * send without the wait does, out of the amount.
+   */
+  async hold(
+    userId: string,
+    req: HoldRequest,
+  ): Promise<{
+    scheduleId: string;
+    feeRaw: string;
+    runs: UnsignedRun[];
+  }> {
+    const lock = await this.limits.timeLockAllowance(userId);
+    const seconds = Math.max(req.delaySeconds, lock?.delaySeconds ?? 0);
+    const openingFeeRaw = await this.heldOpeningFee(userId, req);
+    const amountRaw = parseAmount(req.amountRaw) - BigInt(openingFeeRaw ?? '0');
+    if (amountRaw <= 0n) {
+      throw new BadRequestException({
+        code: 'NEW_RECIPIENT_LIMIT',
+        message: 'Send more than $0.10 to a new recipient.',
+      });
+    }
+    return this.prepareWallet(
+      userId,
+      {
+        ...req,
+        amountRaw: amountRaw.toString(),
+        repeat: 'once',
+        timeZone: 'UTC',
+      },
+      {
+        startsAt: new Date(Date.now() + seconds * 1000),
+        feeRaw: '0',
+        holdSeconds: seconds,
+        openingFeeRaw,
+      },
+    );
+  }
+
+  /** Null unless the phone showed one, it is still due, and the token can pay it. */
+  private async heldOpeningFee(
+    userId: string,
+    { mint, toAddress, openingFeeRaw }: HoldRequest,
+  ): Promise<string | null> {
+    if (!openingFeeRaw || BigInt(openingFeeRaw) === 0n) return null;
+    if (mint === WRAPPED_SOL_MINT.toBase58()) return null;
+    if (!(await this.limits.newRecipientFeeDue(userId, toAddress))) return null;
+    if (!(await this.spends.lacksTokenAccount(mint, parseAddress(toAddress))))
+      return null;
+    const fee = await this.recipientFees.quote(
+      mint,
+      await this.decimalsOf(mint),
+      openingFeeRaw,
+    );
+    return fee?.toString() ?? null;
+  }
+
+  private async prepareWallet(
+    userId: string,
+    req: Omit<CreateWalletSchedule, 'startsAt'>,
+    terms: {
+      startsAt: Date;
+      feeRaw: string;
+      holdSeconds?: number;
+      /** Absent to charge whenever the recipient needs an account. */
+      openingFeeRaw?: string | null;
+    },
+  ): Promise<{ scheduleId: string; feeRaw: string; runs: UnsignedRun[] }> {
+    const { startsAt, feeRaw, holdSeconds } = terms;
     parseAddress(req.toAddress);
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
@@ -273,7 +350,6 @@ export class ScheduledTransfersService {
     }
     const smartAccountId = await this.smartAccountId(userId);
     const decimals = await this.decimalsOf(req.mint);
-    const feeRaw = await this.fee(req.mint, req.amountRaw);
     const amountRaw = parseAmount(req.amountRaw).toString();
     const built = await this.buildSpend({
       userId,
@@ -283,9 +359,12 @@ export class ScheduledTransfersService {
       decimals,
       feeRaw,
     });
-    const openingFeeRaw = built.opensAccount
-      ? await this.openingFee(req.mint, decimals, req.openingFeeRaw)
-      : null;
+    const openingFeeRaw =
+      terms.openingFeeRaw !== undefined
+        ? terms.openingFeeRaw
+        : built.opensAccount
+          ? await this.openingFee(req.mint, decimals, req.openingFeeRaw)
+          : null;
     const scheduleId = createId();
     const sequences = sequencesFrom(0, req.repeat);
     await this.limits.reserve(userId, {
@@ -294,6 +373,13 @@ export class ScheduledTransfersService {
       opensAccount: built.opensAccount,
       feePaid: openingFeeRaw !== null,
       nonces: sequences.length,
+      leaving: {
+        usdValue: await this.valueOf(req.mint, amountRaw, decimals),
+        waitMs:
+          holdSeconds !== undefined
+            ? holdSeconds * 1000
+            : startsAt.getTime() - Date.now(),
+      },
     });
     if (
       req.mint !== WRAPPED_SOL_MINT.toBase58() &&
@@ -322,6 +408,7 @@ export class ScheduledTransfersService {
             repeat: req.repeat,
             startsAt,
             timeZone: req.timeZone,
+            holdSeconds,
           })
           .returning();
         return {
@@ -706,13 +793,18 @@ export class ScheduledTransfersService {
     scheduleId: string,
     signed: { runId: string; signedTxBase64: string }[],
   ): Promise<{ approved: number }> {
-    await this.owned(userId, scheduleId);
+    const owned = await this.owned(userId, scheduleId);
+    const { holdSeconds, mint, amountRaw, decimals } = owned;
     const account = await this.accounts.findByUserId(userId);
     if (!account) throw new NotFoundException('Account not found');
     const byRun = new Map(signed.map((s) => [s.runId, s.signedTxBase64]));
     if (byRun.size === 0) return { approved: 0 };
+    const usdValue =
+      holdSeconds === null && mint && amountRaw
+        ? await this.valueOf(mint, amountRaw, decimals)
+        : null;
 
-    const accepted = await this.withSchedule(
+    const { accepted, waitSeconds } = await this.withSchedule(
       scheduleId,
       async (tx, schedule) => {
         assertActive(schedule);
@@ -737,17 +829,40 @@ export class ScheduledTransfersService {
             account.primarySigner,
             account.approvalSigner,
           ]);
-          if (!waiting) continue;
+          if (waiting) fresh.push(run);
+        }
+        const waitSeconds =
+          fresh.length === 0
+            ? null
+            : (holdSeconds ??
+              (await this.waitFor(tx, schedule, {
+                going: fresh,
+                runs: [...runs.values()],
+                usdValue,
+                now,
+              })));
+        // Counted from here: a prompt left open would otherwise use up the wait.
+        const goesOutAt =
+          waitSeconds === null
+            ? undefined
+            : new Date(now.getTime() + waitSeconds * 1000);
+        const held = goesOutAt
+          ? holdSeconds === null
+            ? dueWithin(fresh, now, waitSeconds! * 1000)
+            : fresh
+          : [];
+        for (const run of fresh) {
           await tx
             .update(scheduledTransferRuns)
             .set({
               status: 'approving',
-              signedTxBase64,
+              signedTxBase64: byRun.get(run.id),
               failureReason: null,
+              dueAt: held.includes(run) ? goesOutAt : undefined,
+              approvedAt: now,
               updatedAt: now,
             })
             .where(eq(scheduledTransferRuns.id, run.id));
-          fresh.push(run);
         }
         if (fresh.length > 0) {
           await tx
@@ -756,10 +871,12 @@ export class ScheduledTransfersService {
               primarySigner: account.primarySigner,
               approvalSigner: account.approvalSigner,
               topUpRequestedAt: null,
+              // A repeat keeps its start: its later dates are worked out from it.
+              startsAt: schedule.repeat === 'once' ? goesOutAt : undefined,
             })
             .where(eq(scheduledTransfers.id, scheduleId));
         }
-        return fresh;
+        return { accepted: fresh, waitSeconds };
       },
     );
     if (accepted.length > 0) {
@@ -771,10 +888,110 @@ export class ScheduledTransfersService {
         );
       }
     }
+    if (waitSeconds !== null) await this.tellItWaits(owned, waitSeconds);
+    if (holdSeconds !== null)
+      for (const run of accepted) this.sendWhenHeld(run, holdSeconds);
     this.logger.log(
       `scheduled.approved schedule=${scheduleId} runs=${accepted.length}`,
     );
     return { approved: byRun.size };
+  }
+
+  /** The seconds the time lock makes `going` wait, or null when they may go. */
+  private waitFor(
+    tx: Parameters<SendLimitsService['waitFromApproval']>[0],
+    schedule: ScheduleRow,
+    {
+      going,
+      runs,
+      usdValue,
+      now,
+    }: {
+      going: RunRow[];
+      runs: RunRow[];
+      usdValue: string | null;
+      now: Date;
+    },
+  ): Promise<number | null> {
+    const since = now.getTime() - DAY_MS;
+    // A failed run with a signature was broadcast and may still land.
+    const committed = runs.filter(
+      (r) =>
+        !going.some((g) => g.id === r.id) &&
+        (['approving', 'approved', 'sending'].includes(r.status) ||
+          (r.updatedAt.getTime() > since &&
+            (r.status === 'sent' ||
+              (r.status === 'failed' && r.signature !== null)))),
+    );
+    return this.limits.waitFromApproval(
+      tx,
+      schedule.userId,
+      `scheduled:${schedule.id}`,
+      (ms) => {
+        const soon = dueWithin(going, now, ms).length;
+        if (soon === 0) return { fresh: 0, committed: 0 };
+        if (usdValue === null) return null;
+        return {
+          fresh: Number(usdValue) * soon,
+          committed: Number(usdValue) * dueWithin(committed, now, ms).length,
+        };
+      },
+    );
+  }
+
+  private tell(
+    {
+      id,
+      userId,
+      holdSeconds,
+    }: Pick<ScheduleRow, 'id' | 'userId' | 'holdSeconds'>,
+    notice: { title: string; body: string },
+  ): Promise<void> {
+    const about = { ...notice, scheduleId: id };
+    return holdSeconds === null
+      ? this.notifications.notifyScheduled(userId, about)
+      : this.notifications.notifyHeld(userId, about);
+  }
+
+  private tellItWaits(schedule: ScheduleRow, waitSeconds: number) {
+    return this.tell(schedule, {
+      title: `Your payment to ${schedule.recipientLabel} is waiting`,
+      body: `It goes out in ${waitPhrase(waitSeconds)}. If this was not you, open ${schedule.holdSeconds === null ? 'it' : 'Prydd'} and cancel.`,
+    });
+  }
+
+  /**
+   * Sends a held payment the moment its wait ends. The job ticks each minute,
+   * which would leave a finished countdown standing for up to one more; it is
+   * still what sends the payment if this process stops first.
+   */
+  private sendWhenHeld(run: RunRow, seconds: number): void {
+    setTimeout(() => {
+      this.sendHeld(run).catch((err) =>
+        this.logger.warn(
+          `scheduled.send_interrupted run=${run.id}: ${messageOf(err)}`,
+        ),
+      );
+    }, seconds * 1000).unref();
+  }
+
+  private async sendHeld(
+    run: Pick<RunRow, 'id' | 'scheduleId'>,
+  ): Promise<void> {
+    const claimed = await this.claimForSending(run);
+    if (!claimed) return;
+    await this.sendRun(claimed.run, claimed.schedule);
+    for (let check = 0; check < HELD_CHECKS; check++) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, HELD_CHECK_MS).unref(),
+      );
+      const [now] = await this.db.client
+        .select()
+        .from(scheduledTransferRuns)
+        .where(eq(scheduledTransferRuns.id, run.id));
+      if (now?.status !== 'sending' || !now.signature) return;
+      await this.settle(now, claimed.schedule, new Date());
+    }
   }
 
   /** Approves each run whose nonce the primary signer now holds. */
@@ -1056,15 +1273,49 @@ export class ScheduledTransfersService {
 
   async list(userId: string) {
     await this.reopenReturned(userId);
+    return {
+      schedules: await this.viewsOf(
+        and(
+          eq(scheduledTransfers.userId, userId),
+          isNull(scheduledTransfers.holdSeconds),
+          inArray(scheduledTransfers.status, ['active', 'ended']),
+        ),
+      ),
+    };
+  }
+
+  /**
+   * Sends waiting out a hold, and any that just went out. `now` is this
+   * server's clock, for a phone whose own is off.
+   */
+  async held(userId: string) {
+    const now = new Date();
+    return {
+      now: now.toISOString(),
+      payments: await this.viewsOf(
+        and(
+          eq(scheduledTransfers.userId, userId),
+          isNotNull(scheduledTransfers.holdSeconds),
+          or(
+            eq(scheduledTransfers.status, 'active'),
+            and(
+              eq(scheduledTransfers.status, 'ended'),
+              gt(
+                scheduledTransfers.startsAt,
+                new Date(now.getTime() - HELD_DONE_FOR_MS),
+              ),
+            ),
+          ),
+        ),
+      ),
+    };
+  }
+
+  private async viewsOf(where: SQL | undefined) {
     const schedules = await this.db.client
       .select()
       .from(scheduledTransfers)
-      .where(
-        and(
-          eq(scheduledTransfers.userId, userId),
-          inArray(scheduledTransfers.status, ['active', 'ended']),
-        ),
-      )
+      .where(where)
       .orderBy(asc(scheduledTransfers.createdAt));
     const runs = schedules.length
       ? await this.db.client
@@ -1078,8 +1329,8 @@ export class ScheduledTransfersService {
           )
           .orderBy(asc(scheduledTransferRuns.sequence))
       : [];
-    return {
-      schedules: schedules
+    return (
+      schedules
         // Abandoned before approval: nothing the Consumer set up.
         .filter((s) => s.rail === 'bank' || s.primarySigner !== null)
         .map((s) =>
@@ -1087,8 +1338,8 @@ export class ScheduledTransfersService {
             s,
             runs.filter((r) => r.scheduleId === s.id),
           ),
-        ),
-    };
+        )
+    );
   }
 
   async get(userId: string, scheduleId: string) {
@@ -1309,7 +1560,7 @@ export class ScheduledTransfersService {
 
     for (const { run } of due) {
       try {
-        const claimed = await this.claimForSending(run, 'approved');
+        const claimed = await this.claimForSending(run);
         if (claimed) await this.sendRun(claimed.run, claimed.schedule);
       } catch (err) {
         this.logger.warn(
@@ -1319,10 +1570,12 @@ export class ScheduledTransfersService {
     }
   }
 
-  /** Null when the run or its schedule moved on before it could be claimed. */
+  /**
+   * Null when the run or its schedule moved on before it could be claimed. A
+   * run approved again waits anew, so an earlier wait's timer finds it not due.
+   */
   private claimForSending(
     run: Pick<RunRow, 'id' | 'scheduleId'>,
-    from: 'approved' | 'failed',
   ): Promise<{ run: RunRow; schedule: ScheduleRow } | null> {
     return this.withSchedule(run.scheduleId, async (tx, schedule) => {
       if (schedule.status !== 'active') return null;
@@ -1332,7 +1585,8 @@ export class ScheduledTransfersService {
         .where(
           and(
             eq(scheduledTransferRuns.id, run.id),
-            eq(scheduledTransferRuns.status, from),
+            eq(scheduledTransferRuns.status, 'approved'),
+            lte(scheduledTransferRuns.dueAt, new Date()),
           ),
         )
         .returning();
@@ -1405,15 +1659,18 @@ export class ScheduledTransfersService {
       signature: run.signature,
     });
     if (moved !== next) return;
-    await this.notifications.notifyScheduled(schedule.userId, {
-      scheduleId: schedule.id,
+    const held = schedule.holdSeconds !== null;
+    const where = held ? 'Prydd' : 'Scheduled transfers';
+    await this.tell(schedule, {
       title: `Your payment to ${schedule.recipientLabel} did not go out`,
       body:
         result.reason === 'insufficient_balance'
-          ? 'There was not enough in your account. Add money, then send it from Scheduled transfers.'
+          ? `There was not enough in your account. Add money, then send it from ${where}.`
           : closed
-            ? 'Their account for this token was closed. Approve it again and we will open a new one.'
-            : 'Open Scheduled transfers to see what happened.',
+            ? held
+              ? 'Their account for this token was closed. No money moved. Open Prydd to send it again.'
+              : 'Their account for this token was closed. Approve it again and we will open a new one.'
+            : `Open ${where} to see what happened.`,
     });
     this.logger.warn(
       `scheduled.run_failed run=${run.id} reason=${result.reason}`,
@@ -1491,10 +1748,12 @@ export class ScheduledTransfersService {
       failureReason: 'refused',
     });
     if (status !== 'needs_reapproval') return;
-    await this.notifications.notifyScheduled(schedule.userId, {
-      scheduleId: schedule.id,
+    const held = schedule.holdSeconds !== null;
+    await this.tell(schedule, {
       title: `Your payment to ${schedule.recipientLabel} did not go out`,
-      body: 'No money moved. Open Scheduled transfers to approve it again.',
+      body: held
+        ? 'No money moved. Open Prydd to send it again.'
+        : 'No money moved. Open Scheduled transfers to approve it again.',
     });
     this.logger.warn(`scheduled.run_dead run=${run.id}`);
   }
@@ -1547,7 +1806,9 @@ export class ScheduledTransfersService {
   /**
    * Sends a failed run now, at the Consumer's request: the same signed Spend,
    * which is still valid because a refused simulation moved nothing. The
-   * status is `sending` until the chain confirms it.
+   * status is `sending` until the chain confirms it. A time lock it has not
+   * waited out since it was approved puts it back to `approved`, to go out when
+   * the wait is over.
    */
   async retry(userId: string, runId: string): Promise<{ status: string }> {
     const [row] = await this.db.client
@@ -1569,10 +1830,67 @@ export class ScheduledTransfersService {
         message: 'only a failed run can be sent again',
       });
     }
-    const claimed = await this.claimForSending(row.run, 'failed');
-    if (claimed) {
+    const { mint, amountRaw, decimals } = row.schedule;
+    const usdValue =
+      row.schedule.holdSeconds === null && mint && amountRaw
+        ? await this.valueOf(mint, amountRaw, decimals)
+        : null;
+    // Counted and claimed at once: an approval in between would not see this
+    // run as going out, and would count the day without it.
+    const next = await this.withSchedule(
+      row.schedule.id,
+      async (tx, schedule) => {
+        if (schedule.status !== 'active') return null;
+        const runs = await this.runsOf(schedule.id, tx);
+        const run = runs.find((r) => r.id === runId && r.status === 'failed');
+        if (!run) return null;
+        const now = new Date();
+        const waited = now.getTime() - (run.approvedAt ?? now).getTime();
+        const wait =
+          schedule.holdSeconds === null
+            ? await this.waitFor(tx, schedule, {
+                // As if approved now, less the time it has waited already.
+                going: [{ ...run, dueAt: new Date(now.getTime() + waited) }],
+                runs,
+                usdValue,
+                now,
+              })
+            : null;
+        const goesOutAt =
+          wait === null
+            ? undefined
+            : new Date(now.getTime() + wait * 1000 - waited);
+        const [claimed] = await tx
+          .update(scheduledTransferRuns)
+          .set(
+            goesOutAt
+              ? {
+                  status: 'approved',
+                  failureReason: null,
+                  dueAt: goesOutAt,
+                  updatedAt: now,
+                }
+              : { status: 'sending', updatedAt: now },
+          )
+          .where(eq(scheduledTransferRuns.id, runId))
+          .returning();
+        if (goesOutAt && schedule.repeat === 'once')
+          await tx
+            .update(scheduledTransfers)
+            .set({ startsAt: goesOutAt })
+            .where(eq(scheduledTransfers.id, schedule.id));
+        return {
+          run: claimed,
+          schedule,
+          waitSeconds: wait === null ? null : wait - waited / 1000,
+        };
+      },
+    );
+    if (next && next.waitSeconds !== null) {
+      await this.tellItWaits(next.schedule, next.waitSeconds);
+    } else if (next) {
       try {
-        await this.sendRun(claimed.run, claimed.schedule);
+        await this.sendRun(next.run, next.schedule);
       } catch (err) {
         this.logger.warn(
           `scheduled.send_interrupted run=${runId}: ${messageOf(err)}`,
@@ -1595,17 +1913,11 @@ export class ScheduledTransfersService {
     const account = await this.accounts.findByUserId(schedule.userId);
     if (!account) return null;
     const now = new Date();
-    let usdValue: string | null = null;
-    try {
-      usdValue = await usdValueOf(
-        this.prices,
-        schedule.mint!,
-        BigInt(schedule.amountRaw!),
-        schedule.decimals,
-      );
-    } catch {
-      usdValue = null;
-    }
+    const usdValue = await this.valueOf(
+      schedule.mint!,
+      schedule.amountRaw!,
+      schedule.decimals,
+    );
     const [row] = await this.db.client
       .insert(transfers)
       .values({
@@ -1693,10 +2005,17 @@ export class ScheduledTransfersService {
   ): Promise<void> {
     const flagged = await this.flagUnsendable(schedule, account, claimed);
     if (flagged === 0) return;
-    await this.notifications.notifyScheduled(schedule.userId, {
-      scheduleId: schedule.id,
-      title: `Approve your payments to ${schedule.recipientLabel} again`,
-      body: 'Your keys changed, so the payments you set up need approving once more.',
+    const held = schedule.holdSeconds !== null;
+    await this.tell(schedule, {
+      ...(held
+        ? {
+            title: `Your payment to ${schedule.recipientLabel} did not go out`,
+            body: 'Your keys changed while it waited. No money moved. Open Prydd to send it again.',
+          }
+        : {
+            title: `Approve your payments to ${schedule.recipientLabel} again`,
+            body: 'Your keys changed, so the payments you set up need approving once more.',
+          }),
     });
     this.logger.warn(
       `scheduled.needs_reapproval schedule=${schedule.id} runs=${flagged}`,
@@ -1977,6 +2296,19 @@ export class ScheduledTransfersService {
     }
   }
 
+  /** Null when nothing can price it right now. */
+  private async valueOf(
+    mint: string,
+    amountRaw: string,
+    decimals: number | null,
+  ): Promise<string | null> {
+    try {
+      return await usdValueOf(this.prices, mint, BigInt(amountRaw), decimals);
+    } catch {
+      return null;
+    }
+  }
+
   private validStart(startsAt: string, timeZone: string): Date {
     if (!isValidTimeZone(timeZone)) {
       throw new BadRequestException({
@@ -2015,6 +2347,10 @@ const setupIntent = (scheduleId: string) => `scheduled:${scheduleId}`;
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function dueWithin(runs: RunRow[], now: Date, ms: number): RunRow[] {
+  return runs.filter((r) => r.dueAt.getTime() < now.getTime() + ms);
 }
 
 function assertActive(schedule: ScheduleRow): void {
@@ -2277,6 +2613,8 @@ function view(schedule: ScheduleRow, runs: RunRow[]) {
     startsAt: schedule.startsAt.toISOString(),
     timeZone: schedule.timeZone,
     status: schedule.status,
+    held: schedule.holdSeconds !== null,
+    createdAt: schedule.createdAt.toISOString(),
     approvedLeft: approvedLeft(runs),
     canApproveMore: needsTopUp(schedule, runs),
     needsReapproval: runs.some((r) => r.status === 'needs_reapproval'),

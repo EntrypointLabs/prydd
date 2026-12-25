@@ -2484,6 +2484,8 @@ export const sponsoredSends = pgTable(
       .references(() => users.id),
     opensAccount: boolean('opens_account').notNull(),
     bankDeposit: boolean('bank_deposit').notNull(),
+    /** What left without waiting, counted towards the Consumer's time lock. */
+    usdValue: numeric('usd_value', { precision: 24, scale: 6 }),
     /** Nonce accounts opened for it, whose rent the Consumer could keep. */
     nonces: integer('nonces').default(0).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -2493,6 +2495,24 @@ export const sponsoredSends = pgTable(
     index('sponsored_sends_created_idx').on(t.createdAt),
   ],
 );
+
+/**
+ * A Consumer's time lock on sends. Null amounts mean it is off. A weaker
+ * setting sits in the pending columns until `pendingAt`, then is the one read.
+ */
+export const sendTimeLocks = pgTable('send_time_locks', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id),
+  fromUsd: integer('from_usd'),
+  delaySeconds: integer('delay_seconds'),
+  pendingAt: timestamp('pending_at', { withTimezone: true }),
+  pendingFromUsd: integer('pending_from_usd'),
+  pendingDelaySeconds: integer('pending_delay_seconds'),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
 
 /**
  * A payment the Consumer set up to go out later, once or on repeat.
@@ -2547,6 +2567,11 @@ export const scheduledTransfers = pgTable(
     })
       .notNull()
       .default('active'),
+    /**
+     * Set on a single send made to wait so it can be stopped, not a planned
+     * payment. The wait is counted from its approval.
+     */
+    holdSeconds: integer('hold_seconds'),
     /**
      * The signers the approved runs were signed by. A run signed by a key the
      * Account no longer has can never execute, so a mismatch asks the
@@ -2615,6 +2640,8 @@ export const scheduledTransferRuns = pgTable(
     openingFeeRaw: text('opening_fee_raw'),
     /** When the nonce's rent came back to the fee payer. */
     rentReclaimedAt: timestamp('rent_reclaimed_at', { withTimezone: true }),
+    /** When the Consumer last signed it. A time lock's wait counts from here. */
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

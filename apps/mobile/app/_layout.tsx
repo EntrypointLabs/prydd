@@ -78,7 +78,7 @@ import LockScreen from "@/components/ui/layout/LockScreen";
 import { usePendingWatch } from "@/hooks/useTransfers";
 import { watchTransfersForBalance } from "@/utils/balanceFollowsActivity";
 import {
-  useArrivalNotices,
+  useLiveNotices,
   useNotificationRouting,
   usePushRegistration,
 } from "@/hooks/usePushRegistration";
@@ -151,6 +151,7 @@ const FULL_SCREEN_ROUTES = [
   "add-naira",
   "verify-identity",
   "naira-limits",
+  "fees",
   "invite/index",
   "invite/code",
   "other-assets",
@@ -167,6 +168,7 @@ const FULL_SCREEN_ROUTES = [
   "link-phone",
   "devices/approve/[id]",
   "scheduled/index",
+  "time-lock",
   "scheduled/new",
   "scheduled/[id]",
 ] as const;
@@ -480,7 +482,7 @@ function ActivityWatch() {
   usePendingWatch();
   usePushRegistration();
   useNotificationRouting();
-  useArrivalNotices();
+  useLiveNotices();
   return null;
 }
 

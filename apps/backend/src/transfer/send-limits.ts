@@ -8,17 +8,20 @@ import {
   Module,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, count, eq, sql } from 'drizzle-orm';
+import { createId } from '@paralleldrive/cuid2';
+import { and, count, desc, eq, like, notLike, or, sql } from 'drizzle-orm';
 import { DbService } from '../db/db.service';
 import { fiatOrders, sponsoredSends, users } from '../db/schema';
 import { PlusModule } from '../plus/plus.module';
 import { PlusService } from '../plus/plus.service';
+import { activeTimeLock, type TimeLock, waitPhrase } from './time-lock';
 
 const REFUSAL_STATUS = {
   SENDS_BLOCKED: HttpStatus.FORBIDDEN,
   SEND_RATE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
   DAILY_SEND_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
   NEW_RECIPIENT_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
+  TIME_LOCKED: HttpStatus.CONFLICT,
   SCHEDULE_LIMIT: HttpStatus.TOO_MANY_REQUESTS,
 } as const;
 
@@ -57,8 +60,12 @@ export const SEND_LIMITS = {
    */
   noncesPerDay: 60,
   allNoncesPerDay: 600,
+  /** Accounts opened for Prydd itself, one per token a fee is paid in. */
+  feeAccountsPerDay: 5,
+  allFeeAccountsPerDay: 20,
 } as const;
 
+const FEE_ACCOUNT = 'fee-account';
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const SEND_WINDOWS = [
@@ -89,9 +96,30 @@ interface Send {
   feePaid?: boolean;
   /** Nonce accounts this opens. */
   nonces?: number;
+  /**
+   * Set for money leaving to somewhere the sender chose, which is what a time
+   * lock covers. `usdValue` is null when it could not be priced.
+   */
+  leaving?: { usdValue: string | null; waitMs?: number };
+}
+
+/** What the time lock lets out now: anything worth less than `leftUsd`. */
+export interface TimeLockAllowance {
+  delaySeconds: number;
+  leftUsd: number;
+}
+
+/** What a schedule pays before a wait would be over, in dollars. */
+export interface Leaving {
+  fresh: number;
+  committed: number;
 }
 
 type Executor = Pick<DbService['client'], 'select'>;
+type Writer = Pick<
+  DbService['client'],
+  'select' | 'insert' | 'update' | 'execute'
+>;
 
 @Injectable()
 export class SendLimitsService {
@@ -124,12 +152,13 @@ export class SendLimitsService {
         .from(sponsoredSends)
         .where(eq(sponsoredSends.intentId, send.intentId));
       if (seen?.userId === userId) return;
-      const bankDeposit = await this.check(tx, userId, send);
+      const { bankDeposit, waited } = await this.check(tx, userId, send);
       await tx.insert(sponsoredSends).values({
         intentId: send.intentId,
         userId,
         opensAccount: send.opensAccount && !send.feePaid,
         bankDeposit,
+        usdValue: waited ? null : (send.leaving?.usdValue ?? null),
         nonces: send.nonces ?? 0,
       });
     });
@@ -178,6 +207,35 @@ export class SendLimitsService {
     });
   }
 
+  /**
+   * Counts an account Prydd opens to receive a fee in a new token. Its rent
+   * stays Prydd's, but opening many at once would empty the fee wallet.
+   */
+  async reserveFeeAccount(userId: string, mint: string): Promise<void> {
+    await this.db.client.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+      );
+      await this.assertNotBlocked(tx, userId);
+      const opened = and(
+        this.within(DAY_MS),
+        like(sponsoredSends.intentId, `${FEE_ACCOUNT}:%`),
+      );
+      const own = and(opened, eq(sponsoredSends.userId, userId));
+      if (
+        (await this.sent(tx, own)) >= SEND_LIMITS.feeAccountsPerDay ||
+        (await this.sent(tx, opened)) >= SEND_LIMITS.allFeeAccountsPerDay
+      )
+        this.refuseNewRecipient(userId);
+      await tx.insert(sponsoredSends).values({
+        intentId: `${FEE_ACCOUNT}:${mint}:${createId()}`,
+        userId,
+        opensAccount: false,
+        bankDeposit: false,
+      });
+    });
+  }
+
   /** Whether the free new recipients are used up for this destination. */
   async newRecipientFeeDue(
     userId: string,
@@ -186,6 +244,55 @@ export class SendLimitsService {
     const { client } = this.db;
     if (await this.isBankDeposit(client, userId, destination)) return false;
     return this.newRecipientsSpent(client, userId, false);
+  }
+
+  /**
+   * The seconds a scheduled payment has to wait from its approval, or null when
+   * its dates stand. Its reservation was made when it was prepared, and by the
+   * time it is approved those dates can be close. `leavingWithin` is what the
+   * schedule pays before a wait of that many ms is over: `fresh` for the
+   * payments being approved, `committed` for those already approved or sent.
+   * Null when it could not be priced. What does not wait is counted from now,
+   * in place of whatever the schedule counted before; what is already
+   * committed stays counted even when the rest has to wait.
+   */
+  async waitFromApproval(
+    tx: Writer,
+    userId: string,
+    intentId: string,
+    leavingWithin: (ms: number) => Leaving | null,
+  ): Promise<number | null> {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('sponsored_sends'))`,
+    );
+    const lock = await activeTimeLock(tx, userId);
+    if (!lock) return null;
+    const leaving = leavingWithin(lock.delaySeconds * 1000);
+    if (!leaving) return lock.delaySeconds;
+    const { fresh, committed } = leaving;
+    if (fresh === 0) return null;
+    const own = and(
+      eq(sponsoredSends.userId, userId),
+      or(
+        eq(sponsoredSends.intentId, intentId),
+        like(sponsoredSends.intentId, `${intentId}:%`),
+      ),
+    );
+    await tx.update(sponsoredSends).set({ usdValue: null }).where(own);
+    const waits = fresh + committed >= (await this.leftToday(tx, userId, lock));
+    const counted = waits ? committed : fresh + committed;
+    const [latest] = await tx
+      .select({ intentId: sponsoredSends.intentId })
+      .from(sponsoredSends)
+      .where(own)
+      .orderBy(desc(sponsoredSends.createdAt))
+      .limit(1);
+    if (latest && counted > 0)
+      await tx
+        .update(sponsoredSends)
+        .set({ usdValue: counted.toFixed(6), createdAt: sql`localtimestamp` })
+        .where(eq(sponsoredSends.intentId, latest.intentId));
+    return waits ? lock.delaySeconds : null;
   }
 
   /**
@@ -212,15 +319,66 @@ export class SendLimitsService {
     }
   }
 
-  /** Throws if refused; otherwise says whether this pays a bank deposit. */
+  async timeLockAllowance(userId: string): Promise<TimeLockAllowance | null> {
+    const lock = await activeTimeLock(this.db.client, userId);
+    if (!lock) return null;
+    return {
+      delaySeconds: lock.delaySeconds,
+      leftUsd: await this.leftToday(this.db.client, userId, lock),
+    };
+  }
+
+  private async leftToday(
+    db: Executor,
+    userId: string,
+    lock: TimeLock,
+  ): Promise<number> {
+    const [row] = await db
+      .select({
+        total: sql<string>`coalesce(sum(${sponsoredSends.usdValue}), 0)`,
+      })
+      .from(sponsoredSends)
+      .where(and(this.within(DAY_MS), eq(sponsoredSends.userId, userId)));
+    return Math.max(0, lock.fromUsd - Number(row.total));
+  }
+
+  /**
+   * Refuses money leaving sooner than the Consumer's time lock allows. Small
+   * sends add up over a day, or a large one could be split to get past it.
+   * Returns whether this one already waits long enough.
+   */
+  private async applyTimeLock(
+    db: Executor,
+    userId: string,
+    { usdValue, waitMs = 0 }: NonNullable<Send['leaving']>,
+    bankDeposit: boolean,
+  ): Promise<boolean> {
+    const lock = await activeTimeLock(db, userId);
+    if (!lock) return false;
+    if (waitMs >= lock.delaySeconds * 1000) return true;
+    const left = await this.leftToday(db, userId, lock);
+    if (usdValue !== null && Number(usdValue) < left) return false;
+    this.refuse(
+      userId,
+      'TIME_LOCKED',
+      bankDeposit
+        ? 'Your time lock blocks bank sends this large, because they cannot wait.'
+        : `Your time lock makes this wait ${waitPhrase(lock.delaySeconds)}. Go back and try again.`,
+    );
+  }
+
+  /** Throws if refused; otherwise says what the reservation has to record. */
   private async check(
     db: Executor,
     userId: string,
     send: Send,
-  ): Promise<boolean> {
+  ): Promise<{ bankDeposit: boolean; waited: boolean }> {
     await this.assertNotBlocked(db, userId);
 
-    const own = eq(sponsoredSends.userId, userId);
+    const own = and(
+      eq(sponsoredSends.userId, userId),
+      notLike(sponsoredSends.intentId, `${FEE_ACCOUNT}:%`),
+    );
     for (const window of SEND_WINDOWS) {
       if (
         (await this.sent(db, and(this.within(window.ms), own))) >= window.max
@@ -238,9 +396,13 @@ export class SendLimitsService {
     }
 
     const bankDeposit = await this.isBankDeposit(db, userId, send.destination);
-    if (!send.opensAccount || send.feePaid) return bankDeposit;
-    await this.assertNewRecipientAllowed(db, userId, bankDeposit);
-    return bankDeposit;
+    const waited = send.leaving
+      ? await this.applyTimeLock(db, userId, send.leaving, bankDeposit)
+      : false;
+    if (send.opensAccount && !send.feePaid) {
+      await this.assertNewRecipientAllowed(db, userId, bankDeposit);
+    }
+    return { bankDeposit, waited };
   }
 
   private async assertNewRecipientAllowed(
@@ -249,12 +411,16 @@ export class SendLimitsService {
     bankDeposit: boolean,
   ): Promise<void> {
     if (await this.newRecipientsSpent(db, userId, bankDeposit)) {
-      this.refuse(
-        userId,
-        'NEW_RECIPIENT_LIMIT',
-        'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
-      );
+      this.refuseNewRecipient(userId);
     }
+  }
+
+  private refuseNewRecipient(userId: string): never {
+    this.refuse(
+      userId,
+      'NEW_RECIPIENT_LIMIT',
+      'Too many new recipients today. Send to someone you have paid before, or try again tomorrow.',
+    );
   }
 
   // Compared on the database's clock, which also wrote created_at.

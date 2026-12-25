@@ -53,6 +53,7 @@ import {
   ErrorCode,
   ENTRY_SESSION_SEND_MESSAGE,
 } from "@/utils/errors";
+import type { RecipientHistory } from "@/utils/sendCheck";
 import { showToast } from "@/utils/toast";
 import { AuthStorage } from "@/utils/storage/authStorage";
 import { ServerFeaturesSchema, type ServerFeatures } from "@/utils/features";
@@ -76,6 +77,7 @@ import {
   seedPendingChange,
   seedBalances,
   seedPrepareTransfer,
+  seedRecipientHistory,
   seedSessions,
   seedTransfers,
   seedWallet,
@@ -84,7 +86,26 @@ import { SWAP_TOKEN_CATEGORIES, type SwapTokenCategory } from "@/utils/swap";
 import { demoFiat } from "@/utils/devSeedFiat";
 import { demoApproval } from "@/utils/devSeedApproval";
 import { demoPhones } from "@/utils/devSeedPhones";
+import {
+  seedCancelHeld,
+  seedHeldPayment,
+  seedHeldPayments,
+  seedHoldSend,
+} from "@/utils/devSeedHeld";
+import { HeldPaymentsSchema } from "@/utils/heldPayments";
 import { seedSchedules } from "@/utils/devSeedScheduled";
+import {
+  seedSetTimeLock,
+  seedTimeLock,
+  seedTimeLockAllowance,
+} from "@/utils/devSeedTimeLock";
+import {
+  TimeLockAllowanceSchema,
+  TimeLockStateSchema,
+  type TimeLock,
+  type TimeLockAllowance,
+  type TimeLockState,
+} from "@/utils/timeLock";
 import {
   type ScheduleFees,
   RawAmountSchema,
@@ -547,6 +568,7 @@ export const PrepareTransferRequestSchema = z.object({
   amountRaw: z.string().regex(/^\d+$/),
   memo: z.string().max(120).optional(),
   acceptsFee: z.boolean().optional(),
+  shownFeeRaw: z.string().regex(/^\d+$/).optional(),
 });
 export type PrepareTransferRequest = z.infer<
   typeof PrepareTransferRequestSchema
@@ -2471,15 +2493,40 @@ class BackendClient {
     return PrepareTransferResponseSchema.parse(raw);
   }
 
-  /** GET /transfers/fee: what a send to this recipient would be charged. */
-  async transferFee(toAddress: string, mint: string): Promise<bigint> {
-    if (SEED_DEMO) return 0n;
-    const query = new URLSearchParams({ toAddress, mint });
+  /**
+   * GET /transfers/fee: what to know before a send to this address. A backend
+   * that does not say whether it was paid before leaves that unknown.
+   */
+  async transferFee(
+    toAddress: string,
+    mint: string
+  ): Promise<
+    RecipientHistory & { feeRaw: bigint; timeLock: TimeLockAllowance | null }
+  > {
+    if (SEED_DEMO)
+      return {
+        feeRaw: 0n,
+        timeLock: seedTimeLockAllowance(),
+        ...seedRecipientHistory(toAddress),
+      };
+    const query = new URLSearchParams({
+      toAddress,
+      mint,
+      anyToken: "true",
+    });
     const raw = await this.request<unknown>(`/transfers/fee?${query}`, {
       method: "GET",
       auth: true,
     });
-    return BigInt(z.object({ feeRaw: z.string() }).parse(raw).feeRaw);
+    const { feeRaw, ...history } = z
+      .object({
+        feeRaw: RawAmountSchema,
+        paidBefore: z.boolean().nullable().default(null),
+        resembles: z.string().nullable().default(null),
+        timeLock: TimeLockAllowanceSchema.nullable().default(null),
+      })
+      .parse(raw);
+    return { ...history, feeRaw: BigInt(feeRaw) };
   }
 
   async scheduledTransfers() {
@@ -2491,8 +2538,18 @@ class BackendClient {
       .schedules;
   }
 
+  /** Sends waiting out a time lock, and any that went out just now. */
+  async heldPayments() {
+    if (SEED_DEMO) return seedHeldPayments();
+    return HeldPaymentsSchema.parse(
+      await this.request<unknown>("/scheduled-transfers/held", { auth: true })
+    );
+  }
+
   async scheduledTransfer(id: string) {
     if (SEED_DEMO) {
+      const held = seedHeldPayment(id);
+      if (held) return held;
       const found = seedSchedules().find((s) => s.id === id);
       if (found) return found;
     }
@@ -2550,6 +2607,54 @@ class BackendClient {
     );
   }
 
+  /** A single send that waits before it goes out. */
+  async holdSend(input: {
+    toAddress: string;
+    recipientLabel: string;
+    mint: string;
+    amountRaw: string;
+    delaySeconds: number;
+    openingFeeRaw: string;
+  }) {
+    if (SEED_DEMO) return seedHoldSend(input);
+    return UnsignedRunsSchema.parse(
+      await this.request<unknown>("/scheduled-transfers/hold", {
+        auth: true,
+        method: "POST",
+        body: JSON.stringify(input),
+      })
+    );
+  }
+
+  async timeLock(): Promise<TimeLockState> {
+    if (SEED_DEMO) return seedTimeLock();
+    return TimeLockStateSchema.parse(
+      await this.request<unknown>("/time-lock", { auth: true })
+    );
+  }
+
+  async setTimeLock(lock: TimeLock | null): Promise<TimeLockState> {
+    if (SEED_DEMO) return seedSetTimeLock(lock);
+    return TimeLockStateSchema.parse(
+      await this.request<unknown>("/time-lock", {
+        auth: true,
+        method: "PUT",
+        body: JSON.stringify({ lock }),
+      })
+    );
+  }
+
+  /** Drops a weaker setting before it takes effect. */
+  async keepTimeLock(): Promise<TimeLockState> {
+    if (SEED_DEMO) return seedSetTimeLock("keep");
+    return TimeLockStateSchema.parse(
+      await this.request<unknown>("/time-lock/keep", {
+        auth: true,
+        method: "POST",
+      })
+    );
+  }
+
   async createBankSchedule(input: {
     id: string;
     recipientLabel: string;
@@ -2594,6 +2699,7 @@ class BackendClient {
   }
 
   async cancelSchedule(id: string) {
+    if (SEED_DEMO && seedCancelHeld(id)) return { closes: [], settled: true };
     return ClosesSchema.parse(
       await this.request<unknown>(
         `/scheduled-transfers/${encodeURIComponent(id)}/cancel`,

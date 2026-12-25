@@ -19,6 +19,7 @@ import { ShareReceiptButton } from "@/components/ui/organisms/receipt/ShareRecei
 import { useContacts } from "@/hooks/useContacts";
 import {
   activityDetailTimestamp,
+  feeAmountLabel,
   paidAssetLabel,
   statusLabel,
   type ActivityEntry,
@@ -40,7 +41,7 @@ interface TransactionDetailModalProps {
   item: ActivityEntry | null;
 }
 
-const STATUS_META: Record<ActivityEntry["status"], StatusMeta> = {
+export const STATUS_META: Record<ActivityEntry["status"], StatusMeta> = {
   confirmed: {
     label: "Completed",
     tone: "success",
@@ -270,7 +271,7 @@ export function TransactionDetailModal({
                 New recipient fee
               </Typography>
               <Typography weight="600" className="text-foreground">
-                {formatDollarsMinor(item.feeRaw, item.decimals)}
+                {feeAmountLabel(item.feeRaw, item)}
               </Typography>
             </View>
           ) : null}

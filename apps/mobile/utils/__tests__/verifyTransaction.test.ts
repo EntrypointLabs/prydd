@@ -1,3 +1,4 @@
+import { getUsdcMint } from "@/utils/cluster";
 import {
   ComputeBudgetProgram,
   Keypair,
@@ -86,11 +87,15 @@ function spend(amount: bigint, to: PublicKey = destination): string {
   ]);
 }
 
-function spendOnBothKeys(amount: bigint, to: PublicKey = destination): string {
+function spendOnBothKeys(
+  amount: bigint,
+  to: PublicKey = destination,
+  { mint = USDC, fee }: { mint?: PublicKey; fee?: bigint } = {}
+): string {
   return compile([
     buildSpend({
       addresses,
-      request: { mint: USDC, amount, destination: to },
+      request: { mint, amount, destination: to },
       route: {
         kind: "two-signature",
         reason: "in-app",
@@ -99,6 +104,7 @@ function spendOnBothKeys(amount: bigint, to: PublicKey = destination): string {
       signers: [primary, approval],
       decimals: 6,
       tokenProgram: TOKEN_PROGRAM_ID,
+      fee: fee ? { destination: feePayer, amount: fee } : undefined,
     }),
   ]);
 }
@@ -137,6 +143,33 @@ describe("checkSpend", () => {
     expect(
       checkSpend(spendOnBothKeys(2_500_000n, elsewhere), expectedSpend)
     ).toBe("it pays someone else");
+  });
+
+  describe("with a new recipient fee", () => {
+    const token = Keypair.generate().publicKey;
+    const dollars = new PublicKey(getUsdcMint());
+    const check = (charged: bigint, shown: string, mint = token) =>
+      checkSpend(
+        spendOnBothKeys(2_500_000n, destination, { mint, fee: charged }),
+        { ...expectedSpend, mint: mint.toBase58(), feeRaw: shown }
+      );
+
+    it("accepts exactly the one shown, in any token", () => {
+      expect(check(212_766n, "212766")).toBeNull();
+      expect(check(100_000n, "100000", dollars)).toBeNull();
+    });
+
+    it("refuses any other", () => {
+      expect(check(212_767n, "212766")).not.toBeNull();
+      expect(check(212_765n, "212766")).toBe("it charges a different fee");
+      expect(check(212_766n, "0")).not.toBeNull();
+    });
+
+    it("refuses more than ten cents in dollars, even when shown", () => {
+      expect(check(100_001n, "100001", dollars)).toBe(
+        "it charges too much for a new recipient"
+      );
+    });
   });
 
   it("refuses another Account's vault", () => {

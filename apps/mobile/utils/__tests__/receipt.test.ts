@@ -48,6 +48,22 @@ describe("receiptContent", () => {
     expect(content?.year).toBe("2026");
   });
 
+  it("names the fee in what was sent", () => {
+    const feeOf = (over: Partial<ActivityEntry>) =>
+      receiptContent(entry(over), nobody)?.details.find(
+        ({ label }) => label === "Fee"
+      )?.value;
+    expect(feeOf({ feeRaw: "100000" })).toBe("$0.10");
+    expect(
+      feeOf({
+        mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+        tokenSymbol: "JUP",
+        tokenName: "Jupiter",
+        feeRaw: "212766",
+      })
+    ).toBe("0.2128 JUP");
+  });
+
   it("never prints a full address or signature", () => {
     const content = everything(receiptContent(entry(), nobody));
     expect(content).not.toContain(ADDRESS);
