@@ -1,17 +1,22 @@
 name: TestFlight external testers
 
-# Runs once App Store Connect finishes receiving a build that testflight.yml
-# uploaded. Distributing by App Store Connect build ID keeps this on the free
-# EAS plan; the build_id variant of the testflight job needs a paid plan.
+# Run by hand, so a new build stays with internal testers until someone sends
+# it further:
+#   npx eas-cli@latest workflow:run .eas/workflows/testflight-public-beta.yml -F asc_build_id=<id>
+# Distributing by App Store Connect build ID keeps this on the free EAS plan;
+# the build_id variant of the testflight job needs a paid plan.
 on:
-  app_store_connect:
-    build_upload:
-      states: ['complete']
+  workflow_dispatch:
+    inputs:
+      asc_build_id:
+        type: string
+        required: true
+        description: The App Store Connect build ID to send to external testers.
 
 jobs:
   distribute:
     name: Send to external testers
     type: testflight
     params:
-      asc_build_id: ${{ app_store_connect.build_upload.build.id }}
+      asc_build_id: ${{ inputs.asc_build_id }}
       external_groups: ['first testers external']

@@ -7,6 +7,7 @@ import type { DbService } from '../../db/db.service';
 import * as schema from '../../db/schema';
 import {
   PajRequestError,
+  usdcConversion,
   type PajClient,
   type PajConversion,
   type PajTransaction,
@@ -165,6 +166,24 @@ class StandInPaj {
   }
 }
 
+function arrival(
+  id: string,
+  amount: number,
+  conversionStatus?: PajVirtualAccountTransaction['conversionStatus'],
+  minutesAgo = 5,
+): PajVirtualAccountTransaction {
+  return {
+    id,
+    type: 'CREDIT',
+    status: 'SUCCESSFUL',
+    amount,
+    fee: 0,
+    currency: 'NGN',
+    conversionStatus,
+    time: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  };
+}
+
 describePg('Moving held naira to dollars (Postgres)', () => {
   const name = `named_conversions_${process.pid}`;
   let pool: Pool;
@@ -215,7 +234,7 @@ describePg('Moving held naira to dollars (Postgres)', () => {
     const client = paj as unknown as PajClient;
     const dbService = { client: db } as unknown as DbService;
     const values: Record<string, unknown> = {
-      FIAT_NAMED_ACCOUNTS_ENABLED: true,
+      FIAT_NAMED_ACCOUNTS_TESTERS: 'ada',
       FIAT_ENABLED_PROVIDERS: 'paj',
       PAJ_API_KEY: 'key_test',
       SOLANA_NETWORK: 'mainnet-beta',
@@ -496,6 +515,41 @@ describePg('Moving held naira to dollars (Postgres)', () => {
       response: { code: 'LIMIT_REACHED' },
     });
     expect(paj.withdrawals.size).toBe(1);
+  });
+
+  it('counts what PAJ converted on arrival towards the daily allowance', async () => {
+    await hold(6_000_000, true);
+    paj.transactions = [
+      arrival('tx_yesterday', 900_000, 'COMPLETED', 25 * 60),
+      arrival('tx_done', 1_500_000, 'COMPLETED'),
+      arrival('tx_going', 500_000, 'PROCESSING', 90),
+      arrival('tx_not_converted', 700_000, 'FAILED'),
+      arrival('tx_held', 800_000),
+    ];
+    await service.scheduledCatchUp();
+
+    expect((await fiat.limits('ada')).used).toEqual({
+      receive: '200000000',
+      send: '0',
+    });
+    await service.convert('ada');
+    expect(paj.asked).toMatchObject([{ amount: 3_000_000 }]);
+  });
+
+  it('stops PAJ converting while the daily allowance is used up', async () => {
+    await hold(0, true);
+    expect(paj.conversion).toEqual(usdcConversion(VAULT));
+
+    paj.transactions = [arrival('tx_all', 5_000_000, 'COMPLETED')];
+    await service.scheduledCatchUp();
+    expect(paj.conversion).toEqual({ enabled: false });
+    expect((await service.view('ada')).account?.autoConvert).toBe(true);
+
+    await pool.query(
+      `UPDATE fiat_named_account_entries SET occurred_at = now() - interval '25 hours'`,
+    );
+    await service.scheduledCatchUp();
+    expect(paj.conversion).toEqual(usdcConversion(VAULT));
   });
 
   it('starts again after one that was cut off before it sent anything', async () => {

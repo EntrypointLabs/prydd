@@ -199,6 +199,16 @@ then gets it automatically. `ITSAppUsesNonExemptEncryption: false` in
 `app.json` answers the export-compliance question, so no build waits on
 "Missing Compliance".
 
+### 2.7 Send it to external testers
+
+Nothing reaches external testers by itself. When a build is ready for them, run
+this from `apps/mobile` with the build's App Store Connect ID, which is the last
+part of its address in App Store Connect → TestFlight:
+
+```sh
+npx eas-cli@latest workflow:run .eas/workflows/testflight-public-beta.yml -F asc_build_id=<id>
+```
+
 ## 3. Registrations the app needs on iOS
 
 The build installs without these, but sign-in, passkeys and the phone's key fail

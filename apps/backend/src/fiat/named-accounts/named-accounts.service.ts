@@ -30,6 +30,7 @@ import {
   type PajVirtualAccount,
   type PajVirtualAccountTransaction,
 } from '../../settlement/providers/paj/paj.client';
+import { consumerIds, listsConsumer } from '../consumer-list';
 import { FiatError } from '../fiat.errors';
 import { decimalToMinor } from '../fiat-money';
 import { FIAT_STORE } from '../fiat.repository';
@@ -89,12 +90,21 @@ export class NamedAccountsService {
     @Inject(FIAT_STORE) private readonly store: FiatStore,
   ) {}
 
-  enabled(): boolean {
-    return this.config.get<boolean>('FIAT_NAMED_ACCOUNTS_ENABLED') === true;
+  private testers(): string | undefined {
+    return this.config.get<string>('FIAT_NAMED_ACCOUNTS_TESTERS');
+  }
+
+  /** On for someone. Accounts already open are kept up to date while it is. */
+  private enabled(): boolean {
+    return consumerIds(this.testers()).length > 0;
+  }
+
+  private openTo(userId: string): boolean {
+    return listsConsumer(this.testers(), userId);
   }
 
   async view(userId: string): Promise<NamedAccountView> {
-    if (!this.enabled()) {
+    if (!this.openTo(userId)) {
       return {
         available: false,
         convertAvailable: false,
@@ -126,7 +136,7 @@ export class NamedAccountsService {
    * through setAutoConvert.
    */
   async open(userId: string, autoConvert: boolean): Promise<NamedAccountView> {
-    this.assertEnabled();
+    this.assertOpenTo(userId);
     const externalUserId = await this.verifiedExternalUserId(userId);
     if (!externalUserId) {
       throw new FiatError(
@@ -160,7 +170,7 @@ export class NamedAccountsService {
     userId: string,
     autoConvert: boolean,
   ): Promise<NamedAccountView> {
-    this.assertEnabled();
+    this.assertOpenTo(userId);
     const held = await this.row(userId);
     if (!held) throw noAccount();
     if (held.status === 'enabled' || held.status === 'disabled') {
@@ -192,7 +202,7 @@ export class NamedAccountsService {
 
   /** Moves the naira already in the account to dollars, all that can go now. */
   async convert(userId: string): Promise<NamedAccountView> {
-    this.assertEnabled();
+    this.assertOpenTo(userId);
     const held = await this.row(userId);
     if (!held || held.status === 'opening' || held.status === 'closed') {
       throw noAccount();
@@ -282,8 +292,8 @@ export class NamedAccountsService {
         .limit(CATCH_UP_BATCH);
       for (const row of rows) {
         try {
-          if (row.status === 'opening') await this.finishOpening(row);
-          else await this.catchUp(row);
+          if (row.status !== 'opening') await this.catchUp(row);
+          else if (this.openTo(row.userId)) await this.finishOpening(row);
         } catch (error) {
           this.logger.warn(
             `named_account.catch_up_failed account=${row.id} error=${describe(error)}`,
@@ -600,8 +610,8 @@ export class NamedAccountsService {
 
   /**
    * The Consumer's choice is the one held here. PAJ can differ after a save
-   * that timed out, or when the account was already open and so ignored the
-   * choice sent with it.
+   * that timed out, when the account was already open and so ignored the
+   * choice sent with it, or when the daily allowance ran out or came back.
    */
   private async align(
     row: AccountRow,
@@ -618,22 +628,31 @@ export class NamedAccountsService {
     }
   }
 
-  /** Dollars only ever go to the Consumer's own vault, read here each time. */
+  /**
+   * What PAJ should be doing now. Dollars only ever go to the Consumer's own
+   * vault, read here each time. PAJ converts a payment as it lands and knows
+   * nothing of our daily allowance, so with none left it is told to stop and
+   * later payments stay naira until there is room again.
+   */
   private async wanted(
     row: Pick<AccountRow, 'userId' | 'autoConvert'>,
   ): Promise<PajConversion> {
     if (!row.autoConvert) return { enabled: false };
     const vault = await this.store.vault(row.userId);
-    if (vault) return usdcConversion(vault);
-    throw new FiatError(
-      'ACCOUNT_NOT_READY',
-      'Your Account is still being set up.',
-      409,
-    );
+    if (!vault) {
+      throw new FiatError(
+        'ACCOUNT_NOT_READY',
+        'Your Account is still being set up.',
+        409,
+      );
+    }
+    return (await this.conversions.hasAllowance(row.userId))
+      ? usdcConversion(vault)
+      : { enabled: false };
   }
 
-  private assertEnabled(): void {
-    if (this.enabled()) return;
+  private assertOpenTo(userId: string): void {
+    if (this.openTo(userId)) return;
     throw new FiatError(
       'NAMED_ACCOUNTS_UNAVAILABLE',
       'Naira accounts are not open yet.',

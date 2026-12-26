@@ -71,7 +71,7 @@ interface ListRange {
 describePg('NamedAccountsService (Postgres)', () => {
   const name = `named_accounts_${process.pid}`;
   let pool: Pool;
-  let enabled: boolean;
+  let testers: string;
   let verified: Record<string, string>;
   let vaults: Record<string, string>;
   let transactions: PajVirtualAccountTransaction[];
@@ -111,7 +111,7 @@ describePg('NamedAccountsService (Postgres)', () => {
       dbService,
       {
         get: (key: string) =>
-          key === 'FIAT_NAMED_ACCOUNTS_ENABLED' ? enabled : undefined,
+          key === 'FIAT_NAMED_ACCOUNTS_TESTERS' ? testers : undefined,
       } as unknown as ConfigService,
       paj as unknown as PajClient,
       {
@@ -121,7 +121,13 @@ describePg('NamedAccountsService (Postgres)', () => {
       new NamedAccountConversionsService(
         dbService,
         paj as unknown as PajClient,
-        {} as FiatService,
+        {
+          limits: () =>
+            Promise.resolve({
+              limitMinor: '500000000',
+              used: { receive: '0', send: '0' },
+            }),
+        } as unknown as FiatService,
         {} as PajPayoutBanksService,
       ),
       {
@@ -139,7 +145,7 @@ describePg('NamedAccountsService (Postgres)', () => {
     await pool.query(
       'TRUNCATE fiat_named_account_entries, fiat_named_accounts CASCADE',
     );
-    enabled = true;
+    testers = 'ada, obi';
     verified = { ada: 'ext_ada' };
     vaults = { ada: 'VaultAda', obi: 'VaultObi' };
     transactions = [];
@@ -191,8 +197,11 @@ describePg('NamedAccountsService (Postgres)', () => {
     return row;
   }
 
-  it('opens nothing while named accounts are off', async () => {
-    enabled = false;
+  it.each([
+    ['nobody is listed', ''],
+    ['only someone else is listed', 'obi'],
+  ])('offers nothing while %s', async (_case, listed) => {
+    testers = listed;
 
     await expect(service.view('ada')).resolves.toEqual({
       available: false,
@@ -201,9 +210,37 @@ describePg('NamedAccountsService (Postgres)', () => {
       account: null,
       entries: [],
     });
-    await expect(service.open('ada', true)).rejects.toMatchObject({
+    const refused = {
       status: 503,
-    });
+      response: { code: 'NAMED_ACCOUNTS_UNAVAILABLE' },
+    };
+    await expect(service.open('ada', true)).rejects.toMatchObject(refused);
+    await expect(service.setAutoConvert('ada', true)).rejects.toMatchObject(
+      refused,
+    );
+    await expect(service.convert('ada')).rejects.toMatchObject(refused);
+    expect(paj.openVirtualAccount).not.toHaveBeenCalled();
+  });
+
+  it('offers it to everyone with a star', async () => {
+    testers = '*';
+
+    expect((await service.view('obi')).available).toBe(true);
+    expect((await service.open('ada', false)).account?.status).toBe('enabled');
+  });
+
+  it('keeps recording for someone taken off the list, but opens nothing new', async () => {
+    await service.open('ada', false);
+    verified = { ada: 'ext_ada', obi: 'ext_obi' };
+    paj.openVirtualAccount.mockRejectedValueOnce(new Error('timeout'));
+    await service.open('obi', false).catch(() => undefined);
+    paj.openVirtualAccount.mockClear();
+    transactions = [credit('tx_1', minutesAgo(5))];
+    testers = 'someone_else';
+
+    await service.scheduledCatchUp();
+
+    expect(await entries()).toHaveLength(1);
     expect(paj.openVirtualAccount).not.toHaveBeenCalled();
   });
 
