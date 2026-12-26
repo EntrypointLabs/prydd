@@ -1,0 +1,8 @@
+Skipped 2026-12-25 (Africa/Lagos window 2026-12-24T23:00Z to 2026-12-25T23:00Z).
+
+No PRs merged to main inside the window, so there are 0 candidate cards (minimum is 4).
+
+Nearest merges, both just outside the window:
+- #311 feat(fiat): turn naira account money into dollars (merged 2026-12-25T23:03Z, i.e. 00:03 on 26 Dec Lagos). Belongs to the 2026-12-26 post.
+- #312 feat(fiat): offer naira accounts to listed testers only (merged 2026-12-26T00:47Z). Belongs to the 2026-12-26 post.
+- #310 feat(mobile): season's icon on every home screen (merged 2026-12-24T17:34Z). Belonged to the 2026-12-24 post.
