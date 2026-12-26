@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { listsConsumer } from './consumer-list';
 import { FiatError } from './fiat.errors';
 import type { PayoutBank } from './providers/bank-logos';
 import { PajPayoutBanksService } from './providers/paj-payout-banks.service';
@@ -32,11 +33,10 @@ export class BankSendRouting {
   ) {}
 
   usesPaj(userId: string): boolean {
-    const testers = (this.config.get<string>('FIAT_PAJ_PAYOUT_TESTERS') ?? '')
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-    return testers.includes('*') || testers.includes(userId);
+    return listsConsumer(
+      this.config.get<string>('FIAT_PAJ_PAYOUT_TESTERS'),
+      userId,
+    );
   }
 
   route(userId: string): { routeId: string } {

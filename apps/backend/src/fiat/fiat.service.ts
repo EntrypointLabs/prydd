@@ -203,25 +203,39 @@ export class FiatService {
     quote: Pick<FiatQuote, 'debit' | 'credit'>,
     verifiedAs: string | null,
   ): Promise<LimitCheck> {
-    const since = Date.now() - LIMIT_WINDOW_MS;
-    const recent = await this.store.since(userId, new Date(since));
+    const used = await this.usedMinor(userId);
     return checkNairaLimit({
       amountMinor: nairaMinorOf(quote),
-      usedMinor: usedNairaMinor(recent, since, direction),
+      usedMinor: used[direction],
       unverifiedLimitMinor: this.unverifiedLimitMinor(),
       verifiedLimitMinor: this.verifiedLimitMinor(),
       verified: verifiedAs !== null,
     });
   }
 
+  /**
+   * Naira PAJ turns into dollars on arrival is money added like any deposit,
+   * so it uses the same allowance.
+   */
+  private async usedMinor(
+    userId: string,
+  ): Promise<Record<FiatDirection, bigint>> {
+    const since = Date.now() - LIMIT_WINDOW_MS;
+    const [orders, autoConverted] = await Promise.all([
+      this.store.since(userId, new Date(since)),
+      this.store.autoConvertedMinor(userId, new Date(since)),
+    ]);
+    return {
+      receive: usedNairaMinor(orders, since, 'receive') + autoConverted,
+      send: usedNairaMinor(orders, since, 'send'),
+    };
+  }
+
   /** The Consumer's naira allowance, for the amount and limits screens. */
   async limits(userId: string) {
     const verifiedAs =
       (await this.verification?.verifiedExternalUserId(userId)) ?? null;
-    const since = Date.now() - LIMIT_WINDOW_MS;
-    const recent = await this.store.since(userId, new Date(since));
-    const receive = usedNairaMinor(recent, since, 'receive');
-    const send = usedNairaMinor(recent, since, 'send');
+    const { receive, send } = await this.usedMinor(userId);
     const unverifiedLimit = this.unverifiedLimitMinor();
     const verifiedLimit = this.verifiedLimitMinor();
     return {

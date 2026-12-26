@@ -52,6 +52,10 @@ class MemoryStore implements FiatStore {
       )
       .map((r) => copy(r.order));
   }
+  autoConverted = 0n;
+  async autoConvertedMinor() {
+    return this.autoConverted;
+  }
   async byProviderReference(provider: string, reference: string) {
     const row = [...this.orders.values()].find(
       (r) =>
@@ -540,6 +544,22 @@ describe('FiatService real ramp orders', () => {
     await expect(create(over.id, 'key-000006')).rejects.toEqual(
       errorCode('LIMIT_REACHED'),
     );
+    expect(ramp.createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts naira turned into dollars on arrival as naira added', async () => {
+    customer = 'prydd_abc';
+    store.autoConverted = 400_000_000n;
+    expect((await service.limits('ada')).used).toEqual({
+      receive: '400000000',
+      send: '0',
+    });
+    const over = await quote(1_000_001);
+    await expect(create(over.id, 'key-000008')).rejects.toEqual(
+      errorCode('LIMIT_REACHED'),
+    );
+    const within = await quote(1_000_000);
+    await create(within.id, 'key-000009');
     expect(ramp.createOrder).toHaveBeenCalledTimes(1);
   });
 

@@ -42,6 +42,7 @@ type AccountRow = typeof fiatNamedAccounts.$inferSelect;
 type ConversionRow = typeof fiatNamedAccountConversions.$inferSelect;
 
 const KOBO = 100n;
+const SMALLEST_MINOR = PAJ_MIN_DEPOSIT_NAIRA * KOBO;
 const USDC_DECIMALS = 6;
 const NARRATION = 'Prydd naira to dollars';
 /** Longer than opening an order takes, so one still `opening` was abandoned. */
@@ -334,15 +335,25 @@ export class NamedAccountConversionsService {
     return moving?.amountMinor ?? 0n;
   }
 
+  /** Whether today's allowance still has room for the smallest conversion. */
+  async hasAllowance(userId: string): Promise<boolean> {
+    return (await this.allowanceLeftMinor(userId)) >= SMALLEST_MINOR;
+  }
+
+  /** In whole naira; negative once a payment took the Consumer past it. */
+  private async allowanceLeftMinor(userId: string): Promise<bigint> {
+    const { limitMinor, used } = await this.fiat.limits(userId);
+    return ((BigInt(limitMinor) - BigInt(used.receive)) / KOBO) * KOBO;
+  }
+
   /** The amount, cut to what is left of the Consumer's daily allowance. */
   private async withinAllowance(
     userId: string,
     amountMinor: bigint,
   ): Promise<bigint> {
-    const { limitMinor, used } = await this.fiat.limits(userId);
-    const left = ((BigInt(limitMinor) - BigInt(used.receive)) / KOBO) * KOBO;
+    const left = await this.allowanceLeftMinor(userId);
     if (amountMinor <= left) return amountMinor;
-    if (left >= PAJ_MIN_DEPOSIT_NAIRA * KOBO) return left;
+    if (left >= SMALLEST_MINOR) return left;
     throw new FiatError(
       'LIMIT_REACHED',
       "You've reached today's limit for adding naira. Try again tomorrow.",

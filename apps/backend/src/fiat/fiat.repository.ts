@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
 import { DbService } from '../db/db.service';
 import {
+  fiatNamedAccountEntries,
+  fiatNamedAccounts,
   fiatQuotes,
   fiatOrders,
   fiatOrderEvents,
@@ -20,6 +22,11 @@ export interface FiatStore {
   list(userId: string): Promise<FiatOrder[]>;
   /** Every order created at or after `since`, for the rolling allowance. */
   since(userId: string, since: Date): Promise<FiatOrder[]>;
+  /**
+   * Naira paid into the Consumer's own account since then that PAJ turned, or
+   * is turning, into dollars by itself. No order of ours records it.
+   */
+  autoConvertedMinor(userId: string, since: Date): Promise<bigint>;
   byProviderReference(
     provider: string,
     reference: string,
@@ -106,6 +113,29 @@ export class PgFiatStore implements FiatStore {
           and(eq(fiatOrders.userId, userId), gte(fiatOrders.createdAt, since)),
         )
     ).map((r) => r.payload);
+  }
+  async autoConvertedMinor(userId: string, since: Date) {
+    const entries = fiatNamedAccountEntries;
+    const [row] = await this.db.client
+      .select({
+        minor: sql<string>`coalesce(sum(${entries.amountMinor}), 0)`,
+      })
+      .from(entries)
+      .innerJoin(fiatNamedAccounts, eq(fiatNamedAccounts.id, entries.accountId))
+      .where(
+        and(
+          eq(fiatNamedAccounts.userId, userId),
+          eq(entries.direction, 'credit'),
+          inArray(entries.status, ['pending', 'successful']),
+          inArray(entries.autoConvertStatus, [
+            'pending',
+            'processing',
+            'completed',
+          ]),
+          gte(entries.occurredAt, since),
+        ),
+      );
+    return BigInt(row.minor);
   }
   async byProviderReference(provider: string, reference: string) {
     const [row] = await this.db.client

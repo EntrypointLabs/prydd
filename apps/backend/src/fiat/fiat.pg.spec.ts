@@ -76,11 +76,18 @@ describePg('fiat HTTP + PostgreSQL', () => {
       max: 4,
     });
     await pool.query('CREATE TABLE users (id text PRIMARY KEY)');
-    const migration = readFileSync(
-      'drizzle/0058_consumer_fiat_orders.sql',
-      'utf8',
-    ).replaceAll('"public".', `"${namespace}".`);
-    await pool.query(migration);
+    for (const file of [
+      '0058_consumer_fiat_orders',
+      '0085_named_accounts',
+      '0086_named_account_auto_convert',
+      '0087_named_account_conversions',
+    ]) {
+      const migration = readFileSync(`drizzle/${file}.sql`, 'utf8').replaceAll(
+        '"public".',
+        `"${namespace}".`,
+      );
+      await pool.query(migration);
+    }
     await pool.query("INSERT INTO users (id) VALUES ('alice'), ('bob')");
     await start();
   }, 20000);
